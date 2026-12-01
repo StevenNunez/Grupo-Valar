@@ -1,3 +1,4 @@
+import { Asistente } from "@/components/Asistente";
 import { BienvenidaAvisos } from "@/components/BienvenidaAvisos";
 import { Guardia } from "@/components/Guardia";
 import { Avisos } from "@/components/ui/Avisos";
@@ -18,6 +19,7 @@ export default function LayoutPrivado({
       <ProveedorEmpresa>{children}</ProveedorEmpresa>
       <Avisos />
       <BienvenidaAvisos />
+      <Asistente />
     </Guardia>
   );
 }
