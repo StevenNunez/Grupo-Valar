@@ -161,6 +161,16 @@ export const seccionesAbastecimiento: Seccion[] = [
     permiso: "solped.ver",
   },
   {
+    /* Solo pedir precios (0132): va directo a Abastecimiento y termina con tres
+       cotizaciones. Mismos permisos que las solicitudes de compra. */
+    id: "solcot",
+    titulo: "SOLCOT",
+    icono: "solicitudes",
+    href: `${RAIZ_ABASTECIMIENTO}/solcot/`,
+    base: `${RAIZ_ABASTECIMIENTO}/solcot`,
+    permiso: "solped.ver",
+  },
+  {
     id: "ordenes",
     titulo: "Órdenes de Compra",
     icono: "ordenes",

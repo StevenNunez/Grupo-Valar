@@ -64,7 +64,11 @@ export function PanelAbastecimiento() {
   );
 }
 
-function Tablero({ datos }: { datos: Datos }) {
+function Tablero({ datos: todo }: { datos: Datos }) {
+  /* Las cifras de compra son de las SOLPED. Las SOLCOT (0132) solo se cuentan
+     en «Listas para cotizar», porque también esperan a Abastecimiento. */
+  const datos = { ...todo, solped: todo.solped.filter((s) => s.tipo === "solped") };
+  const solcotPorCotizar = todo.solped.filter((s) => s.tipo === "solcot" && s.estado === "aprobada").length;
   const abiertas = datos.solped.filter((s) => !CERRADAS.includes(s.estado));
   const porAprobar = datos.solped.filter((s) => s.estado === "en-aprobacion");
   const porCotizar = datos.solped.filter((s) => s.estado === "aprobada");
@@ -115,8 +119,11 @@ function Tablero({ datos }: { datos: Datos }) {
           {
             etiqueta: "Listas para cotizar",
             valor: String(porCotizar.length),
-            nota: "Aprobadas y esperando precios",
-            acento: porCotizar.length > 0 ? "aviso" : undefined,
+            nota:
+              solcotPorCotizar > 0
+                ? `Aprobadas y esperando precios · además ${solcotPorCotizar} SOLCOT`
+                : "Aprobadas y esperando precios",
+            acento: porCotizar.length + solcotPorCotizar > 0 ? "aviso" : undefined,
           },
           {
             etiqueta: "Órdenes abiertas",

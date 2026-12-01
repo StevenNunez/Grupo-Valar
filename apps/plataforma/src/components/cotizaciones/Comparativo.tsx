@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { Chip } from "../ui/Chip";
 import { Dialogo } from "../ui/Formulario";
 import { useConsulta } from "@/lib/consulta";
-import { cargarItemsDeCotizacion, darPorCompletoItem, type AvanceItem, type Cotizacion, type Solped } from "@/lib/abastecimiento";
+import { cargarItemsDeCotizacion, COTIZACIONES_SOLCOT, darPorCompletoItem, type AvanceItem, type Cotizacion, type Solped } from "@/lib/abastecimiento";
 import { formatearFecha, formatearNumero, formatearPesos } from "@/lib/formato";
 import { puede, useUsuario } from "@/lib/sesion";
 import { type Datos, EstadoDelEnvio, Etiqueta, Ayuda } from "./piezas";
@@ -55,7 +55,9 @@ export function Comparativo({
 
   const recibidas = datos.cotizaciones.filter((c) => c.recibidaEn !== null);
   const mejor = recibidas.length > 0 ? Math.min(...recibidas.map((c) => c.costoPuesto)) : 0;
-  const elegida = datos.cotizaciones.find((c) => c.seleccionada);
+  /* Una SOLCOT solo junta precios (0132): no se elige proveedor ni sale una orden. */
+  const solcot = solped.tipo === "solcot";
+  const elegida = solcot ? undefined : datos.cotizaciones.find((c) => c.seleccionada);
 
   /* Espera a que la recarga traiga al proveedor ya elegido y abre la orden. El
      diálogo se abre al dibujar (una vez por pedido: `abiertoPara` lo recuerda) y
@@ -110,9 +112,21 @@ export function Comparativo({
         </div>
       </div>
 
+      {solcot && (
+        <div
+          className={`mt-5 rounded-xl px-4 py-3 text-sm font-medium ${
+            recibidas.length >= COTIZACIONES_SOLCOT ? "bg-exito-suave text-exito" : "border border-mist-deep bg-mist/30 text-ink"
+          }`}
+        >
+          {recibidas.length >= COTIZACIONES_SOLCOT
+            ? `SOLCOT cotizada: ya tiene ${recibidas.length} precios. Se le avisó a quien la pidió; si deciden comprar, la convierten en SOLPED.`
+            : `${recibidas.length} de ${COTIZACIONES_SOLCOT} cotizaciones recibidas. Con la ${COTIZACIONES_SOLCOT === 3 ? "tercera" : `número ${COTIZACIONES_SOLCOT}`} queda cotizada sola y se le avisa a quien la pidió.`}
+        </div>
+      )}
+
       {/* Qué falta para que la solicitud esté completa: se compra en varias
           órdenes, y mientras quede algo sin cubrir hay que cotizar y emitir. */}
-      {(() => {
+      {!solcot && (() => {
         const faltan = datos.items.filter((i) => i.cantidadPendiente > 0);
         const hayCompra = datos.items.some((i) => i.cantidadComprada > 0);
         if (!hayCompra && faltan.length === 0) return null;
@@ -231,7 +245,7 @@ export function Comparativo({
                               Editar precios
                             </button>
                           )}
-                          {c.seleccionada ? (
+                          {solcot ? null : c.seleccionada ? (
                             <Chip tono="bueno">Elegido</Chip>
                           ) : (
                             puedeCotizar && (

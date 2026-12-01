@@ -3,6 +3,7 @@
 import { mensajeParaPersona } from "@/lib/errores";
 
 import { useFiltro } from "@/lib/vista-guardada";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { CotizacionesDeSolped } from "../CotizacionesDeSolped";
@@ -23,9 +24,13 @@ import {
   cargarPendientesPorSolped,
   cargarResumenSolped,
   cargarSolpedPorId,
+  convertirSolcotEnSolped,
+  COTIZACIONES_SOLCOT,
+  enviarSolcot,
   firmar,
-  nombreEstadoSolped,
+  nombreEstado,
   type Aprobacion,
+  type TipoSolicitud,
   type EstadoSolped,
   type FiltrosSolped,
   type NumeroDeSolped,
@@ -61,17 +66,47 @@ const tonos: Record<EstadoSolped, Tono> = {
   anulada: "neutro",
 };
 
-type Filtrado = "todas" | "por-aprobar" | "abiertas" | "incompletas" | "cerradas";
+type Filtrado = "todas" | "por-aprobar" | "abiertas" | "incompletas" | "cerradas" | "por-cotizar" | "cotizadas";
 
-const opciones: { id: Filtrado; titulo: string }[] = [
-  { id: "todas", titulo: "Todas" },
-  { id: "por-aprobar", titulo: "Por aprobar" },
-  { id: "abiertas", titulo: "Abiertas" },
-  { id: "incompletas", titulo: "Faltan ítems por comprar" },
-  { id: "cerradas", titulo: "Cerradas" },
-];
+const opcionesPorTipo: Record<TipoSolicitud, { id: Filtrado; titulo: string }[]> = {
+  solped: [
+    { id: "todas", titulo: "Todas" },
+    { id: "por-aprobar", titulo: "Por aprobar" },
+    { id: "abiertas", titulo: "Abiertas" },
+    { id: "incompletas", titulo: "Faltan ítems por comprar" },
+    { id: "cerradas", titulo: "Cerradas" },
+  ],
+  solcot: [
+    { id: "todas", titulo: "Todas" },
+    { id: "por-cotizar", titulo: "Por cotizar" },
+    { id: "abiertas", titulo: "Abiertas" },
+    { id: "cotizadas", titulo: "Cotizadas" },
+  ],
+};
 
 const CERRADAS: EstadoSolped[] = ["cerrada", "rechazada", "anulada"];
+/** En una SOLCOT, «cotizada» es el final del camino. */
+const CERRADAS_SOLCOT: EstadoSolped[] = ["cotizada", "anulada"];
+const terminada = (s: Solped) => (s.tipo === "solcot" ? CERRADAS_SOLCOT : CERRADAS).includes(s.estado);
+
+/** Lo que cambia entre la pantalla de SOLPED y la de SOLCOT. */
+const textos: Record<TipoSolicitud, { ruta: string; titulo: string; descripcion: string; nuevo: string; buscar: string }> = {
+  solped: {
+    ruta: "/abastecimiento/solped/",
+    titulo: "Solicitudes de pedido",
+    descripcion:
+      "Lo que faena necesita comprar. Se aprueba la necesidad, no el monto: los precios aparecen al cotizar, y el monto se autoriza después.",
+    nuevo: "Nueva solicitud",
+    buscar: "Buscar por N° de solicitud, solicitante, área o contrato…",
+  },
+  solcot: {
+    ruta: "/abastecimiento/solcot/",
+    titulo: "Solicitudes de cotización (SOLCOT)",
+    descripcion: `Cuando solo se necesita saber cuánto cuesta algo. Va directo a Abastecimiento, sin aprobación, y queda cotizada con ${COTIZACIONES_SOLCOT} precios. Si se decide comprar, se convierte en SOLPED.`,
+    nuevo: "Nueva SOLCOT",
+    buscar: "Buscar por N° de SOLCOT, solicitante, área o contrato…",
+  },
+};
 
 const opcionesOrden: { id: OrdenDeListaSolped; titulo: string }[] = [
   { id: "numero-desc", titulo: "N° mayor a menor" },
@@ -102,7 +137,7 @@ type Datos = {
   resumen: ResumenSolped;
 };
 
-async function cargar(): Promise<Datos> {
+async function cargar(tipo: TipoSolicitud): Promise<Datos> {
   const [contratos, dashboard, articulos, pendientes, numeros, resumen] = await Promise.all([
     cargarContratosBreve({ conOficina: true }),
     cargarDashboard(),
@@ -112,7 +147,7 @@ async function cargar(): Promise<Datos> {
     // Un dato de apoyo: si falla, la lista se ve igual, sin el aviso de faltantes.
     cargarPendientesPorSolped().catch(() => ({}) as Record<string, number>),
     cargarNumerosSolped(),
-    cargarResumenSolped(),
+    cargarResumenSolped(tipo),
   ]);
   return { contratos, categorias: dashboard.categorias, articulos, pendientes, numeros, resumen };
 }
@@ -127,7 +162,7 @@ async function cargar(): Promise<Datos> {
  *
  * Va en su propio componente y dentro de `Suspense` porque lee la dirección.
  */
-function AbrirDesdeAviso({ alAbrir }: { alAbrir: (s: Solped) => void }) {
+function AbrirDesdeAviso({ alAbrir, ruta }: { alAbrir: (s: Solped) => void; ruta: string }) {
   const router = useRouter();
   const id = useSearchParams().get("solped");
 
@@ -140,7 +175,7 @@ function AbrirDesdeAviso({ alAbrir }: { alAbrir: (s: Solped) => void }) {
       })
       .catch(() => {})
       .finally(() => {
-        if (vigente) router.replace("/abastecimiento/solped/");
+        if (vigente) router.replace(ruta);
       });
     return () => {
       vigente = false;
@@ -154,37 +189,52 @@ function AbrirDesdeAviso({ alAbrir }: { alAbrir: (s: Solped) => void }) {
 
 /** En compra a medias: ya salió alguna orden y todavía faltan ítems por cubrir. */
 const enCompraIncompleta = (s: Solped, pendientes: Record<string, number>) =>
-  !CERRADAS.includes(s.estado) && s.cantidadComprada > 0 && (pendientes[s.id] ?? 0) > 0;
+  s.tipo === "solped" && !CERRADAS.includes(s.estado) && s.cantidadComprada > 0 && (pendientes[s.id] ?? 0) > 0;
 
-export function VistaSolped() {
+export function VistaSolped({ tipo = "solped" }: { tipo?: TipoSolicitud }) {
   const usuario = useUsuario();
+  const t = textos[tipo];
   // Con clave, la pantalla abre al tiro con lo último que se vio y se refresca por detrás.
-  const { estado, recargar: recargarBase } = useConsulta<Datos>(cargar, `${usuario.id}:${usuario.empresa}:solped-v2`);
+  const { estado, recargar: recargarBase } = useConsulta<Datos>(
+    () => cargar(tipo),
+    `${usuario.id}:${usuario.empresa}:${tipo}-v3`,
+  );
   const edicion = useEdicion<Solped>("solped");
   const [firmando, setFirmando] = useState<Solped | null>(null);
   const [expediente, setExpediente] = useState<Solped | null>(null);
   const [cotizando, setCotizando] = useState<Solped | null>(null);
+  const [convirtiendo, setConvirtiendo] = useState<Solped | null>(null);
 
-  const [filtro, setFiltro] = useFiltro<Filtrado>("solped:estado", "todas");
-  const [mes, setMes] = useFiltro("solped:mes", "");
-  const [contrato, setContrato] = useFiltro("solped:contrato", "");
+  const [filtro, setFiltro] = useFiltro<Filtrado>(`${tipo}:estado`, "todas");
+  const [mes, setMes] = useFiltro(`${tipo}:mes`, "");
+  const [contrato, setContrato] = useFiltro(`${tipo}:contrato`, "");
   const [texto, setTexto] = useState("");
   const [orden, setOrden] = useState<OrdenDeListaSolped>("fecha-desc");
   const buscado = useRetardado(texto);
 
   // Lo que la base resuelve. «Faltan ítems por comprar» además se afina acá abajo.
-  const filtros = useMemo<FiltrosSolped>(
-    () => ({
-      estados: filtro === "por-aprobar" ? ["en-aprobacion"] : filtro === "cerradas" ? CERRADAS : null,
-      excluir: filtro === "abiertas" || filtro === "incompletas" ? CERRADAS : null,
+  const filtros = useMemo<FiltrosSolped>(() => {
+    const cerradas = tipo === "solcot" ? CERRADAS_SOLCOT : CERRADAS;
+    return {
+      tipo,
+      estados:
+        filtro === "por-aprobar"
+          ? ["en-aprobacion"]
+          : filtro === "por-cotizar"
+            ? ["aprobada"]
+            : filtro === "cotizadas"
+              ? ["cotizada"]
+              : filtro === "cerradas"
+                ? cerradas
+                : null,
+      excluir: filtro === "abiertas" || filtro === "incompletas" ? cerradas : null,
       conCompra: filtro === "incompletas",
       contrato,
       mes,
       texto: buscado,
       orden,
-    }),
-    [filtro, contrato, mes, buscado, orden],
-  );
+    };
+  }, [tipo, filtro, contrato, mes, buscado, orden]);
 
   const pendientes = estado.estado === "listo" ? estado.datos.pendientes : null;
   const soloIncompletas = useMemo(
@@ -206,20 +256,23 @@ export function VistaSolped() {
   return (
     <>
       <Encabezado
-        titulo="Solicitudes de pedido"
-        descripcion="Lo que faena necesita comprar. Se aprueba la necesidad, no el monto: los precios aparecen al cotizar, y el monto se autoriza después."
-        acciones={<BotonNuevo permiso="solped.crear" onClick={edicion.abrirNuevo}>Nueva solicitud</BotonNuevo>}
+        titulo={t.titulo}
+        descripcion={t.descripcion}
+        acciones={<BotonNuevo permiso="solped.crear" onClick={edicion.abrirNuevo}>{t.nuevo}</BotonNuevo>}
       />
 
       {/* Un aviso trae la solicitud en la dirección (`?solped=…`): se abre su expediente. */}
       <Suspense fallback={null}>
-        <AbrirDesdeAviso alAbrir={setExpediente} />
+        <AbrirDesdeAviso alAbrir={setExpediente} ruta={t.ruta} />
       </Suspense>
 
       <Contenido consulta={estado}>
         {(datos) => (
           <>
             <Contenidos
+              tipo={tipo}
+              alConvertir={setConvirtiendo}
+              alEnviado={recargar}
               datos={datos}
               lista={lista}
               filtro={filtro}
@@ -241,6 +294,7 @@ export function VistaSolped() {
 
             {edicion.editando && (
               <FormularioSolped
+                tipo={tipo}
                 solped={edicion.registro}
                 todas={datos.numeros}
                 contratos={datos.contratos}
@@ -254,9 +308,27 @@ export function VistaSolped() {
             {expediente && (
               <ExpedienteSolped
                 solpedId={expediente.id}
+                solicitud={expediente}
                 titulo={`${expediente.numero} · ${expediente.contrato}`}
                 alCerrar={() => setExpediente(null)}
                 alCambiar={recargar}
+                alConvertir={
+                  expediente.tipo === "solcot"
+                    ? () => {
+                        setConvirtiendo(expediente);
+                        setExpediente(null);
+                      }
+                    : undefined
+                }
+              />
+            )}
+
+            {convirtiendo && (
+              <DialogoConvertir
+                solcot={convirtiendo}
+                datos={datos}
+                alCerrar={() => setConvirtiendo(null)}
+                alConvertida={recargar}
               />
             )}
 
@@ -304,6 +376,9 @@ export function VistaSolped() {
 }
 
 function Contenidos({
+  tipo,
+  alConvertir,
+  alEnviado,
   datos,
   lista,
   filtro,
@@ -322,6 +397,10 @@ function Contenidos({
   alVerExpediente,
   alCotizar,
 }: {
+  tipo: TipoSolicitud;
+  alConvertir: (s: Solped) => void;
+  /** Una SOLCOT se mandó a Abastecimiento: la lista se relee. */
+  alEnviado: () => void;
   datos: Datos;
   lista: ReturnType<typeof useListaServidor<Solped, FiltrosSolped>>;
   filtro: Filtrado;
@@ -343,16 +422,36 @@ function Contenidos({
   // Mandar a aprobar es de quien crea solicitudes; firmar, de quien aprueba.
   const permisos = { enviar: usePuede("solped.crear"), aprobar: usePuede("solped.aprobar") };
   const { resumen, pendientes } = datos;
+  const solcot = tipo === "solcot";
+  const t = textos[tipo];
+
+  /* La SOLCOT no pasa por aprobación: «Enviar» la deja directo en manos de
+     Abastecimiento, sin diálogo de firma. */
+  const [enviando, setEnviando] = useState<string | null>(null);
+  const [errorEnvio, setErrorEnvio] = useState<string | null>(null);
+  async function enviar(s: Solped) {
+    setEnviando(s.id);
+    setErrorEnvio(null);
+    try {
+      await enviarSolcot(s.id);
+      alEnviado();
+    } catch (e) {
+      setErrorEnvio(mensajeParaPersona(e, "VistaSolped"));
+    } finally {
+      setEnviando(null);
+    }
+  }
 
   if (resumen.cantidad === 0) {
     return (
       <div className="rounded-2xl border border-dashed border-mist-deep bg-white p-10 text-center">
         <p className="font-display text-lg font-semibold text-ink">
-          Todavía no hay solicitudes
+          {solcot ? "Todavía no hay SOLCOT" : "Todavía no hay solicitudes"}
         </p>
         <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-ink-soft">
-          Cuando faena pida algo, se carga acá con sus ítems y queda esperando la
-          aprobación del administrador de contrato.
+          {solcot
+            ? `Cuando alguien necesite saber cuánto cuesta algo, lo pide acá. Va directo a Abastecimiento, que consigue ${COTIZACIONES_SOLCOT} cotizaciones; con la tercera queda cotizada y se le avisa a quien la pidió.`
+            : "Cuando faena pida algo, se carga acá con sus ítems y queda esperando la aprobación del administrador de contrato."}
         </p>
       </div>
     );
@@ -360,18 +459,30 @@ function Contenidos({
 
   return (
     <>
+      {errorEnvio && (
+        <p role="alert" className="mb-4 rounded-xl bg-peligro-suave px-4 py-3 text-sm font-medium text-peligro">
+          {errorEnvio}
+        </p>
+      )}
       <Resumen
         datos={[
-          {
-            etiqueta: "Esperando aprobación",
-            valor: String(resumen.porAprobar),
-            nota: resumen.porAprobar === 0 ? "Nada pendiente de firma" : "No se puede cotizar hasta que se firmen",
-            acento: resumen.porAprobar > 0 ? "aviso" : "bueno",
-          },
+          solcot
+            ? {
+                etiqueta: "Por cotizar",
+                valor: String(resumen.porAprobar),
+                nota: resumen.porAprobar === 0 ? "Ninguna esperando a Abastecimiento" : "Enviadas y sin pedir precios todavía",
+                acento: resumen.porAprobar > 0 ? "aviso" : "bueno",
+              }
+            : {
+                etiqueta: "Esperando aprobación",
+                valor: String(resumen.porAprobar),
+                nota: resumen.porAprobar === 0 ? "Nada pendiente de firma" : "No se puede cotizar hasta que se firmen",
+                acento: resumen.porAprobar > 0 ? "aviso" : "bueno",
+              },
           {
             etiqueta: "Abiertas",
             valor: String(resumen.abiertas),
-            nota: `de ${resumen.cantidad} solicitudes en total`,
+            nota: `de ${resumen.cantidad} ${solcot ? "SOLCOT" : "solicitudes"} en total`,
           },
           {
             etiqueta: "Trabadas",
@@ -392,14 +503,14 @@ function Contenidos({
       <Panel
         titulo="Detalle"
         nota={`${lista.filas.length}${lista.hayMas ? "+" : ""} mostradas · ${resumen.cantidad} en total`}
-        filtros={<Filtro etiqueta="Estado" opciones={opciones} valor={filtro} alCambiar={alFiltrar} />}
+        filtros={<Filtro etiqueta="Estado" opciones={opcionesPorTipo[tipo]} valor={filtro} alCambiar={alFiltrar} />}
       >
         <div className="flex flex-wrap items-center gap-3 border-b border-mist px-6 py-4 lg:px-8">
           <input
             type="search"
             value={texto}
             onChange={(e) => alBuscar(e.target.value)}
-            placeholder="Buscar por N° de solicitud, solicitante, área o contrato…"
+            placeholder={t.buscar}
             aria-label="Buscar solicitudes"
             className="min-w-[16rem] flex-1 rounded-full border border-mist-deep bg-white px-4 py-2 text-sm text-ink outline-none transition-colors placeholder:text-ink-soft/60 focus:border-cyan focus:ring-2 focus:ring-cyan/20"
           />
@@ -454,7 +565,12 @@ function Contenidos({
           <p className="px-6 py-14 text-center text-sm text-ink-soft lg:px-8">Cargando solicitudes…</p>
         ) : (
           <Tabla
-            columnas={columnas(edicion, alFirmar, alVerExpediente, alCotizar, permisos, pendientes)}
+            columnas={columnas(edicion, alFirmar, alVerExpediente, alCotizar, permisos, pendientes, {
+              solcot,
+              enviando,
+              alEnviar: (s) => void enviar(s),
+              alConvertir,
+            })}
             filas={lista.filas}
             claveDe={(s) => s.id}
             vacio={texto || mes || filtro !== "todas" ? "Ninguna solicitud con este filtro." : "Ninguna solicitud."}
@@ -485,10 +601,17 @@ const columnas = (
   alCotizar: (s: Solped) => void,
   permisos: { enviar: boolean; aprobar: boolean },
   pendientes: Record<string, number>,
+  solcot: {
+    solcot: boolean;
+    /** La SOLCOT que se está mandando a Abastecimiento. */
+    enviando: string | null;
+    alEnviar: (s: Solped) => void;
+    alConvertir: (s: Solped) => void;
+  },
 ): Columna<Solped>[] => [
   {
     clave: "numero",
-    titulo: "Solicitud",
+    titulo: solcot.solcot ? "SOLCOT" : "Solicitud",
     encabezado: true,
     celda: (s) => (
       <button
@@ -501,6 +624,13 @@ const columnas = (
           {s.numero}
         </span>
         <span className="mt-0.5 block text-xs text-ink-soft">{s.contratoId}</span>
+        {/* El enlace entre los dos documentos, a la vista en las dos listas. */}
+        {s.origenSolcotNumero && (
+          <span className="mt-0.5 block text-xs text-cyan-deep">Desde {s.origenSolcotNumero}</span>
+        )}
+        {s.solpedGeneradaNumero && (
+          <span className="mt-0.5 block text-xs text-cyan-deep">Pasó a {s.solpedGeneradaNumero}</span>
+        )}
       </button>
     ),
   },
@@ -529,6 +659,24 @@ const columnas = (
       </>
     ),
   },
+  ...(solcot.solcot
+    ? [
+        {
+          clave: "cotizaciones",
+          titulo: "Cotizaciones",
+          derecha: true,
+          celda: (s: Solped) => (
+            <span
+              className={
+                s.cotizacionesRecibidas >= COTIZACIONES_SOLCOT ? "font-semibold text-exito" : "text-ink-soft"
+              }
+            >
+              {s.cotizacionesRecibidas} de {COTIZACIONES_SOLCOT}
+            </span>
+          ),
+        } satisfies Columna<Solped>,
+      ]
+    : []),
   {
     clave: "requerida",
     titulo: "Requerida",
@@ -541,7 +689,7 @@ const columnas = (
     titulo: "Abierta",
     derecha: true,
     celda: (s) => {
-      if (CERRADAS.includes(s.estado)) return <span className="text-ink-soft">—</span>;
+      if (terminada(s)) return <span className="text-ink-soft">—</span>;
       const alerta = s.diasAbierta > 7;
       return (
         <span className={alerta ? "font-semibold text-peligro" : "text-ink-soft"}>
@@ -555,7 +703,7 @@ const columnas = (
     titulo: "Estado",
     celda: (s) => (
       <>
-        <Chip tono={tonos[s.estado]}>{nombreEstadoSolped[s.estado]}</Chip>
+        <Chip tono={s.tipo === "solcot" && s.estado === "cotizada" ? "bueno" : tonos[s.estado]}>{nombreEstado(s)}</Chip>
         {enCompraIncompleta(s, pendientes) && (
           <span className="mt-1 block text-xs font-semibold text-alerta">
             Faltan {pendientes[s.id]} de {s.items} ítems por comprar
@@ -581,10 +729,30 @@ const columnas = (
             onClick={() => alCotizar(s)}
             className="rounded-full border border-mist-deep px-3 py-1.5 text-xs font-semibold text-ink-soft transition-colors hover:border-ink hover:text-ink"
           >
-            Cotizar
+            {s.tipo === "solcot" && s.estado === "cotizada" ? "Ver precios" : "Cotizar"}
           </button>
         )}
-        {((s.estado === "borrador" && permisos.enviar) ||
+        {/* SOLCOT: con precios en la mano, se puede pasar a comprar. */}
+        {s.tipo === "solcot" && permisos.enviar && s.cotizacionesRecibidas > 0 && !s.solpedGeneradaId && s.estado !== "anulada" && (
+          <button
+            type="button"
+            onClick={() => solcot.alConvertir(s)}
+            className="whitespace-nowrap rounded-full bg-cyan-deep px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-cyan-hondo"
+          >
+            Convertir en SOLPED
+          </button>
+        )}
+        {s.tipo === "solcot" && s.estado === "borrador" && permisos.enviar && (
+          <button
+            type="button"
+            onClick={() => solcot.alEnviar(s)}
+            disabled={solcot.enviando === s.id}
+            className="whitespace-nowrap rounded-full bg-cyan-deep px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-cyan-hondo disabled:cursor-wait disabled:opacity-70"
+          >
+            {solcot.enviando === s.id ? "Enviando…" : "Enviar a Abastecimiento"}
+          </button>
+        )}
+        {s.tipo === "solped" && ((s.estado === "borrador" && permisos.enviar) ||
           (s.estado === "en-aprobacion" && permisos.aprobar) ||
           (s.estado === "rechazada" && permisos.aprobar)) && (
           <button
@@ -607,6 +775,113 @@ const columnas = (
     ),
   },
 ];
+
+/* ── Convertir una SOLCOT en SOLPED ───────────────────────────────────────── */
+
+/**
+ * Con los precios en la mano, deciden comprar. No se vuelve a escribir nada: la
+ * SOLPED nace con los mismos ítems y las cotizaciones que ya respondieron, y va
+ * a aprobación del ADC como cualquier otra. Al aprobarla queda «Cotizada» y
+ * Abastecimiento elige proveedor y emite la orden (0132).
+ */
+function DialogoConvertir({
+  solcot,
+  datos,
+  alCerrar,
+  alConvertida,
+}: {
+  solcot: Solped;
+  datos: Datos;
+  alCerrar: () => void;
+  alConvertida: () => void;
+}) {
+  const [procesando, setProcesando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [lista, setLista] = useState<{ numero: string } | null>(null);
+  const contrato = datos.contratos.find((c) => c.id === solcot.contratoId);
+
+  async function convertir() {
+    setProcesando(true);
+    setError(null);
+    try {
+      const hecha = await convertirSolcotEnSolped(solcot, datos.numeros, contrato);
+      setLista(hecha);
+      alConvertida();
+    } catch (e) {
+      setError(mensajeParaPersona(e, "VistaSolped"));
+    } finally {
+      setProcesando(false);
+    }
+  }
+
+  return (
+    <Dialogo
+      titulo={`Convertir ${solcot.numero} en SOLPED`}
+      descripcion={`${solcot.contrato} · ${solcot.items} ítems · ${solcot.cotizacionesRecibidas} ${solcot.cotizacionesRecibidas === 1 ? "cotización" : "cotizaciones"}`}
+      abierto
+      alCerrar={alCerrar}
+      ancho="max-w-xl"
+    >
+      <div className="px-6 py-6">
+        {lista ? (
+          <div className="rounded-xl bg-exito-suave px-4 py-3 text-sm font-medium text-exito">
+            Listo: se creó la <strong>{lista.numero}</strong> y quedó esperando la aprobación del administrador de
+            contrato. Al aprobarla, Abastecimiento ya tiene los precios para elegir proveedor y emitir la orden.
+          </div>
+        ) : (
+          <>
+            <p className="text-sm leading-relaxed text-ink-soft">
+              Se crea una <strong className="text-ink">solicitud de compra</strong> con los mismos ítems y las{" "}
+              {solcot.cotizacionesRecibidas} cotizaciones que ya respondieron, enlazada a esta SOLCOT. Va a{" "}
+              <strong className="text-ink">aprobación</strong> como cualquier otra: lo que se compra sí compromete
+              plata.
+            </p>
+            <p className="mt-3 text-sm leading-relaxed text-ink-soft">
+              Si hay que cambiar cantidades, se edita la SOLPED nueva antes de que la aprueben. Una SOLCOT se convierte
+              una sola vez.
+            </p>
+          </>
+        )}
+
+        {error && (
+          <p role="alert" className="mt-4 rounded-xl bg-peligro-suave px-4 py-3 text-sm font-medium text-peligro">
+            {error}
+          </p>
+        )}
+      </div>
+
+      <div className="flex flex-wrap justify-end gap-3 border-t border-mist px-6 py-5">
+        {lista ? (
+          <Link
+            href="/abastecimiento/solped/"
+            className="rounded-full bg-cyan-deep px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-cyan-hondo"
+          >
+            Ir a Solicitudes de pedido
+          </Link>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={alCerrar}
+              disabled={procesando}
+              className="rounded-full border border-mist-deep px-5 py-2.5 text-sm font-semibold text-ink-soft transition-colors hover:border-ink hover:text-ink disabled:opacity-50"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={() => void convertir()}
+              disabled={procesando}
+              className="rounded-full bg-cyan-deep px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-cyan-hondo disabled:cursor-wait disabled:opacity-70"
+            >
+              {procesando ? "Creando…" : "Crear la SOLPED"}
+            </button>
+          </>
+        )}
+      </div>
+    </Dialogo>
+  );
+}
 
 /* ── Firmar ───────────────────────────────────────────────────────────────── */
 

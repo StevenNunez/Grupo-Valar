@@ -12,7 +12,10 @@ import {
   cargarAvanceDeSolped,
   cargarComparativo,
   cargarExpediente,
+  COTIZACIONES_SOLCOT,
+  darPorTerminadaSolcot,
   darPorTerminadaSolped,
+  nombreEstado,
   nombreEstadoItem,
   nombreEstadoSolped,
   type Aprobacion,
@@ -20,6 +23,7 @@ import {
   type Cotizacion,
   type EstadoSolped,
   type Expediente,
+  type Solped,
 } from "@/lib/abastecimiento";
 import { mensajeParaPersona } from "@/lib/errores";
 import { usePuede } from "@/lib/sesion";
@@ -70,20 +74,36 @@ const queFalta: Record<EstadoSolped, string> = {
   anulada: "Fue anulada: no sigue.",
 };
 
+/** Lo mismo para una SOLCOT (0132): solo pide precios, no se compra. */
+const queFaltaSolcot: Partial<Record<EstadoSolped, string>> = {
+  borrador: "Falta mandarla a Abastecimiento (botón «Enviar a Abastecimiento» en la lista). No necesita aprobación.",
+  aprobada: `Falta que Abastecimiento pida precios: «Cotizar» → «Pedir cotización» a uno o más proveedores. Con ${COTIZACIONES_SOLCOT} cotizaciones recibidas queda cotizada sola.`,
+  "en-cotizacion": `Faltan respuestas de proveedores. Con ${COTIZACIONES_SOLCOT} cotizaciones recibidas queda cotizada sola; si no se consiguen, se da por terminada con el motivo.`,
+  cotizada: "Cotizada: ya tiene sus precios. Si se decide comprar, conviértela en SOLPED y va a aprobación con las cotizaciones listas.",
+  anulada: "Fue anulada: no sigue.",
+};
+
 /** Desde que está aprobada y mientras no termine, una persona puede darla por terminada. */
 const SE_PUEDE_TERMINAR: EstadoSolped[] = ["aprobada", "en-cotizacion", "cotizada", "en-compra", "parcial"];
+const SE_PUEDE_TERMINAR_SOLCOT: EstadoSolped[] = ["aprobada", "en-cotizacion"];
 
 export function ExpedienteSolped({
   solpedId,
+  solicitud,
   titulo,
   alCerrar,
   alCambiar,
+  alConvertir,
 }: {
   solpedId: string;
+  /** La fila de la lista: dice si es SOLCOT y con qué documento está enlazada (0132). */
+  solicitud?: Solped;
   titulo: string;
   alCerrar: () => void;
   /** La solicitud cambió de estado (se dio por terminada): la lista de afuera se relee. */
   alCambiar?: () => void;
+  /** Solo SOLCOT: abrir «Convertir en SOLPED». */
+  alConvertir?: () => void;
 }) {
   const { estado, recargar } = useConsulta<Datos>(async () => {
     const [expediente, items, cotizaciones, firmas] = await Promise.all([
@@ -117,6 +137,8 @@ export function ExpedienteSolped({
         <Cuerpo
           datos={estado.datos}
           exp={estado.datos.expediente}
+          solicitud={solicitud}
+          alConvertir={alConvertir}
           alTerminada={() => {
             recargar();
             alCambiar?.();
@@ -127,7 +149,286 @@ export function ExpedienteSolped({
   );
 }
 
-function Cuerpo({ datos, exp, alTerminada }: { datos: Datos; exp: Expediente; alTerminada: () => void }) {
+function Cuerpo({
+  datos,
+  exp,
+  solicitud,
+  alConvertir,
+  alTerminada,
+}: {
+  datos: Datos;
+  exp: Expediente;
+  solicitud?: Solped;
+  alConvertir?: () => void;
+  alTerminada: () => void;
+}) {
+  if (solicitud?.tipo === "solcot") {
+    return <CuerpoSolcot datos={datos} exp={exp} solcot={solicitud} alConvertir={alConvertir} alTerminada={alTerminada} />;
+  }
+  return <CuerpoSolped datos={datos} exp={exp} solicitud={solicitud} alTerminada={alTerminada} />;
+}
+
+/**
+ * El expediente de una SOLCOT: no hay compra ni recepción que mostrar, sino
+ * cuántos precios van, cuál es el mejor y si ya pasó a SOLPED.
+ */
+function CuerpoSolcot({
+  datos,
+  exp,
+  solcot,
+  alConvertir,
+  alTerminada,
+}: {
+  datos: Datos;
+  exp: Expediente;
+  solcot: Solped;
+  alConvertir?: () => void;
+  alTerminada: () => void;
+}) {
+  const gestionaCotizacion = usePuede("cotizacion.gestionar");
+  const creaSolicitudes = usePuede("solped.crear");
+  const [terminando, setTerminando] = useState(false);
+  const [motivo, setMotivo] = useState("");
+  const [guardando, setGuardando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const recibidas = datos.cotizaciones.filter((c) => c.recibidaEn !== null && c.estado !== "descartada");
+  const mejor = recibidas.length > 0 ? recibidas.reduce((a, b) => (b.costoPuesto < a.costoPuesto ? b : a)) : null;
+  const puedeTerminar = gestionaCotizacion && SE_PUEDE_TERMINAR_SOLCOT.includes(exp.estado);
+  const puedeConvertir =
+    !!alConvertir && creaSolicitudes && recibidas.length > 0 && !solcot.solpedGeneradaId && exp.estado !== "anulada";
+
+  async function terminar() {
+    setGuardando(true);
+    setError(null);
+    try {
+      await darPorTerminadaSolcot(exp.id, motivo, recibidas.length);
+      setTerminando(false);
+      alTerminada();
+    } catch (e) {
+      setError(mensajeParaPersona(e, "ExpedienteSolped"));
+    } finally {
+      setGuardando(false);
+    }
+  }
+
+  return (
+    <div className="px-6 py-6">
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-mist pb-5">
+        <div>
+          <p className="font-display text-xl font-semibold text-ink">{exp.numero}</p>
+          <p className="mt-1 text-sm text-ink-soft">
+            {exp.contrato} · {exp.contratoId}
+          </p>
+          <p className="mt-0.5 text-sm text-ink-soft">
+            {exp.solicitanteNombre}
+            {exp.solicitanteCargo ? ` · ${exp.solicitanteCargo}` : ""}
+            {exp.area ? ` · ${exp.area}` : ""}
+          </p>
+        </div>
+        <div className="text-right">
+          <Chip tono={exp.estado === "cotizada" ? "bueno" : "aviso"}>{nombreEstado({ tipo: "solcot", estado: exp.estado })}</Chip>
+          <p className="mt-2 text-xs text-ink-soft">Solicitud de cotización · no se compra</p>
+          <p className="mt-0.5 text-xs text-ink-soft">
+            Abierta hace {exp.diasAbierta} d
+            {exp.fechaRequerida ? ` · para ${formatearFecha(exp.fechaRequerida)}` : ""}
+          </p>
+        </div>
+      </div>
+
+      <div className="mt-5 rounded-xl border border-mist-deep bg-mist/30 p-4">
+        <p className="text-xs font-semibold uppercase tracking-[0.12em] text-ink-soft">Qué falta</p>
+        <p className="mt-1 text-sm text-ink">
+          {solcot.solpedGeneradaNumero
+            ? `Ya se convirtió en ${solcot.solpedGeneradaNumero}: la compra sigue en Solicitudes de pedido.`
+            : queFaltaSolcot[exp.estado] ?? nombreEstado({ tipo: "solcot", estado: exp.estado })}
+        </p>
+        {solcot.motivoCierre && (
+          <p className="mt-1 text-xs text-ink-soft">Terminada a mano: {solcot.motivoCierre}</p>
+        )}
+
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          {puedeConvertir && (
+            <button
+              type="button"
+              onClick={alConvertir}
+              className="rounded-full bg-cyan-deep px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-cyan-hondo"
+            >
+              Convertir en SOLPED
+            </button>
+          )}
+          {solcot.solpedGeneradaId && (
+            <Link
+              href={`/abastecimiento/solped/?solped=${encodeURIComponent(solcot.solpedGeneradaId)}`}
+              className="rounded-full border border-mist-deep px-4 py-2 text-sm font-semibold text-ink-soft transition-colors hover:border-ink hover:text-ink"
+            >
+              Ver {solcot.solpedGeneradaNumero}
+            </Link>
+          )}
+          {puedeTerminar && !terminando && (
+            <button
+              type="button"
+              onClick={() => setTerminando(true)}
+              className="rounded-full border border-mist-deep px-4 py-2 text-sm font-semibold text-ink-soft transition-colors hover:border-ink hover:text-ink"
+            >
+              Dar por terminada
+            </button>
+          )}
+        </div>
+
+        {terminando && (
+          <div className="mt-4 border-t border-mist pt-4">
+            <label htmlFor="motivo-termino-solcot" className="block text-sm font-semibold text-ink">
+              ¿Por qué se termina con {recibidas.length} de {COTIZACIONES_SOLCOT} cotizaciones?
+            </label>
+            <p className="mt-1 text-xs text-ink-soft">
+              {recibidas.length > 0
+                ? "Queda «Cotizada» con los precios que hay. El motivo queda en su historial."
+                : "Sin ningún precio queda «Anulada». El motivo queda en su historial."}
+            </p>
+            <textarea
+              id="motivo-termino-solcot"
+              rows={2}
+              value={motivo}
+              onChange={(e) => setMotivo(e.target.value)}
+              placeholder="Solo dos proveedores de la zona trabajan este repuesto"
+              className="mt-2 w-full rounded-lg border border-mist-deep bg-white px-3 py-2 text-sm text-ink outline-none transition-colors focus:border-cyan focus:ring-2 focus:ring-cyan/20"
+            />
+            {error && (
+              <p role="alert" className="mt-2 text-sm font-medium text-peligro">
+                {error}
+              </p>
+            )}
+            <div className="mt-3 flex gap-3">
+              <button
+                type="button"
+                disabled={guardando || !motivo.trim()}
+                onClick={() => void terminar()}
+                className="rounded-full bg-cyan-deep px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-cyan-hondo disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {guardando ? "Guardando…" : "Terminar la SOLCOT"}
+              </button>
+              <button
+                type="button"
+                disabled={guardando}
+                onClick={() => setTerminando(false)}
+                className="rounded-full border border-mist-deep px-4 py-2 text-sm font-semibold text-ink-soft transition-colors hover:border-ink hover:text-ink"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <ol className="mt-6 grid gap-3 sm:grid-cols-3">
+        <Etapa
+          titulo="Pedido"
+          hecho={exp.estado !== "borrador"}
+          lineas={[
+            `${exp.items} ${exp.items === 1 ? "ítem" : "ítems"} · ${formatearNumero(exp.cantidadPedida)} un`,
+            exp.estado === "borrador" ? "Sin enviar" : "Enviada a Abastecimiento",
+          ]}
+        />
+        <Etapa
+          titulo="Cotizaciones"
+          hecho={exp.estado === "cotizada"}
+          lineas={[
+            `${recibidas.length} de ${COTIZACIONES_SOLCOT} recibidas`,
+            mejor ? `Mejor: ${formatearPesos(mejor.costoPuesto)} · ${mejor.proveedor}` : "Sin precios todavía",
+          ]}
+        />
+        <Etapa
+          titulo="Compra"
+          hecho={!!solcot.solpedGeneradaId}
+          lineas={[
+            solcot.solpedGeneradaNumero ? `Pasó a ${solcot.solpedGeneradaNumero}` : "No se ha convertido",
+            "Se compra solo vía SOLPED",
+          ]}
+        />
+      </ol>
+
+      <section className="mt-8">
+        <h3 className="font-display text-base font-semibold text-ink">Lo que se pidió cotizar</h3>
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full min-w-[32rem] border-collapse text-sm">
+            <thead>
+              <tr className="border-b border-mist text-left text-xs font-semibold uppercase tracking-[0.1em] text-ink-soft">
+                <th className="w-8 py-2 pr-3">N°</th>
+                <th className="py-2 pr-3">Descripción</th>
+                <th className="w-28 py-2 pr-3 text-right">Cantidad</th>
+              </tr>
+            </thead>
+            <tbody>
+              {datos.items.map((i) => (
+                <tr key={i.id} className="border-b border-mist last:border-0">
+                  <td className="py-2.5 pr-3 tabular-nums text-ink-soft">{i.linea}</td>
+                  <td className="py-2.5 pr-3 text-ink">{i.descripcion}</td>
+                  <td className="py-2.5 pr-3 text-right tabular-nums text-ink-soft">
+                    {formatearNumero(i.cantidadPedida)} {i.unidad}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {datos.cotizaciones.length > 0 && (
+        <section className="mt-8">
+          <h3 className="font-display text-base font-semibold text-ink">Cotizaciones</h3>
+          <p className="mt-1 text-sm text-ink-soft">Comparadas por costo puesto en obra: ítems menos descuento más flete.</p>
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full min-w-[36rem] border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-mist text-left text-xs font-semibold uppercase tracking-[0.1em] text-ink-soft">
+                  <th className="py-2 pr-3">Proveedor</th>
+                  <th className="w-32 py-2 pr-3 text-right">Puesto en obra</th>
+                  <th className="w-24 py-2 pr-3 text-right">Plazo</th>
+                  <th className="w-24 py-2">Respuesta</th>
+                </tr>
+              </thead>
+              <tbody>
+                {datos.cotizaciones.map((c) => (
+                  <tr key={c.id} className={`border-b border-mist last:border-0 ${mejor?.id === c.id ? "bg-exito-suave/40" : ""}`}>
+                    <td className="py-2.5 pr-3">
+                      <span className="block font-semibold text-ink">{c.proveedor}</span>
+                      {mejor?.id === c.id && <span className="mt-0.5 block text-xs text-exito">el más bajo</span>}
+                      {c.itemsSinStock > 0 && (
+                        <span className="mt-0.5 block text-xs text-alerta">{c.itemsSinStock} sin stock</span>
+                      )}
+                    </td>
+                    <td className="py-2.5 pr-3 text-right font-semibold tabular-nums text-ink">
+                      {c.recibidaEn === null ? "—" : formatearPesos(c.costoPuesto)}
+                    </td>
+                    <td className="py-2.5 pr-3 text-right tabular-nums text-ink-soft">
+                      {c.plazoEntregaDias === null ? "—" : `${c.plazoEntregaDias} d`}
+                    </td>
+                    <td className="py-2.5 text-ink-soft">
+                      {c.recibidaEn === null ? "Esperando" : `${c.diasRespuesta ?? 0} d`}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+function CuerpoSolped({
+  datos,
+  exp,
+  solicitud,
+  alTerminada,
+}: {
+  datos: Datos;
+  exp: Expediente;
+  solicitud?: Solped;
+  alTerminada: () => void;
+}) {
   const elegida = datos.cotizaciones.find((c) => c.seleccionada);
 
   // Los dos siempre, en el mismo orden: son hooks y no se pueden cortar con ||.
@@ -189,6 +490,17 @@ function Cuerpo({ datos, exp, alTerminada }: { datos: Datos; exp: Expediente; al
             {exp.solicitanteCargo ? ` · ${exp.solicitanteCargo}` : ""}
             {exp.area ? ` · ${exp.area}` : ""}
           </p>
+          {solicitud?.origenSolcotId && (
+            <p className="mt-0.5 text-sm text-cyan-deep">
+              Nació de{" "}
+              <Link
+                href={`/abastecimiento/solcot/?solped=${encodeURIComponent(solicitud.origenSolcotId)}`}
+                className="font-semibold underline underline-offset-4"
+              >
+                {solicitud.origenSolcotNumero ?? solicitud.origenSolcotId}
+              </Link>
+            </p>
+          )}
         </div>
         <div className="text-right">
           <Chip tono={exp.estado === "cerrada" ? "bueno" : "aviso"}>

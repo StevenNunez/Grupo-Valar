@@ -23,9 +23,11 @@ import {
   cargarCentroDeSolped,
   cargarItemsDeSolped,
   prioridades,
+  idDeSolicitud,
   siguienteNumeroSolped,
   tiposGasto,
   type ItemSolped,
+  type TipoSolicitud,
   type NumeroDeSolped,
   type Prioridad,
   type Solped,
@@ -104,6 +106,7 @@ type Borrador = {
 const hoy = () => new Date().toISOString().slice(0, 10);
 
 export function FormularioSolped({
+  tipo = "solped",
   solped,
   todas,
   contratos,
@@ -112,6 +115,8 @@ export function FormularioSolped({
   alCerrar,
   alGuardado,
 }: {
+  /** SOLPED (comprar) o SOLCOT (solo pedir precios, 0132). Lleva su propia serie. */
+  tipo?: TipoSolicitud;
   solped: Solped | null;
   todas: NumeroDeSolped[];
   contratos: ContratoBreve[];
@@ -123,6 +128,7 @@ export function FormularioSolped({
 }) {
   const usuario = useUsuario();
   const editando = solped !== null;
+  const solcot = (solped?.tipo ?? tipo) === "solcot";
 
   const f = useFormulario<Borrador>(
     solped
@@ -142,7 +148,7 @@ export function FormularioSolped({
         }
       : {
           id: "",
-          numero: siguienteNumeroSolped(todas, contratos[0]),
+          numero: siguienteNumeroSolped(todas, contratos[0], tipo),
           contrato_id: contratos[0]?.id ?? "",
           anexo_id: "",
           // Quien la crea es quien la pide: sale de la sesión, no se teclea.
@@ -164,7 +170,7 @@ export function FormularioSolped({
     if (editando) return;
     const contrato = contratos.find((c) => c.id === f.datos.contrato_id);
     if (!contrato || f.datos.numero !== numeroPropuesto.current) return;
-    const nuevo = siguienteNumeroSolped(todas, contrato);
+    const nuevo = siguienteNumeroSolped(todas, contrato, tipo);
     numeroPropuesto.current = nuevo;
     if (nuevo !== f.datos.numero) f.cambiar("numero", nuevo);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -310,7 +316,8 @@ export function FormularioSolped({
       anexo_id: oficina ? null : campos.anexo_id || null,
       fecha_requerida: campos.fecha_requerida || null,
       observaciones: campos.observaciones.trim() || null,
-      ...(editando ? {} : { solicitante_id: usuario.id }),
+      // El tipo se manda solo al crear, y solo si es SOLCOT: así una SOLPED se guarda igual sin la 0132.
+      ...(editando ? {} : { solicitante_id: usuario.id, ...(solcot ? { tipo: "solcot" as const } : {}) }),
       /* Oficina Central: un centro para toda la solicitud, sin anexo ni mandante.
          En un contrato la columna no se manda (así guardar no depende de la 0122),
          salvo para vaciarla si la solicitud era de Oficina Central. */
@@ -323,7 +330,7 @@ export function FormularioSolped({
 
     const solpedId = editando
       ? solped.id
-      : id.trim() || `SP-${campos.contrato_id.replace(/^C-/, "")}-${/(\d+)\s*$/.exec(campos.numero)?.[1] ?? campos.numero.replace(/\D/g, "")}`;
+      : id.trim() || idDeSolicitud(solcot ? "solcot" : "solped", campos.contrato_id, campos.numero);
 
     f.enviar(
       async () => {
@@ -370,11 +377,13 @@ export function FormularioSolped({
   return (
     <>
       <Dialogo
-        titulo={editando ? `Solicitud ${solped.numero}` : "Nueva solicitud de pedido"}
+        titulo={editando ? `${solcot ? "SOLCOT" : "Solicitud"} ${solped.numero}` : solcot ? "Nueva SOLCOT" : "Nueva solicitud de pedido"}
         descripcion={
-          editando
-            ? "Los precios no van acá: llegan al cotizar. Lo que se aprueba es la necesidad."
-            : "Qué se necesita, para qué contrato y para cuándo. Sin precios: eso viene después, al cotizar."
+          solcot
+            ? "Qué necesitas que te coticen, para qué contrato y para cuándo. No se compra: Abastecimiento consigue tres precios y te avisa."
+            : editando
+              ? "Los precios no van acá: llegan al cotizar. Lo que se aprueba es la necesidad."
+              : "Qué se necesita, para qué contrato y para cuándo. Sin precios: eso viene después, al cotizar."
         }
         abierto
         alCerrar={alCerrar}
@@ -383,9 +392,9 @@ export function FormularioSolped({
         <form onSubmit={onSubmit}>
           <Campos>
             <CampoTexto
-              etiqueta="N° de solicitud"
+              etiqueta={solcot ? "N° de SOLCOT" : "N° de solicitud"}
               requerido
-              marcador="SOLPED-MISC-001"
+              marcador={solcot ? "SOLCOT-MISC-001" : "SOLPED-MISC-001"}
               ayuda="Viene propuesto con el siguiente de la serie del contrato elegido."
               {...f.campo("numero")}
             />
@@ -618,7 +627,7 @@ export function FormularioSolped({
             guardando={f.guardando}
             alCancelar={alCerrar}
             alEliminar={editando ? borrado.abrir : undefined}
-            textoGuardar={editando ? "Guardar cambios" : "Crear solicitud"}
+            textoGuardar={editando ? "Guardar cambios" : solcot ? "Crear SOLCOT" : "Crear solicitud"}
           />
         </form>
       </Dialogo>

@@ -43,6 +43,48 @@ export const nombreEstadoSolped: Record<EstadoSolped, string> = {
   anulada: "Anulada",
 };
 
+/* ── SOLPED y SOLCOT (0132) ─────────────────────────────────────────────────
+   Las dos viven en la misma tabla y comparten el motor de cotizar:
+     · SOLPED: se aprueba, se cotiza, se compra y se recibe.
+     · SOLCOT: solo pide precios. Va directo a Abastecimiento (sin aprobación)
+       y termina sola al llegar la tercera cotización. Si se decide comprar,
+       se convierte en SOLPED. */
+
+export type TipoSolicitud = "solped" | "solcot";
+
+/** Con cuántas cotizaciones recibidas queda cotizada una SOLCOT (lo cierra la base, 0132). */
+export const COTIZACIONES_SOLCOT = 3;
+
+/** La SOLCOT usa los mismos estados, pero no todos dicen lo mismo. */
+export const nombreEstadoSolcot: Partial<Record<EstadoSolped, string>> = {
+  borrador: "Borrador",
+  aprobada: "Por cotizar",
+  "en-cotizacion": "En cotización",
+  cotizada: "Cotizada",
+  anulada: "Anulada",
+};
+
+export const nombreEstado = (s: { tipo: TipoSolicitud; estado: EstadoSolped }) =>
+  (s.tipo === "solcot" ? nombreEstadoSolcot[s.estado] : undefined) ?? nombreEstadoSolped[s.estado];
+
+/** El prefijo del número y del código de cada tipo. */
+export const prefijoSolicitud: Record<TipoSolicitud, { numero: string; id: string }> = {
+  solped: { numero: "SOLPED", id: "SP" },
+  solcot: { numero: "SOLCOT", id: "SCT" },
+};
+
+/** "SOLPED-MISC-003" en el contrato C-MISC → "SP-MISC-003". */
+export function idDeSolicitud(tipo: TipoSolicitud, contratoId: string, numero: string) {
+  const n = /(\d+)\s*$/.exec(numero)?.[1] ?? numero.replace(/\D/g, "");
+  return `${prefijoSolicitud[tipo].id}-${contratoId.replace(/^C-/, "")}-${n}`;
+}
+
+/**
+ * Antes de aplicar la 0132 la columna `tipo` no existe: la lista de SOLPED se
+ * sigue viendo sin filtrar (todas eran SOLPED), en vez de caerse.
+ */
+const faltaTipo = (e: { message: string } | null) => !!e && /tipo/.test(e.message) && /exist|column/i.test(e.message);
+
 export type Prioridad = "normal" | "alta" | "urgente";
 
 export const prioridades: { id: Prioridad; titulo: string }[] = [
@@ -77,9 +119,26 @@ export type Solped = {
   cantidadRecibida: number;
   compradoNeto: number;
   diasAbierta: number;
+  /* 0132 */
+  tipo: TipoSolicitud;
+  /** En una SOLPED: la SOLCOT de la que salió. */
+  origenSolcotId: string | null;
+  origenSolcotNumero: string | null;
+  /** En una SOLCOT: la SOLPED en que se convirtió. */
+  solpedGeneradaId: string | null;
+  solpedGeneradaNumero: string | null;
+  cotizacionesRecibidas: number;
+  motivoCierre: string | null;
 };
 
 type FilaSolped = {
+  tipo?: TipoSolicitud | null;
+  origen_solcot_id?: string | null;
+  origen_solcot_numero?: string | null;
+  solped_generada_id?: string | null;
+  solped_generada_numero?: string | null;
+  cotizaciones_recibidas?: number | null;
+  motivo_cierre?: string | null;
   anexo_id?: string | null;
   id: string;
   numero: string;
@@ -123,6 +182,8 @@ export async function cargarSolped(): Promise<Solped[]> {
 export type OrdenDeListaSolped = "numero-desc" | "numero-asc" | "fecha-desc" | "fecha-asc" | "requerida" | "antiguedad" | "solicitante";
 
 export type FiltrosSolped = {
+  /** SOLPED o SOLCOT: cada una tiene su pantalla. */
+  tipo: TipoSolicitud;
   /** Nulo = todos. Es lo que la base puede decidir del filtro de estado. */
   estados: EstadoSolped[] | null;
   /** Para «abiertas»: todo menos estos. */
@@ -139,8 +200,20 @@ export type FiltrosSolped = {
 const limpiarBusqueda = (t: string) => t.replace(/[,()*%\\"]/g, " ").replace(/\s+/g, " ").trim();
 
 export async function cargarPaginaSolped(f: FiltrosSolped, desde: number, cuantos: number): Promise<Solped[]> {
+  try {
+    return await paginaSolped(f, desde, cuantos, true);
+  } catch (e) {
+    // Sin la 0132 no hay SOLCOT: la lista de SOLPED se ve completa.
+    if (f.tipo === "solped" && faltaTipo(e as Error)) return paginaSolped(f, desde, cuantos, false);
+    if (f.tipo === "solcot" && faltaTipo(e as Error)) return [];
+    throw e;
+  }
+}
+
+async function paginaSolped(f: FiltrosSolped, desde: number, cuantos: number, porTipo: boolean): Promise<Solped[]> {
   let q = supabase.from("solped_resumen").select("*");
 
+  if (porTipo) q = q.eq("tipo", f.tipo);
   if (f.estados) q = q.in("estado", f.estados);
   if (f.excluir) q = q.not("estado", "in", `(${f.excluir.join(",")})`);
   if (f.conCompra) q = q.gt("cantidad_comprada", 0);
@@ -185,22 +258,29 @@ export type ResumenSolped = {
   meses: string[];
 };
 
-/** Las cifras de arriba de la pantalla, sobre TODAS las solicitudes. */
-export async function cargarResumenSolped(): Promise<ResumenSolped> {
+/** Las cifras de arriba de la pantalla, sobre TODAS las solicitudes de ese tipo. */
+export async function cargarResumenSolped(tipo: TipoSolicitud = "solped"): Promise<ResumenSolped> {
   type Fila = { estado: EstadoSolped; prioridad: Prioridad; dias_abierta: number; fecha_emision: string };
-  const filas = await traerTodo<Fila>(
-    (desde, hasta) =>
-      supabase
-        .from("solped_resumen")
-        .select("estado, prioridad, dias_abierta, fecha_emision")
-        .order("id")
-        .range(desde, hasta) as unknown as PromiseLike<{ data: Fila[] | null; error: { message: string } | null }>,
-  );
-  const cerrada = (e: EstadoSolped) => e === "cerrada" || e === "rechazada" || e === "anulada";
+  const traer = (porTipo: boolean) =>
+    traerTodo<Fila>((desde, hasta) => {
+      let q = supabase.from("solped_resumen").select("estado, prioridad, dias_abierta, fecha_emision");
+      if (porTipo) q = q.eq("tipo", tipo);
+      return q.order("id").range(desde, hasta) as unknown as PromiseLike<{ data: Fila[] | null; error: { message: string } | null }>;
+    });
+  let filas: Fila[];
+  try {
+    filas = await traer(true);
+  } catch (e) {
+    if (!faltaTipo(e as Error)) throw e;
+    filas = tipo === "solped" ? await traer(false) : [];
+  }
+  /* En una SOLCOT, «cotizada» es el final: ya no espera a nadie. */
+  const cerrada = (e: EstadoSolped) =>
+    e === "cerrada" || e === "rechazada" || e === "anulada" || (tipo === "solcot" && e === "cotizada");
   const abiertas = filas.filter((s) => !cerrada(s.estado));
   return {
     cantidad: filas.length,
-    porAprobar: filas.filter((s) => s.estado === "en-aprobacion").length,
+    porAprobar: filas.filter((s) => s.estado === (tipo === "solcot" ? "aprobada" : "en-aprobacion")).length,
     abiertas: abiertas.length,
     trabadas: abiertas.filter((s) => Number(s.dias_abierta) > 7).length,
     urgentes: abiertas.filter((s) => s.prioridad === "urgente").length,
@@ -247,8 +327,64 @@ export async function darPorTerminadaSolped(id: string, motivo: string) {
   if (error) throw new Error(error.message);
 }
 
+/**
+ * Termina una SOLCOT sin llegar a las tres cotizaciones (solo hay dos
+ * proveedores, ya no se necesita el precio…). Con algún precio queda
+ * «Cotizada»; sin ninguno, «Anulada». El motivo queda en la SOLCOT y la base ya
+ * no la mueve sola (0132).
+ */
+export async function darPorTerminadaSolcot(id: string, motivo: string, recibidas: number) {
+  const texto = motivo.trim();
+  if (!texto) throw new Error("Escribe por qué se da por terminada.");
+  const { error } = await supabase
+    .from("solped")
+    .update({ estado: recibidas > 0 ? "cotizada" : "anulada", motivo_cierre: texto })
+    .eq("id", id)
+    .eq("tipo", "solcot");
+  if (error) throw new Error(error.message);
+}
+
+/** Manda la SOLCOT a Abastecimiento. No pasa por aprobación: no compromete plata. */
+export async function enviarSolcot(id: string) {
+  const { error } = await supabase
+    .from("solped")
+    .update({ estado: "aprobada" })
+    .eq("id", id)
+    .eq("tipo", "solcot")
+    .eq("estado", "borrador");
+  if (error) throw new Error(error.message);
+}
+
+/**
+ * Convierte una SOLCOT en SOLPED (0132): la SOLPED nace en aprobación, con los
+ * mismos ítems y con las cotizaciones que ya respondieron. El número sigue la
+ * serie de SOLPED del contrato, igual que una creada a mano.
+ */
+export async function convertirSolcotEnSolped(
+  solcot: Pick<Solped, "id" | "contratoId">,
+  numeros: NumeroDeSolped[],
+  contrato: { id: string; nombreCorto?: string } | undefined,
+): Promise<{ id: string; numero: string }> {
+  const numero = siguienteNumeroSolped(numeros, contrato ?? { id: solcot.contratoId });
+  const id = idDeSolicitud("solped", solcot.contratoId, numero);
+  const { data, error } = await supabase.rpc("convertir_solcot_en_solped", {
+    p_solcot: solcot.id,
+    p_id: id,
+    p_numero: numero,
+  });
+  if (error) throw new Error(error.message);
+  return { id: (data as string) ?? id, numero };
+}
+
 function mapearSolped(f: FilaSolped): Solped {
   return {
+    tipo: f.tipo ?? "solped",
+    origenSolcotId: f.origen_solcot_id ?? null,
+    origenSolcotNumero: f.origen_solcot_numero ?? null,
+    solpedGeneradaId: f.solped_generada_id ?? null,
+    solpedGeneradaNumero: f.solped_generada_numero ?? null,
+    cotizacionesRecibidas: Number(f.cotizaciones_recibidas ?? 0),
+    motivoCierre: f.motivo_cierre ?? null,
     anexoId: (f.anexo_id as string | null | undefined) ?? null,
     id: f.id,
     numero: f.numero,
@@ -365,21 +501,29 @@ export async function cargarCotizacion(id: string) {
  * Compara la parte numérica, no el texto: "SOLPED-9" no le gana a "SOLPED-097".
  */
 export function siguienteNumeroSolped(
-  solped: NumeroDeSolped[],
+  todas: NumeroDeSolped[],
   contrato?: { id: string; nombreCorto?: string },
+  tipo: TipoSolicitud = "solped",
 ) {
+  /* SOLPED y SOLCOT llevan series separadas (0132): la SOLCOT-MISC-005 no le
+     corre el número a la siguiente SOLPED-MISC. Se separan por el prefijo y no
+     por la columna `tipo`, así esto no depende de la migración. */
+  const esSolcot = (s: NumeroDeSolped) => /^SOLCOT/i.test(s.numero.trim());
+  const solped = todas.filter((s) => (tipo === "solcot" ? esSolcot(s) : !esSolcot(s)));
+  const prefijo = prefijoSolicitud[tipo].numero;
+
   const ultimo = (lista: NumeroDeSolped[]) =>
     Math.max(0, ...lista.map((s) => Number(/(\d+)\s*$/.exec(s.numero)?.[1] ?? 0)));
-  if (!contrato) return `SOLPED-${String(ultimo(solped) + 1).padStart(3, "0")}`;
+  if (!contrato) return `${prefijo}-${String(ultimo(solped) + 1).padStart(3, "0")}`;
 
   /* Cada contrato lleva su propia serie: el código del contrato va en el número
      (así dos contratos pueden tener su "001" sin chocar) y el correlativo sigue
      solo lo que ese contrato ya emitió. */
   const codigo = codigoDeContrato(contrato);
   let n = ultimo(solped.filter((s) => s.contratoId === contrato.id)) + 1;
-  const tomado = (c: string) => solped.some((s) => s.numero === c);
-  let candidato = `SOLPED-${codigo}-${String(n).padStart(3, "0")}`;
-  while (tomado(candidato)) candidato = `SOLPED-${codigo}-${String(++n).padStart(3, "0")}`;
+  const tomado = (c: string) => todas.some((s) => s.numero === c);
+  let candidato = `${prefijo}-${codigo}-${String(n).padStart(3, "0")}`;
+  while (tomado(candidato)) candidato = `${prefijo}-${codigo}-${String(++n).padStart(3, "0")}`;
   return candidato;
 }
 
