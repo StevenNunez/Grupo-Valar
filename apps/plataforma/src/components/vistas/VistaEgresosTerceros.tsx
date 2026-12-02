@@ -31,6 +31,9 @@ import {
   type Servicio,
 } from "@/lib/egresos";
 import { diasHastaFecha, formatearFecha, formatearMonto, mesLargo, enPeriodo, gruposDePeriodo } from "@/lib/formato";
+import { BotonImprimir, Impresion } from "../ui/Impresion";
+import { InformeEgresosImprimible, type FilaInforme } from "../InformeEgresosImprimible";
+import { descargarCsv, nombreDeArchivo } from "@/lib/csv";
 
 /**
  * Compras y servicios, juntos.
@@ -444,6 +447,8 @@ function Contenidos({
   const [filtro, setFiltro] = useFiltro<Filtrado>("egresos-terceros:estado", "todos");
   const [contrato, setContrato] = useFiltro("egresos-terceros:contrato", "todos");
   const [texto, setTexto] = useState("");
+  const [imprimiendo, setImprimiendo] = useState(false);
+  const usuario = useUsuario();
 
   /* Un anexo se controla como un contrato aparte: Carpas tiene su propia opción. */
   const unidadDeFila = (e: EgresoTercero) => unidadDe(anexos, e.contratoId, e.anexoId);
@@ -514,6 +519,54 @@ function Contenidos({
     return dias !== null && dias <= 30;
   }).length;
 
+  /* ── El informe: lo mismo que está a la vista, para imprimir o llevar a Excel ── */
+  const tituloUnidad = (id: string) => {
+    const propio = opcionesContrato.find((o) => o.id === id)?.titulo ?? id;
+    if (!id.includes("#")) return propio;
+    const madre = id.split("#")[0];
+    const c = contratos.find((x) => x.id === madre);
+    return `${propio} · anexo del contrato ${madre}${c ? ` ${c.nombreCorto || c.nombre}` : ""}`;
+  };
+  const textoUnidad = contrato === "todos" ? "Todos los contratos" : tituloUnidad(contrato);
+  const textoPeriodo = (() => {
+    const ms = [...new Set(contables.map((e) => primeroDelMes(e.periodo)))].sort();
+    const rango = ms.length === 0 ? "" : ms.length === 1 ? mesLargo(ms[0]) : `${mesLargo(ms[0])} — ${mesLargo(ms[ms.length - 1])}`;
+    if (mes === "todos") return rango ? `Todos los meses (${rango})` : "Todos los meses";
+    if (mes === "cerrados") return rango ? `Meses cerrados (${rango})` : "Meses cerrados";
+    return mesLargo(mes);
+  })();
+  const textoFiltros =
+    [filtro !== "todos" ? `Estatus: ${opciones.find((o) => o.id === filtro)?.titulo}` : null, texto.trim() ? `Búsqueda: «${texto.trim()}»` : null]
+      .filter(Boolean)
+      .join(" · ") || null;
+  const filasInforme: FilaInforme[] = contables.map((e) => ({
+    id: e.id,
+    documento: e.documento,
+    origen: e.rendidoPor ? "Reembolso" : `${nombreOrigen[e.origen]}${e.clase ? ` · ${tiposServicio.find((t) => t.id === e.clase)?.titulo ?? e.clase}` : ""}`,
+    fecha: e.fecha,
+    periodo: e.periodo,
+    proveedor: e.rendidoPor ? `Rindió ${e.rendidoPor}` : e.tercero,
+    unidad: tituloUnidad(unidadDeFila(e)),
+    categoria: e.categoria,
+    detalle: e.detalle,
+    estado: e.rendidoPor
+      ? e.estadoPago === "pagada" ? "Reembolso devuelto" : "Reembolso por devolver"
+      : (pagoDe(e, boletas.has(e.id))?.texto ?? ""),
+    neto: e.neto,
+    iva: e.iva,
+    total: e.total,
+    pagado: e.origen === "orden" ? e.totalPagado : e.estadoPago === "pagada" ? e.total : e.totalPagado,
+    porPagar: montoPorPagar(e),
+  }));
+  const descargar = () =>
+    descargarCsv(
+      `compras-y-servicios-${nombreDeArchivo(`${textoUnidad.split(" · ")[0]} ${mes === "todos" ? "todos los meses" : mes === "cerrados" ? "meses cerrados" : mes.slice(0, 7)}`)}`,
+      ["Período", "Fecha", "N°", "Documento", "Tipo", "Proveedor", "Contrato / anexo", "Categoría", "Detalle", "Estado", "Neto", "IVA", "Total", "Pagado", "Por pagar"],
+      [...filasInforme]
+        .sort((a, b) => a.periodo.localeCompare(b.periodo) || a.fecha.localeCompare(b.fecha))
+        .map((f) => [f.periodo.slice(0, 7), f.fecha, f.id, f.documento, f.origen, f.proveedor, f.unidad, f.categoria, f.detalle, f.estado, f.neto, f.iva, f.total, f.pagado, f.porPagar]),
+    );
+
   return (
     <>
       <Resumen
@@ -552,6 +605,13 @@ function Contenidos({
             {avisosPlazo > 0 && <Chip tono="aviso">{avisosPlazo} {avisosPlazo === 1 ? "servicio por vencer o vencido" : "servicios por vencer o vencidos"}</Chip>}
             {pagoVencido.length > 0 && <Chip tono="critico">{pagoVencido.length} {pagoVencido.length === 1 ? "pago vencido" : "pagos vencidos"} · {formatearMonto(sumaPorPagar(pagoVencido))}</Chip>}
             {porPagar.length > 0 && <Chip tono="info">{porPagar.length} por pagar · {formatearMonto(sumaPorPagar(porPagar))}</Chip>}
+            {/* Con un contrato elegido, lo normal es querer todo lo gastado en él, no solo un mes. */}
+            {contrato !== "todos" && mes !== "todos" && (
+              <button type="button" onClick={() => alCambiarMes("todos")}
+                className="rounded-full border border-cyan-deep px-3 py-1 text-xs font-semibold text-cyan-deep hover:bg-cyan-deep hover:text-white">
+                Ver todos los meses de {textoUnidad.split(" · ")[0]}
+              </button>
+            )}
             {porDevolver.length > 0 && <Chip tono="aviso">{porDevolver.length} {porDevolver.length === 1 ? "reembolso por devolver" : "reembolsos por devolver"} · {formatearMonto(porDevolver.reduce((t, e) => t + e.total, 0))}</Chip>}
           </>
         }
@@ -577,6 +637,21 @@ function Contenidos({
             <CampoFiltro etiqueta="Estatus">
               <Filtro etiqueta="Estatus" opciones={opciones} valor={filtro} alCambiar={setFiltro} />
             </CampoFiltro>
+            {/* El informe sale con estos mismos filtros: Carpas + Todos los meses = todo lo gastado en Carpas. */}
+            <div className="flex flex-wrap gap-2 sm:ml-auto">
+              <BotonImprimir onClick={() => setImprimiendo(true)} />
+              <button
+                type="button"
+                onClick={descargar}
+                disabled={filasInforme.length === 0}
+                className="inline-flex items-center gap-2 rounded-full border border-mist-deep bg-white px-5 py-2.5 text-sm font-semibold text-ink-soft transition-colors hover:border-ink hover:text-ink disabled:opacity-50"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                  <path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                Descargar Excel
+              </button>
+            </div>
           </>
         }
       >
@@ -601,6 +676,19 @@ function Contenidos({
           }
         />
       </Panel>
+
+      {imprimiendo && (
+        <Impresion titulo="Vista previa del informe de Compras y Servicios" alCerrar={() => setImprimiendo(false)}>
+          <InformeEgresosImprimible
+            filas={filasInforme}
+            unidad={textoUnidad}
+            periodo={textoPeriodo}
+            filtros={textoFiltros}
+            anuladas={anuladas}
+            emitidoPor={usuario.nombre}
+          />
+        </Impresion>
+      )}
     </>
   );
 }
