@@ -67,6 +67,15 @@ const trazos: Record<Seccion["icono"], React.ReactNode> = {
       <path d="M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7M3 13h18" strokeLinejoin="round" />
     </>
   ),
+  // Un camión: lo que se arrienda (vehículos, maquinaria, equipos).
+  arriendos: (
+    <>
+      <path d="M2.5 6.5h11v9.5h-11Z" strokeLinejoin="round" />
+      <path d="M13.5 9.5h4l3.5 3.5v3h-7.5" strokeLinejoin="round" />
+      <circle cx="7" cy="17.5" r="1.8" />
+      <circle cx="17" cy="17.5" r="1.8" />
+    </>
+  ),
   articulos: (
     <>
       <path d="M3 8.5 12 4l9 4.5v7L12 20l-9-4.5Z" strokeLinejoin="round" />

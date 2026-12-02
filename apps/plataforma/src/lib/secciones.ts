@@ -42,6 +42,7 @@ export type Seccion = {
     | "pagos"
     | "articulos"
     | "activos"
+    | "arriendos"
     | "postulaciones"
     | "proveedores";
   /** Adónde lleva el enlace de la sección (su primera subsección, si tiene). */
@@ -185,6 +186,15 @@ export const seccionesAbastecimiento: Seccion[] = [
     href: `${RAIZ_ABASTECIMIENTO}/pagos/`,
     base: `${RAIZ_ABASTECIMIENTO}/pagos`,
     permiso: "pagos.ver",
+  },
+  /* Qué está arrendado, dónde y hasta cuándo (0135). Lo edita quien emite OC. */
+  {
+    id: "arriendos",
+    titulo: "Arriendos",
+    icono: "arriendos",
+    href: `${RAIZ_ABASTECIMIENTO}/arriendos/`,
+    base: `${RAIZ_ABASTECIMIENTO}/arriendos`,
+    permiso: "ordenes.ver",
   },
   {
     id: "articulos",

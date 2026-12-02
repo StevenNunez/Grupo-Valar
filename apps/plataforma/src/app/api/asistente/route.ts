@@ -42,7 +42,10 @@ Reglas del negocio útiles:
 - Una OC emitida ya es gasto de su mes. Se paga solo con factura; el plazo de pago corre desde la factura (días de crédito del proveedor o el plazo general de Pagos, 30 días).
 - Una factura que cobra algo no recibido queda retenida hasta que llegue o venga la nota de crédito.
 - Una factura grande puede pagarse en cuotas con fechas programadas.
-- Borradores y OC anuladas no cuentan.`;
+- Borradores y OC anuladas no cuentan.
+- Valar paga a proveedores los jueves: agrupa por jueves de pago cuando hables de semanas.
+- Hay pagos mensuales fijos (arriendos, internet, correo) que no vienen de una OC: la proyección los trae como tipo 'mensual', con fecha estimada. Se administran en Pagos → «Pagos mensuales».
+- Reporta por centro de costo: Carpas es un anexo de Misceláneos y se muestra aparte.`;
 
 const usos = new Map<string, number[]>();
 function demasiadas(usuario: string) {

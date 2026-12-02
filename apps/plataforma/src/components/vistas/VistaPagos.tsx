@@ -23,6 +23,7 @@ import { CicloOrden } from "../CicloOrden";
 import { FacturasSii } from "../FacturasSii";
 import { PagosDeFactura } from "../PagosDeFactura";
 import { ParametrosDePago } from "../ParametrosDePago";
+import { PagosMensuales } from "../PagosMensuales";
 import { useConsulta } from "@/lib/consulta";
 import { formatearFecha, formatearMonto, formatearPesos } from "@/lib/formato";
 import { formatearRut } from "@/lib/abastecimiento";
@@ -101,7 +102,9 @@ const pestanas: { id: Pestana; titulo: string }[] = [
 export function VistaPagos() {
   const { estado, recargar } = useConsulta<Datos>(cargar);
   const puedeParametros = usePuede("parametros.editar");
+  const puedeProgramarPagos = usePuede("pagos.programar");
   const [editandoParametros, setEditandoParametros] = useState(false);
+  const [viendoMensuales, setViendoMensuales] = useState(false);
 
   return (
     <>
@@ -109,17 +112,26 @@ export function VistaPagos() {
         titulo="Pagos a proveedores"
         descripcion="Lo que se le debe a cada proveedor y qué se paga esta semana. Una línea sin factura registrada aparece, pero no se paga: es la regla con la que Valar ya trabaja."
         acciones={
-          puedeParametros && estado.estado === "listo" && (
-            <button type="button" onClick={() => setEditandoParametros(true)}
-              className="rounded-full border border-mist-deep px-5 py-2.5 text-sm font-semibold text-ink hover:border-ink">
-              Parámetros
-            </button>
+          estado.estado === "listo" && (
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => setViendoMensuales(true)}
+                className="rounded-full border border-mist-deep px-5 py-2.5 text-sm font-semibold text-ink hover:border-ink">
+                Pagos mensuales
+              </button>
+              {puedeParametros && (
+                <button type="button" onClick={() => setEditandoParametros(true)}
+                  className="rounded-full border border-mist-deep px-5 py-2.5 text-sm font-semibold text-ink hover:border-ink">
+                  Parámetros
+                </button>
+              )}
+            </div>
           )
         }
       />
       {editandoParametros && estado.estado === "listo" && (
         <ParametrosDePago parametros={estado.datos.parametros} alCerrar={() => setEditandoParametros(false)} alGuardado={recargar} />
       )}
+      {viendoMensuales && <PagosMensuales puedeEditar={puedeProgramarPagos} alCerrar={() => setViendoMensuales(false)} />}
 
       <Contenido consulta={estado}>
         {(datos) => <Tablero datos={datos} recargar={recargar} />}
