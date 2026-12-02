@@ -61,3 +61,16 @@ export function opcionesDeCiclos(contratos: ContratoBreve[], ciclos: Cubierto[])
   for (const c of ciclos) if (c.unidadId.includes("#")) lista.set(c.unidadId, c.unidadNombre);
   return [...lista.entries()].map(([id, titulo]) => ({ id, titulo })).sort((a, b) => a.titulo.localeCompare(b.titulo, "es"));
 }
+
+/**
+ * El nombre de una unidad para un informe: "Carpas · anexo del contrato
+ * 9500013862 Misceláneos", o el nombre del contrato. "todos" = "Todos los contratos".
+ */
+export function tituloDeUnidad(opciones: Unidad[], contratos: ContratoBreve[], id: string): string {
+  if (id === "todos") return "Todos los contratos";
+  const propio = opciones.find((o) => o.id === id)?.titulo ?? id;
+  if (!id.includes("#")) return propio;
+  const madre = id.split("#")[0];
+  const c = contratos.find((x) => x.id === madre);
+  return `${propio} · anexo del contrato ${madre}${c ? ` ${c.nombreCorto || c.nombre}` : ""}`;
+}

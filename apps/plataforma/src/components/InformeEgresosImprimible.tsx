@@ -1,9 +1,6 @@
 "use client";
 
-import { LogoMark } from "./Logo";
-import { FirmaTeoLabs } from "./FirmaTeoLabs";
-import { direccionCompleta } from "@/lib/empresa";
-import { useEmpresa } from "@/lib/empresa-cliente";
+import { CifraInforme as Cifra, HojaInforme, hoyIso, porcentajeDe, TituloInforme as Titulo } from "./ui/PiezasInforme";
 import { formatearFecha, formatearPesos, mesLargo } from "@/lib/formato";
 
 /**
@@ -54,10 +51,9 @@ export function InformeEgresosImprimible({
   anuladas: number;
   emitidoPor: string;
 }) {
-  const datos = useEmpresa();
   const suma = (ls: FilaInforme[], k: "neto" | "iva" | "total" | "pagado" | "porPagar") => ls.reduce((t, f) => t + f[k], 0);
   const neto = suma(filas, "neto");
-  const porcentaje = (n: number) => (neto > 0 ? `${((n / neto) * 100).toLocaleString("es-CL", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%` : "—");
+  const porcentaje = (n: number) => porcentajeDe(n, neto);
 
   const agrupar = (clave: (f: FilaInforme) => string) => {
     const m = new Map<string, FilaInforme[]>();
@@ -72,27 +68,13 @@ export function InformeEgresosImprimible({
   const detalle = [...filas].sort((a, b) => a.periodo.localeCompare(b.periodo) || a.fecha.localeCompare(b.fecha));
 
   return (
-    <article className="hoja mx-auto w-full max-w-[210mm] bg-white p-8 text-ink lg:p-12">
-      <header className="flex items-start justify-between gap-8 border-b-2 border-ink pb-5">
-        <div className="flex items-center gap-3">
-          <LogoMark className="h-9 w-auto text-ink" />
-          <div>
-            <p className="font-display text-base font-semibold leading-tight tracking-[0.1em]">{datos.razonSocial.toUpperCase()}</p>
-            <p className="text-xs text-ink-soft">RUT {datos.rut}</p>
-          </div>
-        </div>
-        <div className="text-right">
-          <h1 className="font-display text-2xl font-semibold">COMPRAS Y SERVICIOS</h1>
-          <p className="mt-1 text-sm font-semibold">{unidad}</p>
-          <p className="text-sm text-ink-soft">{periodo}</p>
-        </div>
-      </header>
+    <HojaInforme titulo="COMPRAS Y SERVICIOS" unidad={unidad} periodo={periodo} origen="Compras y Servicios" emitidoPor={emitidoPor}>
 
       <p className="mt-4 text-xs text-ink-soft">
         {filas.length} {filas.length === 1 ? "movimiento" : "movimientos"}
         {filtros ? ` · ${filtros}` : ""}
         {anuladas > 0 ? ` · ${anuladas} ${anuladas === 1 ? "anulado no incluido" : "anulados no incluidos"}` : ""} · Una orden de compra
-        cuenta desde que se emite · Emitido el {formatearFecha(new Date().toISOString().slice(0, 10))} por {emitidoPor}
+        cuenta desde que se emite · Emitido el {formatearFecha(hoyIso())} por {emitidoPor}
       </p>
 
       <section className="mt-6">
@@ -179,26 +161,7 @@ export function InformeEgresosImprimible({
         </table>
       </div>
 
-      <div className="mt-12 grid grid-cols-2 gap-10 text-center text-xs">
-        <div>
-          <div className="mx-auto h-12" />
-          <p className="border-t border-ink pt-2 font-semibold">{emitidoPor}</p>
-          <p className="mt-0.5 text-ink-soft">Elaborado por</p>
-        </div>
-        <div>
-          <div className="mx-auto h-12" />
-          <p className="border-t border-ink pt-2 font-semibold">{datos.representante}</p>
-          <p className="mt-0.5 text-ink-soft">Revisado por</p>
-        </div>
-      </div>
-
-      <p className="mt-8 border-t border-mist pt-3 text-center text-[10px] text-ink-soft">
-        {datos.razonSocial} · {direccionCompleta(datos)} · Documento generado por la Plataforma Valar desde Compras y Servicios.
-      </p>
-      <div className="mt-8 flex justify-center border-t border-mist pt-3">
-        <FirmaTeoLabs />
-      </div>
-    </article>
+    </HojaInforme>
   );
 }
 
@@ -244,21 +207,5 @@ function TablaGrupos({
         ))}
       </tbody>
     </table>
-  );
-}
-
-function Titulo({ children }: { children: React.ReactNode }) {
-  return (
-    <h2 className="border-b border-mist-deep pb-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-soft">{children}</h2>
-  );
-}
-
-function Cifra({ etiqueta, valor, nota }: { etiqueta: string; valor: string; nota?: string }) {
-  return (
-    <div>
-      <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-soft">{etiqueta}</p>
-      <p className="mt-1 font-display text-lg font-semibold tabular-nums">{valor}</p>
-      {nota && <p className="mt-0.5 text-[10px] text-ink-soft">{nota}</p>}
-    </div>
   );
 }

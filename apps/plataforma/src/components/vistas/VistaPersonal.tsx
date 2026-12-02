@@ -1,14 +1,19 @@
 "use client";
 
 import { useFiltro } from "@/lib/vista-guardada";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Tabla, Total, type Columna } from "../ui/Tabla";
 import { CampoFiltro, Contenido, Desplegable, Encabezado, Filtro, Panel, Resumen } from "../ui/Vista";
 import { FormularioPersonal } from "../formularios/FormularioPersonal";
 import { DialogoAdjuntos } from "../ui/Adjuntos";
 import { AccionesFila, BotonNuevo, DialogoHistorial, useEdicion } from "../ui/Historial";
 import { anexoRaiz, cargarAnexos, type Anexo } from "@/lib/anexos";
-import { opcionesDeUnidad, unidadDe, unidades } from "@/lib/unidades";
+import { opcionesDeUnidad, tituloDeUnidad, unidadDe, unidades } from "@/lib/unidades";
+import { useUsuario } from "@/lib/sesion";
+import { BotonExcel, BotonImprimir, Impresion } from "../ui/Impresion";
+import { costoParadaDe, InformePersonalImprimible, type FiniquitoInforme, type RegistroInforme } from "../InformePersonalImprimible";
+import { causalesFiniquito } from "@/lib/finiquitos";
+import { descargarCsv, nombreDeArchivo } from "@/lib/csv";
 import { cargarCampos, type CampoContrato } from "@/lib/campos";
 import { cargarCategorias, type Categoria } from "@/lib/categorias";
 import { useConsulta } from "@/lib/consulta";
@@ -119,6 +124,8 @@ function Contenidos({
   const [mes, setMes] = useFiltro<string>("personal:mes", "todos");
   const [contrato, setContrato] = useFiltro("personal:contrato", "todos");
   const [estatus, setEstatus] = useFiltro<Estatus>("personal:estatus", "todos");
+  const [imprimiendo, setImprimiendo] = useState(false);
+  const usuario = useUsuario();
 
   const meses = useMemo(() => {
     const unicos = [...new Set([...datos.personal, ...datos.finiquitos].map((f) => delMes(f.periodo)))].sort().reverse();
@@ -193,8 +200,63 @@ function Contenidos({
     return a ? a.nombre?.trim() || `Anexo N°${a.numero}` : null;
   };
 
+  /* ── El informe: lo mismo que está a la vista, para imprimir o llevar a Excel ── */
+  const tituloUnidad = (id: string) => tituloDeUnidad(opcionesContrato, datos.contratos, id);
+  const textoUnidad = tituloUnidad(contrato);
+  const textoPeriodo = (() => {
+    const ms = [...new Set([...visibles, ...finiquitosVisibles].map((f) => delMes(f.periodo)))].sort();
+    const rango = ms.length === 0 ? "" : ms.length === 1 ? mesLargo(ms[0]) : `${mesLargo(ms[0])} — ${mesLargo(ms[ms.length - 1])}`;
+    if (mes === "todos") return rango ? `Todos los meses (${rango})` : "Todos los meses";
+    if (mes === "cerrados") return rango ? `Meses cerrados (${rango})` : "Meses cerrados";
+    return mesLargo(mes);
+  })();
+  const textoFiltros = estatus !== "todos" ? `Estatus: ${estatusPersonal.find((e) => e.id === estatus)?.titulo}` : null;
+  const registrosInforme: RegistroInforme[] = visibles.map((f) => ({ ...f, unidad: tituloUnidad(unidadDe(anexos, f.contratoId, f.anexoId)) }));
+  const finiquitosInforme: FiniquitoInforme[] = finiquitosVisibles.map((f) => ({
+    ...f,
+    unidad: f.contratoId ? tituloUnidad(unidadDe(anexos, f.contratoId, f.anexoId)) : "Oficina Central",
+  }));
+  const descargar = () => {
+    const filasPersonal = [...registrosInforme]
+      .sort((a, b) => a.periodo.localeCompare(b.periodo) || a.unidad.localeCompare(b.unidad, "es"))
+      .map((f) => [
+        f.periodo.slice(0, 7), f.unidad, f.faena, f.dotacion, f.horasHombre, f.sueldoBruto,
+        f.horasExtraCantidad, f.horasExtraMonto, costoParadaDe(f), f.totalNoImponible, f.otrosHaberes,
+        f.otrosHaberesDetalle.map((o) => `${o.concepto}: ${o.monto}`).join(" / "),
+        f.remuneraciones, f.leyesSociales, f.descuentoTrabajador, f.aportePatronal, f.costoTotal,
+      ]);
+    /* Los finiquitos van debajo, con su propio encabezado: son otra cosa y no suman al costo. */
+    const filasFiniquitos = finiquitosInforme.length === 0 ? [] : [
+      [],
+      ["FINIQUITOS (informativo, no suman al costo)"],
+      ["Período", "Contrato / anexo", "Trabajador", "RUT", "Cargo", "Causal", "Fecha de pago", "Indemnización años de servicio", "Indemnización aviso previo", "Feriado proporcional", "Otros", "Total", "Con reserva", "Detalle de la reserva"],
+      ...[...finiquitosInforme].sort((a, b) => a.periodo.localeCompare(b.periodo)).map((f) => [
+        f.periodo.slice(0, 7), f.unidad, f.trabajador, f.rut, f.cargo, causalesFiniquito.find((c) => c.id === f.causal)?.titulo ?? "",
+        f.fechaPago, f.indemnizacionAnios, f.indemnizacionAviso, f.feriadoProporcional, f.otrosMontos, f.total, f.conReserva ? "Sí" : "No", f.reservaDetalle,
+      ]),
+    ];
+    descargarCsv(
+      `personal-${nombreDeArchivo(`${textoUnidad.split(" · ")[0]} ${mes === "todos" ? "todos los meses" : mes === "cerrados" ? "meses cerrados" : mes.slice(0, 7)}`)}`,
+      ["Período", "Contrato / anexo", "Faena", "Dotación", "Horas hombre", "Imponible", "HH extra (horas)", "HH extra (costo)", "De ello parada de planta", "No imponible", "Otros haberes", "Detalle otros haberes", "Total haberes", "Imposiciones del trabajador", "Descuentos del trabajador", "Aporte patronal", "Costo total"],
+      [...filasPersonal, ...filasFiniquitos],
+    );
+  };
+
   return (
     <>
+      {imprimiendo && (
+        <Impresion titulo="Vista previa del informe de Personal" alCerrar={() => setImprimiendo(false)}>
+          <InformePersonalImprimible
+            registros={registrosInforme}
+            finiquitos={finiquitosInforme}
+            unidad={textoUnidad}
+            periodo={textoPeriodo}
+            filtros={textoFiltros}
+            emitidoPor={usuario.nombre}
+          />
+        </Impresion>
+      )}
+
       <Resumen
         datos={[
           {
@@ -251,6 +313,11 @@ function Contenidos({
             <CampoFiltro etiqueta="Estatus">
               <Filtro etiqueta="Estatus" opciones={estatusPersonal} valor={estatus} alCambiar={setEstatus} />
             </CampoFiltro>
+            {/* El informe sale con estos mismos filtros: Carpas + Todos los meses = todo el personal de Carpas. */}
+            <div className="flex flex-wrap gap-2 sm:ml-auto">
+              <BotonImprimir onClick={() => setImprimiendo(true)} />
+              <BotonExcel onClick={descargar} disabled={registrosInforme.length === 0 && finiquitosInforme.length === 0} />
+            </div>
           </>
         }
       >

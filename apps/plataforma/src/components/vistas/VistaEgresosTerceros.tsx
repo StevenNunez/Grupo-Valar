@@ -20,7 +20,7 @@ import { usePuede, useUsuario } from "@/lib/sesion";
 import { cargarOrdenes, type Orden } from "@/lib/ordenes";
 import { cargarAnexos, type Anexo } from "@/lib/anexos";
 import { cargarContratosBreve, esOficina, type ContratoBreve } from "@/lib/contratos";
-import { opcionesDeUnidad, unidadDe, unidades } from "@/lib/unidades";
+import { opcionesDeUnidad, tituloDeUnidad, unidadDe, unidades } from "@/lib/unidades";
 import {
   cargarCompras,
   cargarEgresosTerceros,
@@ -31,7 +31,7 @@ import {
   type Servicio,
 } from "@/lib/egresos";
 import { diasHastaFecha, formatearFecha, formatearMonto, mesLargo, enPeriodo, gruposDePeriodo } from "@/lib/formato";
-import { BotonImprimir, Impresion } from "../ui/Impresion";
+import { BotonExcel, BotonImprimir, Impresion } from "../ui/Impresion";
 import { InformeEgresosImprimible, type FilaInforme } from "../InformeEgresosImprimible";
 import { descargarCsv, nombreDeArchivo } from "@/lib/csv";
 
@@ -520,14 +520,8 @@ function Contenidos({
   }).length;
 
   /* ── El informe: lo mismo que está a la vista, para imprimir o llevar a Excel ── */
-  const tituloUnidad = (id: string) => {
-    const propio = opcionesContrato.find((o) => o.id === id)?.titulo ?? id;
-    if (!id.includes("#")) return propio;
-    const madre = id.split("#")[0];
-    const c = contratos.find((x) => x.id === madre);
-    return `${propio} · anexo del contrato ${madre}${c ? ` ${c.nombreCorto || c.nombre}` : ""}`;
-  };
-  const textoUnidad = contrato === "todos" ? "Todos los contratos" : tituloUnidad(contrato);
+  const tituloUnidad = (id: string) => tituloDeUnidad(opcionesContrato, contratos, id);
+  const textoUnidad = tituloUnidad(contrato);
   const textoPeriodo = (() => {
     const ms = [...new Set(contables.map((e) => primeroDelMes(e.periodo)))].sort();
     const rango = ms.length === 0 ? "" : ms.length === 1 ? mesLargo(ms[0]) : `${mesLargo(ms[0])} — ${mesLargo(ms[ms.length - 1])}`;
@@ -640,17 +634,7 @@ function Contenidos({
             {/* El informe sale con estos mismos filtros: Carpas + Todos los meses = todo lo gastado en Carpas. */}
             <div className="flex flex-wrap gap-2 sm:ml-auto">
               <BotonImprimir onClick={() => setImprimiendo(true)} />
-              <button
-                type="button"
-                onClick={descargar}
-                disabled={filasInforme.length === 0}
-                className="inline-flex items-center gap-2 rounded-full border border-mist-deep bg-white px-5 py-2.5 text-sm font-semibold text-ink-soft transition-colors hover:border-ink hover:text-ink disabled:opacity-50"
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-                  <path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                Descargar Excel
-              </button>
+              <BotonExcel onClick={descargar} disabled={filasInforme.length === 0} />
             </div>
           </>
         }
