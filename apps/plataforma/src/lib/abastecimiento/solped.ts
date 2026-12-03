@@ -192,6 +192,8 @@ export type FiltrosSolped = {
   conCompra: boolean;
   /** Id del contrato, o vacío para todos. */
   contrato: string;
+  /** Un anexo elegido: sus ids (el anexo y sus adendas). Nulo = todo el contrato. */
+  anexos: string[] | null;
   mes: string;
   texto: string;
   orden: OrdenDeListaSolped;
@@ -218,6 +220,7 @@ async function paginaSolped(f: FiltrosSolped, desde: number, cuantos: number, po
   if (f.excluir) q = q.not("estado", "in", `(${f.excluir.join(",")})`);
   if (f.conCompra) q = q.gt("cantidad_comprada", 0);
   if (f.contrato) q = q.eq("contrato_id", f.contrato);
+  if (f.anexos) q = q.in("anexo_id", f.anexos);
   if (f.mes) {
     const [a, m] = f.mes.split("-").map(Number);
     const siguiente = m === 12 ? `${a + 1}-01-01` : `${a}-${String(m + 1).padStart(2, "0")}-01`;

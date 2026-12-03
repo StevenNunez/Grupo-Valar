@@ -40,6 +40,7 @@ import {
 } from "@/lib/abastecimiento";
 import { useListaServidor, useRetardado } from "@/lib/lista-servidor";
 import { cargarContratosBreve, opcionesDeContrato, type ContratoBreve } from "@/lib/contratos";
+import { anexoRaiz, cargarAnexos, type Anexo } from "@/lib/anexos";
 import { actualizar } from "@/lib/crud";
 import { cargarDashboard, type FilaCategoria } from "@/lib/dashboard";
 import { formatearFecha, formatearNumero } from "@/lib/formato";
@@ -126,6 +127,8 @@ const nombreMes = (aaaamm: string) => {
 
 type Datos = {
   contratos: ContratoBreve[];
+  /** Para filtrar por anexo (Carpas): se controla como un contrato aparte. */
+  anexos: Anexo[];
   categorias: FilaCategoria[];
   /** El maestro, para autocompletar los ítems al armar la solicitud. */
   articulos: Articulo[];
@@ -138,8 +141,10 @@ type Datos = {
 };
 
 async function cargar(tipo: TipoSolicitud): Promise<Datos> {
-  const [contratos, dashboard, articulos, pendientes, numeros, resumen] = await Promise.all([
+  const [contratos, anexos, dashboard, articulos, pendientes, numeros, resumen] = await Promise.all([
     cargarContratosBreve({ conOficina: true }),
+    // Sin anexos, el filtro ofrece solo los contratos, como antes.
+    cargarAnexos().catch(() => [] as Anexo[]),
     cargarDashboard(),
     /* El catálogo no puede tumbar la pantalla: si la 0027 todavía no está
        aplicada, la solicitud se sigue armando escribiendo a mano. */
@@ -149,7 +154,7 @@ async function cargar(tipo: TipoSolicitud): Promise<Datos> {
     cargarNumerosSolped(),
     cargarResumenSolped(tipo),
   ]);
-  return { contratos, categorias: dashboard.categorias, articulos, pendientes, numeros, resumen };
+  return { contratos, anexos, categorias: dashboard.categorias, articulos, pendientes, numeros, resumen };
 }
 
 /**
@@ -187,6 +192,20 @@ function AbrirDesdeAviso({ alAbrir, ruta }: { alAbrir: (s: Solped) => void; ruta
   return null;
 }
 
+/**
+ * Los contratos del filtro, cada uno seguido de sus anexos («Carpas»): un anexo
+ * se controla como un contrato aparte y tiene sus propias solicitudes. Elegir
+ * el contrato muestra todo, anexos incluidos.
+ */
+function opcionesConAnexos(contratos: ContratoBreve[], anexos: Anexo[]) {
+  return opcionesDeContrato(contratos).flatMap((c) => [
+    c,
+    ...anexos
+      .filter((a) => a.contratoId === c.id && a.estado !== "anulado" && anexoRaiz(anexos, a.id) === a.id)
+      .map((a) => ({ id: `${c.id}#${a.id}`, titulo: `  ↳ ${a.nombre?.trim() || `Anexo N°${a.numero}`}` })),
+  ]);
+}
+
 /** En compra a medias: ya salió alguna orden y todavía faltan ítems por cubrir. */
 const enCompraIncompleta = (s: Solped, pendientes: Record<string, number>) =>
   s.tipo === "solped" && !CERRADAS.includes(s.estado) && s.cantidadComprada > 0 && (pendientes[s.id] ?? 0) > 0;
@@ -197,7 +216,7 @@ export function VistaSolped({ tipo = "solped" }: { tipo?: TipoSolicitud }) {
   // Con clave, la pantalla abre al tiro con lo último que se vio y se refresca por detrás.
   const { estado, recargar: recargarBase } = useConsulta<Datos>(
     () => cargar(tipo),
-    `${usuario.id}:${usuario.empresa}:${tipo}-v3`,
+    `${usuario.id}:${usuario.empresa}:${tipo}-v4`,
   );
   const edicion = useEdicion<Solped>("solped");
   const [firmando, setFirmando] = useState<Solped | null>(null);
@@ -212,8 +231,18 @@ export function VistaSolped({ tipo = "solped" }: { tipo?: TipoSolicitud }) {
   const [orden, setOrden] = useState<OrdenDeListaSolped>("fecha-desc");
   const buscado = useRetardado(texto);
 
+  const anexos = estado.estado === "listo" ? estado.datos.anexos : null;
+
   // Lo que la base resuelve. «Faltan ítems por comprar» además se afina acá abajo.
   const filtros = useMemo<FiltrosSolped>(() => {
+    /* «contrato#anexo»: las solicitudes de ese anexo y de sus adendas. Mientras
+       los anexos cargan, al menos el anexo mismo. */
+    const [madre, raiz] = contrato.split("#");
+    const delAnexo = raiz
+      ? anexos
+        ? anexos.filter((a) => a.contratoId === madre && anexoRaiz(anexos, a.id) === raiz).map((a) => a.id)
+        : [raiz]
+      : null;
     const cerradas = tipo === "solcot" ? CERRADAS_SOLCOT : CERRADAS;
     return {
       tipo,
@@ -229,12 +258,13 @@ export function VistaSolped({ tipo = "solped" }: { tipo?: TipoSolicitud }) {
                 : null,
       excluir: filtro === "abiertas" || filtro === "incompletas" ? cerradas : null,
       conCompra: filtro === "incompletas",
-      contrato,
+      contrato: madre ?? "",
+      anexos: delAnexo,
       mes,
       texto: buscado,
       orden,
     };
-  }, [tipo, filtro, contrato, mes, buscado, orden]);
+  }, [tipo, filtro, contrato, mes, buscado, orden, anexos]);
 
   const pendientes = estado.estado === "listo" ? estado.datos.pendientes : null;
   const soloIncompletas = useMemo(
@@ -521,7 +551,7 @@ function Contenidos({
             className="max-w-[16rem] rounded-full border border-mist-deep bg-white px-4 py-2 text-sm font-semibold text-ink-soft"
           >
             <option value="">Todos los contratos</option>
-            {opcionesDeContrato(contratos).map((c) => (
+            {opcionesConAnexos(contratos, datos.anexos).map((c) => (
               <option key={c.id} value={c.id}>
                 {c.titulo}
               </option>
