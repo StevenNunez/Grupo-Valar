@@ -51,7 +51,7 @@ const tonoEtapa: Record<Etapa, Tono> = {
   cerrado: "bueno",
 };
 
-const nombreEtapa: Record<Etapa, string> = {
+export const nombreEtapa: Record<Etapa, string> = {
   edp: "Por aprobar",
   orden: "Falta la orden",
   factura: "Falta facturar",

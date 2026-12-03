@@ -51,6 +51,26 @@ export function InformeEgresosImprimible({
   anuladas: number;
   emitidoPor: string;
 }) {
+  return (
+    <HojaInforme titulo="COMPRAS Y SERVICIOS" unidad={unidad} periodo={periodo} origen="Compras y Servicios" emitidoPor={emitidoPor}>
+
+      <p className="mt-4 text-xs text-ink-soft">
+        {filas.length} {filas.length === 1 ? "movimiento" : "movimientos"}
+        {filtros ? ` · ${filtros}` : ""}
+        {anuladas > 0 ? ` · ${anuladas} ${anuladas === 1 ? "anulado no incluido" : "anulados no incluidos"}` : ""} · Una orden de compra
+        cuenta desde que se emite · Emitido el {formatearFecha(hoyIso())} por {emitidoPor}
+      </p>
+
+      <CuerpoInformeEgresos filas={filas} />
+    </HojaInforme>
+  );
+}
+
+/**
+ * Lo de adentro de la hoja: resumen, agrupaciones y detalle. Lo usa también el
+ * informe de cierre del contrato, como su parte de gastos.
+ */
+export function CuerpoInformeEgresos({ filas }: { filas: FilaInforme[] }) {
   const suma = (ls: FilaInforme[], k: "neto" | "iva" | "total" | "pagado" | "porPagar") => ls.reduce((t, f) => t + f[k], 0);
   const neto = suma(filas, "neto");
   const porcentaje = (n: number) => porcentajeDe(n, neto);
@@ -68,15 +88,7 @@ export function InformeEgresosImprimible({
   const detalle = [...filas].sort((a, b) => a.periodo.localeCompare(b.periodo) || a.fecha.localeCompare(b.fecha));
 
   return (
-    <HojaInforme titulo="COMPRAS Y SERVICIOS" unidad={unidad} periodo={periodo} origen="Compras y Servicios" emitidoPor={emitidoPor}>
-
-      <p className="mt-4 text-xs text-ink-soft">
-        {filas.length} {filas.length === 1 ? "movimiento" : "movimientos"}
-        {filtros ? ` · ${filtros}` : ""}
-        {anuladas > 0 ? ` · ${anuladas} ${anuladas === 1 ? "anulado no incluido" : "anulados no incluidos"}` : ""} · Una orden de compra
-        cuenta desde que se emite · Emitido el {formatearFecha(hoyIso())} por {emitidoPor}
-      </p>
-
+    <>
       <section className="mt-6">
         <Titulo>Resumen</Titulo>
         <div className="mt-3 grid grid-cols-4 gap-4 border-y border-mist-deep py-4">
@@ -160,8 +172,7 @@ export function InformeEgresosImprimible({
           </tbody>
         </table>
       </div>
-
-    </HojaInforme>
+    </>
   );
 }
 

@@ -256,6 +256,24 @@ export async function cargarLineasDeNomina(nominaId: string): Promise<LineaDeNom
   }));
 }
 
+/**
+ * Los correos que quedaron escritos en el archivo ya generado (líneas 03): a
+ * esos avisa el banco cada abono. Pueden diferir del convenio si se cambió
+ * después de generar.
+ */
+export async function correosDelArchivo(nominaId: string): Promise<string[]> {
+  const { data, error } = await supabase.from("nominas_pago").select("archivo_txt").eq("id", nominaId).maybeSingle();
+  if (error) throw new Error(error.message);
+  const correos = new Set<string>();
+  for (const l of (data?.archivo_txt ?? "").split(/\r?\n/)) {
+    if (l.startsWith("03") && l.slice(26, 29) === "EMA") {
+      const c = l.slice(29, 109).trim();
+      if (c) correos.add(c);
+    }
+  }
+  return [...correos];
+}
+
 /** Lo que ya está en alguna nómina viva (borrador o generada), para no ofrecerlo dos veces. */
 export async function cargarComprasEnNominas(): Promise<Set<string>> {
   const { data, error } = await supabase

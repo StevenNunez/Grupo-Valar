@@ -689,7 +689,11 @@ export function siguienteIdCompra(existentes: Compra[], contratoId: string, peri
   const base = `CO-${contratoId.replace(/^C-/, "")}-${periodo.slice(0, 7)}`;
   const usados = new Set(existentes.map((c) => c.id));
 
-  if (!usados.has(base)) return base;
+  /* El código base solo si el mes está vacío: con «CO-…-2026-09-I177» ya
+     cargada, una compra «CO-…-2026-09» se confundía con sus líneas antes de la
+     0140 («se está facturando más de lo pedido»). */
+  const mesOcupado = [...usados].some((id) => id.startsWith(`${base}-`));
+  if (!usados.has(base) && !mesOcupado) return base;
   let n = 2;
   while (usados.has(`${base}-${n}`)) n += 1;
   return `${base}-${n}`;

@@ -6,6 +6,12 @@ import { cargarCategorias, type Categoria } from "./categorias";
 import { cargarContratosBreve, type ContratoBreve } from "./contratos";
 import { actualizar } from "./crud";
 import { cargarInformativos, type InformativosContrato } from "./informativos-contrato";
+import { anexoRaiz, cargarAnexos, etiquetaAnexo, type Anexo } from "./anexos";
+import { cargarCiclo, type Ciclo } from "./ingresos";
+import { cargarEgresosTerceros, cargarPersonal, cargarServicios, type CostoPersonal, type EgresoTercero, type Servicio } from "./egresos";
+import { boletasDeHonorarios, cuenta, filaInformeEgreso } from "./egresos-estado";
+import type { FilaInforme } from "@/components/InformeEgresosImprimible";
+import type { FiniquitoInforme, RegistroInforme } from "@/components/InformePersonalImprimible";
 
 /**
  * Cierre económico de un contrato.
@@ -98,4 +104,68 @@ export function guardarObservacionesCierre(id: string, observaciones: string) {
 /** Vuelve a los vigentes: su vigencia se recalcula con las fechas. */
 export function reabrirContrato(id: string) {
   return actualizar("contratos", id, { estado: "activo", cerrado_en: null });
+}
+
+/* ── El informe de cierre: el detalle de cada parte ──────────────────────── */
+
+/** Las partes que se pueden sumar al informe; el resumen general va siempre. */
+export type ParteInforme = "edp" | "gastos" | "sueldos";
+
+export const partesInforme: { id: ParteInforme; titulo: string; descripcion: string }[] = [
+  { id: "edp", titulo: "Estados de pago", descripcion: "Cada EDP con su orden del mandante, su factura y si ya se cobró." },
+  { id: "gastos", titulo: "Gastos", descripcion: "Compras, órdenes y servicios por tipo, categoría, proveedor y mes, con cada documento." },
+  { id: "sueldos", titulo: "Sueldos", descripcion: "Costo de personal mes a mes, horas extra, otros haberes y finiquitos." },
+];
+
+export type DetalleCierre = {
+  /** El nombre de cada unidad del contrato (la base y sus anexos). */
+  nombreUnidad: (anexoId: string | null) => string;
+  ciclos: Ciclo[];
+  gastos: FilaInforme[];
+  /** Gastos anulados: se dice cuántos quedaron fuera. */
+  gastosAnulados: number;
+  personal: RegistroInforme[];
+  finiquitos: FiniquitoInforme[];
+};
+
+/** Trae solo lo que piden las partes elegidas. Los finiquitos vienen con la ficha. */
+export async function cargarDetalleCierre(
+  contratoId: string,
+  partes: ParteInforme[],
+  finiquitos: Finiquito[],
+): Promise<DetalleCierre> {
+  const quiere = (p: ParteInforme) => partes.includes(p);
+  const [anexos, ciclos, egresos, servicios, personal] = await Promise.all([
+    cargarAnexos().catch(() => [] as Anexo[]),
+    quiere("edp") ? cargarCiclo() : Promise.resolve([] as Ciclo[]),
+    quiere("gastos") ? cargarEgresosTerceros() : Promise.resolve([] as EgresoTercero[]),
+    quiere("gastos") ? cargarServicios() : Promise.resolve([] as Servicio[]),
+    quiere("sueldos") ? cargarPersonal() : Promise.resolve([] as CostoPersonal[]),
+  ]);
+
+  const delContrato = anexos.filter((a) => a.contratoId === contratoId);
+  const nombreUnidad = (anexoId: string | null) => {
+    if (!anexoId) return "Contrato base";
+    const raiz = delContrato.find((a) => a.id === anexoRaiz(delContrato, anexoId));
+    return raiz ? raiz.nombre?.trim() || etiquetaAnexo(raiz) : anexoId;
+  };
+
+  const boletas = boletasDeHonorarios(servicios);
+  const egresosDelContrato = egresos.filter((e) => e.contratoId === contratoId);
+  const gastos = egresosDelContrato.filter(cuenta).map((e) => filaInformeEgreso(e, boletas, nombreUnidad(e.anexoId)));
+
+  return {
+    nombreUnidad,
+    ciclos: ciclos
+      .filter((c) => c.contratoId === contratoId)
+      .sort((a, b) => a.periodo.localeCompare(b.periodo) || a.numero - b.numero || a.tipoEdp.localeCompare(b.tipoEdp)),
+    gastos,
+    gastosAnulados: egresosDelContrato.length - gastos.length,
+    personal: personal
+      .filter((p) => p.contratoId === contratoId)
+      .map((p) => ({ ...p, unidad: nombreUnidad(p.anexoId) })),
+    finiquitos: finiquitos
+      .filter((f) => f.contratoId === contratoId)
+      .map((f) => ({ ...f, unidad: nombreUnidad(f.anexoId) })),
+  };
 }

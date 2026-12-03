@@ -39,6 +39,31 @@ export function InformePersonalImprimible({
   filtros: string | null;
   emitidoPor: string;
 }) {
+  return (
+    <HojaInforme titulo="PERSONAL" unidad={unidad} periodo={periodo} origen="Personal" emitidoPor={emitidoPor}>
+      <p className="mt-4 text-xs text-ink-soft">
+        {registros.length} {registros.length === 1 ? "registro de nómina" : "registros de nómina"} (contrato y mes)
+        {filtros ? ` · ${filtros}` : ""} · Los finiquitos son informativos y no suman al costo · Emitido el {formatearFecha(hoyIso())} por {emitidoPor}
+      </p>
+
+      <CuerpoInformePersonal registros={registros} finiquitos={finiquitos} />
+    </HojaInforme>
+  );
+}
+
+/**
+ * Lo de adentro de la hoja: resumen, mes a mes, HH extra, otros haberes y
+ * finiquitos. Lo usa también el informe de cierre del contrato (sueldos).
+ */
+export function CuerpoInformePersonal({
+  registros,
+  finiquitos,
+  tituloFiniquitos = "Finiquitos (informativo, no suman al costo)",
+}: {
+  registros: RegistroInforme[];
+  finiquitos: FiniquitoInforme[];
+  tituloFiniquitos?: string;
+}) {
   const suma = (ls: CostoPersonal[], v: (f: CostoPersonal) => number) => ls.reduce((t, f) => t + v(f), 0);
   const costo = suma(registros, (f) => f.costoTotal);
   const parada = suma(registros, costoParadaDe);
@@ -73,12 +98,7 @@ export function InformePersonalImprimible({
   const otrosHaberes = [...otros.entries()].sort((a, b) => b[1] - a[1]);
 
   return (
-    <HojaInforme titulo="PERSONAL" unidad={unidad} periodo={periodo} origen="Personal" emitidoPor={emitidoPor}>
-      <p className="mt-4 text-xs text-ink-soft">
-        {registros.length} {registros.length === 1 ? "registro de nómina" : "registros de nómina"} (contrato y mes)
-        {filtros ? ` · ${filtros}` : ""} · Los finiquitos son informativos y no suman al costo · Emitido el {formatearFecha(hoyIso())} por {emitidoPor}
-      </p>
-
+    <>
       <section className="mt-6">
         <Titulo>Resumen</Titulo>
         <div className="mt-3 grid grid-cols-4 gap-4 border-y border-mist-deep py-4">
@@ -159,7 +179,7 @@ export function InformePersonalImprimible({
       {finiquitos.length > 0 && (
         /* Un div: al imprimir, una section no se parte entre hojas. */
         <div className="mt-7">
-          <Titulo>Finiquitos (informativo, no suman al costo)</Titulo>
+          <Titulo>{tituloFiniquitos}</Titulo>
           <table className="mt-3 w-full border-collapse text-[11px]">
             <thead>
               <tr className="border-b-2 border-ink text-left text-[9px] font-semibold uppercase tracking-[0.1em]">
@@ -200,7 +220,7 @@ export function InformePersonalImprimible({
           </table>
         </div>
       )}
-    </HojaInforme>
+    </>
   );
 }
 

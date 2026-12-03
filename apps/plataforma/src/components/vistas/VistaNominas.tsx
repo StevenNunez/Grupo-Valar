@@ -35,6 +35,7 @@ import {
   cambiarMontoDeLinea,
   cargarComprasEnNominas,
   cargarConfigBch,
+  correosDelArchivo,
   cargarCuentasBancarias,
   cargarFondos,
   cargarLineasDeNomina,
@@ -155,6 +156,8 @@ type DatosDetalle = {
   fondos: FondoPorRendir[];
   ocupados: Set<string>;
   config: ConfigBch | null;
+  /** Los correos escritos en el archivo ya generado; nulo si aún no hay archivo. */
+  correosArchivo: string[] | null;
 };
 
 async function cargarDetalle(id: string): Promise<DatosDetalle> {
@@ -169,7 +172,8 @@ async function cargarDetalle(id: string): Promise<DatosDetalle> {
   ]);
   const nomina = nominas.find((n) => n.id === id);
   if (!nomina) throw new Error("No se encontró la nómina.");
-  return { nomina, lineas, cuentas, porPagar, fondos, ocupados, config };
+  const correosArchivo = nomina.archivoNombre ? await correosDelArchivo(id) : null;
+  return { nomina, lineas, cuentas, porPagar, fondos, ocupados, config, correosArchivo };
 }
 
 const aCuenta = (c: CuentaBancariaFila): CuentaBancaria => ({
@@ -388,6 +392,15 @@ function CuerpoDetalle({ datos, recargar, alVolver }: { datos: DatosDetalle; rec
             {[...vista.problemas, ...problemasServidor].map((p, i) => <li key={i}>{p.mensaje}</li>)}
           </ul>
         </div>
+      )}
+
+      {nomina.estado !== "anulada" && (
+        <ComprobantesDelBanco
+          correoConvenio={config?.correoAviso ?? null}
+          correosArchivo={nomina.estado === "borrador" ? null : datos.correosArchivo}
+          esPrueba={Boolean(config?.esPrueba)}
+          sePuedeRegenerar={nomina.estado === "generada"}
+        />
       )}
 
       {nomina.estado === "pagada" && (
@@ -780,5 +793,46 @@ function DialogoAnular({ alCerrar, alConfirmar }: { alCerrar: () => void; alConf
         </Boton>
       </div>
     </Dialogo>
+  );
+}
+
+/**
+ * A qué correo manda el banco el comprobante de cada abono (línea 03 del TXT).
+ * En borrador: lo que dice el convenio. Generada o pagada: lo que quedó
+ * escrito en el archivo, que es lo que el banco realmente recibió.
+ */
+function ComprobantesDelBanco({ correoConvenio, correosArchivo, esPrueba, sePuedeRegenerar }: {
+  correoConvenio: string | null;
+  correosArchivo: string[] | null;
+  esPrueba: boolean;
+  sePuedeRegenerar: boolean;
+}) {
+  const generado = correosArchivo !== null;
+  const correos = correosArchivo ?? (correoConvenio ? [correoConvenio] : []);
+  const distinto = sePuedeRegenerar && correoConvenio !== null && !correos.includes(correoConvenio);
+  return (
+    <div className={`mb-5 rounded-2xl border px-5 py-4 text-sm ${correos.length ? "border-mist-deep bg-white" : "border-alerta/40 bg-alerta-suave"}`}>
+      <p className="font-semibold text-ink">Comprobantes del banco</p>
+      {correos.length ? (
+        <p className="mt-1 text-ink-soft">
+          {generado ? "El archivo generado le pide al banco avisar cada abono a " : "Al generar el archivo, el banco avisará cada abono a "}
+          <span className="font-semibold text-ink">{correos.join(", ")}</span>.
+          {esPrueba && " Empresa de prueba: este archivo no se sube al banco."}
+        </p>
+      ) : (
+        <p className="mt-1 text-ink">
+          {generado ? "El archivo generado no lleva correo de aviso: " : "Sin correo de aviso: "}
+          el banco no enviará comprobantes de estas transferencias.
+        </p>
+      )}
+      {distinto && (
+        <p className="mt-1 text-ink">
+          El convenio ahora dice {correoConvenio}: reabre la nómina y genérala de nuevo si quieres que los avisos vayan ahí.
+        </p>
+      )}
+      {!generado && (
+        <p className="mt-1 text-xs text-ink-soft">Se cambia en Pagos → Cuentas bancarias → Convenio con el banco.</p>
+      )}
+    </div>
   );
 }

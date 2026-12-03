@@ -7,17 +7,23 @@ import { PanelFiniquitos } from "./Finiquitos";
 import { InformativosDelContrato } from "./InformativosDelContrato";
 import { Dialogo } from "./ui/Formulario";
 import { Contenido } from "./ui/Vista";
+import { BotonExcel, BotonImprimir, Impresion } from "./ui/Impresion";
+import { descargarExcelCierre, InformeCierreImprimible } from "./InformeCierreImprimible";
 import { useConsulta } from "@/lib/consulta";
 import {
   cargarCierre,
+  cargarDetalleCierre,
   cerrarContrato,
+  partesInforme,
+  type DetalleCierre,
+  type ParteInforme,
   guardarObservacionesCierre,
   reabrirContrato,
   type DatosCierre,
 } from "@/lib/cierre-contrato";
 import type { Contrato } from "@/lib/control-de-gestion";
 import { formatearFecha, formatearMonto, mesLargo } from "@/lib/formato";
-import { usePuede } from "@/lib/sesion";
+import { usePuede, useUsuario } from "@/lib/sesion";
 
 /**
  * Ficha de cierre económico de un contrato.
@@ -137,6 +143,8 @@ export function FichaCierre({
                   alCambiar={recargar}
                 />
               </section>
+
+              <InformeDelCierre contrato={contrato} cierre={d} observaciones={observaciones} />
 
               <section className="mt-6">
                 <label htmlFor="cierre-obs" className="text-xs font-semibold uppercase tracking-[0.14em] text-ink-soft">
@@ -270,5 +278,88 @@ function Cifras({ d }: { d: DatosCierre }) {
         </div>
       ))}
     </dl>
+  );
+}
+
+/**
+ * El informe del cierre: lo general va siempre y se suman las partes que se
+ * elijan. Se eligen con botones y no con casillas: una casilla cuenta como
+ * «cambio sin guardar» para la ventana y la haría preguntar al cerrar.
+ */
+function InformeDelCierre({ contrato, cierre, observaciones }: { contrato: Contrato; cierre: DatosCierre; observaciones: string }) {
+  const usuario = useUsuario();
+  const [partes, setPartes] = useState<ParteInforme[]>(partesInforme.map((p) => p.id));
+  const [preparando, setPreparando] = useState<"pdf" | "excel" | null>(null);
+  const [vista, setVista] = useState<DetalleCierre | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const alternar = (p: ParteInforme) =>
+    setPartes((ps) => (ps.includes(p) ? ps.filter((x) => x !== p) : partesInforme.map((x) => x.id).filter((x) => x === p || ps.includes(x))));
+
+  const preparar = async (como: "pdf" | "excel") => {
+    setPreparando(como);
+    setError(null);
+    try {
+      const detalle = await cargarDetalleCierre(contrato.id, partes, cierre.listaFiniquitos);
+      if (como === "pdf") setVista(detalle);
+      else descargarExcelCierre({ contrato, cierre, detalle, partes, observaciones });
+    } catch (e) {
+      setError(mensajeParaPersona(e, "InformeDelCierre"));
+    } finally {
+      setPreparando(null);
+    }
+  };
+
+  return (
+    <section className="mt-6 rounded-2xl border border-mist-deep bg-mist/30 p-5" aria-labelledby="cierre-informe">
+      <h3 id="cierre-informe" className="text-xs font-semibold uppercase tracking-[0.14em] text-ink-soft">
+        Informe del cierre
+      </h3>
+      <p className="mt-1 text-sm text-ink-soft">
+        Lo general (resultado, mes a mes y observaciones) va siempre. Suma las partes que necesites; cada una trae sus totales y cada documento.
+      </p>
+      <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Partes del informe">
+        {partesInforme.map((p) => {
+          const elegida = partes.includes(p.id);
+          return (
+            <button
+              key={p.id}
+              type="button"
+              aria-pressed={elegida}
+              title={p.descripcion}
+              onClick={() => alternar(p.id)}
+              className={`rounded-full border px-4 py-2 text-sm font-semibold transition-colors ${
+                elegida ? "border-cyan-deep bg-cyan-deep text-white" : "border-mist-deep bg-white text-ink-soft hover:border-ink hover:text-ink"
+              }`}
+            >
+              {elegida ? "✓ " : ""}
+              {p.titulo}
+            </button>
+          );
+        })}
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <BotonImprimir onClick={() => void preparar("pdf")}>{preparando === "pdf" ? "Preparando…" : "Informe PDF"}</BotonImprimir>
+        <BotonExcel onClick={() => void preparar("excel")} disabled={preparando !== null} />
+      </div>
+      {error && (
+        <p role="alert" className="mt-3 rounded-xl bg-peligro-suave px-4 py-3 text-sm font-medium text-peligro">
+          {error}
+        </p>
+      )}
+
+      {vista && (
+        <Impresion titulo={`Vista previa del informe de cierre · ${contrato.nombreCorto || contrato.nombre}`} alCerrar={() => setVista(null)}>
+          <InformeCierreImprimible
+            contrato={contrato}
+            cierre={cierre}
+            detalle={vista}
+            partes={partes}
+            observaciones={observaciones}
+            emitidoPor={usuario.nombre}
+          />
+        </Impresion>
+      )}
+    </section>
   );
 }
