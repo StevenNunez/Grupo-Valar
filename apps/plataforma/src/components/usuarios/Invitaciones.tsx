@@ -121,6 +121,14 @@ export function Invitaciones({ datos, filtros, alGuardado }: Comunes) {
   );
 }
 
+/**
+ * El administrador de contrato aprueba las solicitudes de SUS contratos: no
+ * necesita Abastecimiento completo (cotizar, emitir órdenes, pagos). Al elegir
+ * ese cargo, el acceso parte con lo justo y solo falta marcar sus contratos.
+ */
+const CARGO_ADC = "adc";
+const PERMISOS_ADC = ["solped.ver", "ordenes.ver", "solped.aprobar"];
+
 export function DialogoInvitar({
   datos,
   yo,
@@ -148,6 +156,24 @@ export function DialogoInvitar({
       ]),
     ),
   );
+
+  const puedeAdc = misModulos.some((m) => m.id === "abastecimiento");
+  function perfilAdc() {
+    setBorradores((x) =>
+      Object.fromEntries(
+        Object.keys(x).map((id) => [
+          id,
+          id === "abastecimiento"
+            ? {
+                nivel: "personalizado" as Nivel,
+                permisos: PERMISOS_ADC.filter((p) => datos.permisos.some((q) => q.id === p)),
+                contratos: [],
+              }
+            : sinAcceso,
+        ]),
+      ),
+    );
+  }
 
   const conAcceso = useMemo(
     () => Object.entries(borradores).filter(([, b]) => b.nivel !== null),
@@ -220,7 +246,13 @@ export function DialogoInvitar({
                 nota: c.descripcion ?? undefined,
               }))}
               valor={f.datos.rol}
-              alCambiar={(v) => f.cambiar("rol", v)}
+              alCambiar={(v) => {
+                f.cambiar("rol", v);
+                if (v === CARGO_ADC && puedeAdc) {
+                  setGeneral("ninguno");
+                  perfilAdc();
+                }
+              }}
               ayuda="Es su título. Lo que puede hacer lo decide el acceso de abajo."
             />
           </Campos>
@@ -244,6 +276,24 @@ export function DialogoInvitar({
                   />
                 </div>
               </section>
+            )}
+
+            {general === "ninguno" && f.datos.rol === CARGO_ADC && puedeAdc && (
+              <div className="rounded-2xl border border-cyan/30 bg-cyan/5 p-4 text-sm text-ink">
+                <p className="font-semibold">Administrador de contrato</p>
+                <p className="mt-1 text-ink-soft">
+                  Entra solo a Abastecimiento: ve las solicitudes y órdenes de sus contratos y aprueba
+                  las solicitudes. No cotiza, no emite órdenes ni ve pagos. Le llega el aviso cada vez
+                  que una solicitud de su contrato queda por aprobar. <strong>Marca abajo sus contratos.</strong>
+                </p>
+                <button
+                  type="button"
+                  onClick={perfilAdc}
+                  className="mt-2 text-xs font-semibold text-cyan underline-offset-2 hover:underline"
+                >
+                  Volver a dejar el acceso de administrador de contrato
+                </button>
+              </div>
             )}
 
             {general === "ninguno" &&
