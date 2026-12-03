@@ -113,7 +113,7 @@ export type ParteInforme = "edp" | "gastos" | "sueldos";
 
 export const partesInforme: { id: ParteInforme; titulo: string; descripcion: string }[] = [
   { id: "edp", titulo: "Estados de pago", descripcion: "Cada EDP con su orden del mandante, su factura y si ya se cobró." },
-  { id: "gastos", titulo: "Gastos", descripcion: "Compras, órdenes y servicios por tipo, categoría, proveedor y mes, con cada documento." },
+  { id: "gastos", titulo: "Pago Proveedores", descripcion: "Compras, órdenes y servicios por tipo, categoría, proveedor y mes, con cada documento." },
   { id: "sueldos", titulo: "Sueldos", descripcion: "Costo de personal mes a mes, horas extra, otros haberes y finiquitos." },
 ];
 

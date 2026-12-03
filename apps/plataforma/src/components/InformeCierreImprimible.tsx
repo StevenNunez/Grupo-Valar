@@ -27,16 +27,6 @@ import { formatearFecha, formatearPesos, mesLargo } from "@/lib/formato";
 /** Lo que se vendió: los estados de pago que no fueron rechazados. */
 const vigentes = (ciclos: Ciclo[]) => ciclos.filter((c) => c.estado !== "rechazado");
 
-/** Una factura puede cubrir varios estados de pago: se cuenta una vez. */
-function facturasDe(ciclos: Ciclo[]) {
-  const m = new Map<string, { neto: number; total: number; pagada: boolean }>();
-  for (const c of vigentes(ciclos)) {
-    if (!c.facturaId || m.has(c.facturaId)) continue;
-    m.set(c.facturaId, { neto: c.facturaNeto ?? 0, total: c.facturaTotal ?? c.facturaNeto ?? 0, pagada: c.estadoCobro === "pagada" });
-  }
-  return [...m.values()];
-}
-
 export function InformeCierreImprimible({
   contrato,
   cierre,
@@ -85,7 +75,7 @@ export function InformeCierreImprimible({
       )}
 
       {partes.includes("gastos") && (
-        <Parte numero={numero++} titulo="Gastos con terceros">
+        <Parte numero={numero++} titulo="Pago Proveedores">
           <p className="mt-2 text-xs text-ink-soft">
             Compras, órdenes de compra y servicios del contrato, todos los meses. Una orden de compra cuenta desde que se emite
             {detalle.gastosAnulados > 0 ? ` · ${detalle.gastosAnulados} ${detalle.gastosAnulados === 1 ? "anulado no incluido" : "anulados no incluidos"}` : ""}.
@@ -226,10 +216,11 @@ function Composicion({ cierre, detalle }: { cierre: DatosCierre; detalle: Detall
   const personal = detalle.personal.reduce((t, f) => t + f.costoTotal, 0);
   const diferencia = cierre.costos - terceros - personal;
   const filas: [string, number, string][] = [
-    ["Gastos con terceros", terceros, cierre.reembolsable > 0 ? `Sin ${formatearPesos(cierre.reembolsable)} reembolsables` : "Compras, órdenes y servicios"],
+    ["Pago a proveedores", terceros, cierre.reembolsable > 0 ? `Sin ${formatearPesos(cierre.reembolsable)} reembolsables` : "Compras, órdenes y servicios"],
     ["Personal", personal, "Remuneraciones y leyes sociales"],
   ];
-  if (Math.abs(diferencia) >= 1) filas.push(["Diferencia", diferencia, "No cuadra con el detalle: revisar"]);
+  // Normalmente es cero y no se ve. Si aparece, hay un documento que suma en una lista y no en la otra.
+  if (Math.abs(diferencia) >= 1) filas.push(["Diferencia por revisar", diferencia, "Un documento que no cuadra entre el costo y el detalle"]);
   return (
     <section className="mt-7">
       <Titulo>De qué se compone el costo</Titulo>
@@ -258,12 +249,13 @@ function EstadosDePago({ ciclos }: { ciclos: Ciclo[] }) {
   if (ciclos.length === 0) return <SinDatos />;
   const vivos = vigentes(ciclos);
   const rechazados = ciclos.length - vivos.length;
-  const facturas = facturasDe(ciclos);
-  const neto = vivos.reduce((t, c) => t + c.montoNeto, 0);
-  const facturado = facturas.reduce((t, f) => t + f.neto, 0);
-  const cobrado = facturas.filter((f) => f.pagada).reduce((t, f) => t + f.total, 0);
-  const porCobrar = facturas.filter((f) => !f.pagada).reduce((t, f) => t + f.total, 0);
-  const sinFacturar = vivos.filter((c) => !c.facturaId).reduce((t, c) => t + c.montoNeto, 0);
+  /* Por el estado del EDP, que es lo que siempre está cargado: muchos EDP
+     antiguos se marcaron pagados sin su factura enlazada. */
+  const sumaDe = (ls: Ciclo[]) => ls.reduce((t, c) => t + c.montoNeto, 0);
+  const neto = sumaDe(vivos);
+  const porAprobar = vivos.filter((c) => c.estado === "presentado");
+  const porCobrar = vivos.filter((c) => c.estado === "aprobado" || c.estado === "facturado");
+  const pagados = vivos.filter((c) => c.estado === "pagado");
 
   const unidades = [...new Set(ciclos.map((c) => c.unidadNombre))];
   const variasUnidades = unidades.length > 1;
@@ -276,11 +268,14 @@ function EstadosDePago({ ciclos }: { ciclos: Ciclo[] }) {
     <>
       <section className="mt-5">
         <Titulo>Resumen</Titulo>
-        <div className="mt-3 grid grid-cols-4 gap-4 border-y border-mist-deep py-4">
-          <Cifra etiqueta="Estados de pago" valor={formatearPesos(neto)} nota={`${vivos.length} presentados${rechazados ? ` · ${rechazados} rechazados aparte` : ""}`} />
-          <Cifra etiqueta="Facturado" valor={formatearPesos(facturado)} nota={sinFacturar > 0 ? `Falta facturar ${formatearPesos(sinFacturar)}` : "Todo facturado"} />
-          <Cifra etiqueta="Cobrado" valor={formatearPesos(cobrado)} nota="Con IVA" />
-          <Cifra etiqueta="Por cobrar" valor={formatearPesos(porCobrar)} nota="Con IVA, lo facturado" />
+        <div className="mt-3 grid grid-cols-3 gap-4 border-y border-mist-deep py-4">
+          <Cifra
+            etiqueta="Presentados"
+            valor={formatearPesos(neto)}
+            nota={`${vivos.length} EDP · pagados ${formatearPesos(sumaDe(pagados))}${rechazados ? ` · ${rechazados} rechazados aparte` : ""}`}
+          />
+          <Cifra etiqueta="Pendiente de aprobación" valor={formatearPesos(sumaDe(porAprobar))} nota={`${porAprobar.length} EDP ${porAprobar.length === 1 ? "presentado" : "presentados"} al mandante`} />
+          <Cifra etiqueta="Por cobrar" valor={formatearPesos(sumaDe(porCobrar))} nota={`${porCobrar.length} EDP ${porCobrar.length === 1 ? "aprobado o facturado" : "aprobados o facturados"}, sin pagar`} />
         </div>
       </section>
 
@@ -404,7 +399,7 @@ export function descargarExcelCierre({
 
   if (partes.includes("gastos")) {
     seccion(
-      "GASTOS CON TERCEROS",
+      "PAGO PROVEEDORES",
       ["Período", "Fecha", "N°", "Documento", "Tipo", "Proveedor", "Contrato / anexo", "Categoría", "Detalle", "Estado", "Neto", "IVA", "Total", "Pagado", "Por pagar"],
       [...detalle.gastos]
         .sort((a, b) => a.periodo.localeCompare(b.periodo) || a.fecha.localeCompare(b.fecha))
