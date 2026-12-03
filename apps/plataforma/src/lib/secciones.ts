@@ -180,12 +180,18 @@ export const seccionesAbastecimiento: Seccion[] = [
     permiso: "ordenes.ver",
   },
   {
+    /* Nóminas del Banco de Chile, sus cuentas confirmadas y la caja chica (0137). */
     id: "pagos",
     titulo: "Pagos",
     icono: "pagos",
     href: `${RAIZ_ABASTECIMIENTO}/pagos/`,
     base: `${RAIZ_ABASTECIMIENTO}/pagos`,
-    permiso: "pagos.ver",
+    subsecciones: [
+      { titulo: "Por pagar", href: `${RAIZ_ABASTECIMIENTO}/pagos/`, permiso: "pagos.ver" },
+      { titulo: "Nóminas", href: `${RAIZ_ABASTECIMIENTO}/pagos/nominas/`, permiso: "pagos.ver" },
+      { titulo: "Cuentas bancarias", href: `${RAIZ_ABASTECIMIENTO}/pagos/cuentas-bancarias/`, permiso: "pagos.ver" },
+      { titulo: "Fondos por rendir", href: `${RAIZ_ABASTECIMIENTO}/pagos/fondos/`, permiso: "pagos.ver" },
+    ],
   },
   /* Qué está arrendado, dónde y hasta cuándo (0135). Lo edita quien emite OC. */
   {

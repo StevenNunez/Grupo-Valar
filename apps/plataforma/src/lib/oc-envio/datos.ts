@@ -149,7 +149,7 @@ export type Remitente = {
  */
 export async function remitenteDe(
   pedido: Request,
-  permiso: "ordenes.emitir" | "cotizacion.gestionar" = "ordenes.emitir",
+  permiso: "ordenes.emitir" | "cotizacion.gestionar" | "pagos.ver" | "pagos.marcar" = "ordenes.emitir",
 ): Promise<Remitente | null> {
   const token = pedido.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
