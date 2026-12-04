@@ -7,6 +7,8 @@ import { Buscador, coincide } from "../ui/Buscador";
 import { Dialogo } from "../ui/Formulario";
 import { Contenido, Encabezado } from "../ui/Vista";
 import { FormularioCompra } from "../formularios/FormularioCompra";
+import { FormularioReembolso } from "../formularios/FormularioReembolso";
+import { CajaChicaNueva, CuentaDePersona, rutComoCuenta } from "../nomina/PagoAPersona";
 import { useConsulta } from "@/lib/consulta";
 import { mensajeParaPersona } from "@/lib/errores";
 import { formatearFecha, formatearPesos } from "@/lib/formato";
@@ -210,7 +212,7 @@ function CuerpoDetalle({ datos, recargar, alVolver }: { datos: DatosDetalle; rec
   const [trabajando, setTrabajando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [problemasServidor, setProblemasServidor] = useState<ProblemaNomina[]>([]);
-  const [dialogo, setDialogo] = useState<"agregar" | "pagada" | "anular" | "gasto" | null>(null);
+  const [dialogo, setDialogo] = useState<"agregar" | "pagada" | "anular" | "gasto" | "caja" | "reembolso" | null>(null);
 
   const porId = useMemo(() => new Map(cuentas.map((c) => [c.id, c])), [cuentas]);
   const compraPorId = useMemo(() => new Map(datos.porPagar.filter((c) => c.compraId).map((c) => [c.compraId!, c])), [datos.porPagar]);
@@ -317,6 +319,8 @@ function CuerpoDetalle({ datos, recargar, alVolver }: { datos: DatosDetalle; rec
           {editable && (
             <div className="flex flex-wrap gap-2">
               <Boton variante="secundario" tamano="chico" onClick={() => setDialogo("gasto")}>Gasto al contado nuevo</Boton>
+              <Boton variante="secundario" tamano="chico" onClick={() => setDialogo("reembolso")}>Reembolso nuevo</Boton>
+              <Boton variante="secundario" tamano="chico" onClick={() => setDialogo("caja")}>Caja chica nueva</Boton>
               <Boton tamano="chico" onClick={() => setDialogo("agregar")}>Agregar pagos</Boton>
             </div>
           )}
@@ -457,6 +461,12 @@ function CuerpoDetalle({ datos, recargar, alVolver }: { datos: DatosDetalle; rec
       {dialogo === "gasto" && (
         <GastoAlContado alCerrar={() => setDialogo(null)} alGuardado={() => { setDialogo(null); recargar(); }} />
       )}
+      {dialogo === "reembolso" && (
+        <ReembolsoNuevo alCerrar={() => setDialogo(null)} alGuardado={() => { setDialogo(null); recargar(); setDialogo("agregar"); }} />
+      )}
+      {dialogo === "caja" && (
+        <CajaChicaDeNomina datos={datos} alCerrar={() => setDialogo(null)} alAgregada={() => { setDialogo(null); recargar(); }} />
+      )}
       {dialogo === "pagada" && (
         <DialogoPagada nomina={nomina} alCerrar={() => setDialogo(null)}
           alConfirmar={(f, ref, avisar) => hacer(async () => {
@@ -512,6 +522,8 @@ function DialogoAgregar({ datos, alCerrar, alCambiar }: { datos: DatosDetalle; a
   const [agregados, setAgregados] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [eligiendo, setEligiendo] = useState<{ clave: string; opciones: CuentaBancariaFila[]; hacer: (cuentaId: string) => Promise<void> } | null>(null);
+  /* Un pago sin proveedor (un reembolso): se le paga a una persona, a la cuenta que se elija o se registre. */
+  const [aPersona, setAPersona] = useState<CuentaPorPagar | null>(null);
   const orden = datos.lineas.length;
 
   const pendientes = datos.porPagar.filter(
@@ -553,7 +565,7 @@ function DialogoAgregar({ datos, alCerrar, alCambiar }: { datos: DatosDetalle; a
 
   return (
     <Dialogo abierto alCerrar={alCerrar} ancho="max-w-3xl" titulo="Agregar pagos"
-      descripcion="Lo que se debe y todavía no está en otra nómina. Cada pago va a la cuenta del proveedor; si tiene más de una, eliges cuál.">
+      descripcion="Lo que se debe y todavía no está en otra nómina. Cada pago va a la cuenta del proveedor; un reembolso, a la cuenta de la persona que eliges.">
       <Buscador valor={texto} alCambiar={setTexto} etiqueta="Buscar" placeholder="Proveedor, factura, OC o contrato" />
       {error && <p role="alert" className="mx-6 mt-4 rounded-xl bg-peligro-suave px-4 py-3 text-sm font-medium text-peligro">{error}</p>}
       <div className="max-h-[55vh] overflow-y-auto px-6 py-4">
@@ -592,7 +604,10 @@ function DialogoAgregar({ datos, alCerrar, alCambiar }: { datos: DatosDetalle; a
                 <span className="font-semibold tabular-nums">{formatearPesos(montoAPagar(c))}</span>
                 <Boton tamano="chico" onClick={() => c.origen === "servicio" && !c.proveedorId
                   ? setError(`El servicio ${c.servicioId} no tiene proveedor del maestro, y de ahí sale la cuenta. Ábrelo en Egresos → Servicios y elige el proveedor.`)
-                  : void agregar(c.id, cuentasPara(datos.cuentas, c.proveedorId, null),
+                  : !c.proveedorId
+                    ? setAPersona(c)
+                    // Por proveedor y, si su cuenta se registró sin enlazarlo, por su RUT.
+                    : void agregar(c.id, cuentasPara(datos.cuentas, c.proveedorId, rutComoCuenta(c.rut)),
                   (cuentaId) => agregarPagoANomina(datos.nomina.id, c, cuentaId, orden + agregados.size))}>Agregar</Boton>
               </li>
             ))}
@@ -618,6 +633,18 @@ function DialogoAgregar({ datos, alCerrar, alCambiar }: { datos: DatosDetalle; a
             ))}
           </ul>
         </Dialogo>
+      )}
+
+      {aPersona && (
+        <CuentaDePersona titulo="¿A qué cuenta se le paga?" nombre={aPersona.proveedor} monto={montoAPagar(aPersona)}
+          cuentas={datos.cuentas} alCerrar={() => setAPersona(null)}
+          alElegir={async (cuentaId) => {
+            const c = aPersona;
+            await agregarPagoANomina(datos.nomina.id, c, cuentaId, orden + agregados.size);
+            setAgregados((s) => new Set(s).add(c.id));
+            setAPersona(null);
+            alCambiar();
+          }} />
       )}
     </Dialogo>
   );
@@ -647,6 +674,43 @@ function GastoAlContado({ alCerrar, alGuardado }: { alCerrar: () => void; alGuar
   return (
     <FormularioCompra compra={null} compras={d.compras} contratos={d.contratos} campos={d.campos}
       proveedores={d.proveedores} categorias={d.categorias} alCerrar={alCerrar} alGuardado={alGuardado} />
+  );
+}
+
+/* ── Reembolso nuevo: la rendición de Egresos, que queda por devolver ────── */
+
+function ReembolsoNuevo({ alCerrar, alGuardado }: { alCerrar: () => void; alGuardado: () => void }) {
+  const { estado } = useConsulta<Apoyo>(cargarApoyo);
+  if (estado.estado !== "listo") {
+    return (
+      <Dialogo abierto alCerrar={alCerrar} titulo="Reembolso nuevo">
+        <p className="px-6 py-8 text-sm text-ink-soft">{estado.estado === "error" ? estado.mensaje : "Cargando…"}</p>
+      </Dialogo>
+    );
+  }
+  const d = estado.datos;
+  /* Sin marcar «ya devuelto», el reembolso queda por pagar: al guardarlo se abre
+     «Agregar pagos» para sumarlo a esta nómina con la cuenta de la persona. */
+  return (
+    <FormularioReembolso compra={null} compras={d.compras} contratos={d.contratos} categorias={d.categorias}
+      alCerrar={alCerrar} alGuardado={() => alGuardado()} />
+  );
+}
+
+/* ── Caja chica nueva, directo a esta nómina ──────────────────────────────── */
+
+function CajaChicaDeNomina({ datos, alCerrar, alAgregada }: { datos: DatosDetalle; alCerrar: () => void; alAgregada: () => void }) {
+  const { estado } = useConsulta<ContratoBreve[]>(() => cargarContratosBreve());
+  if (estado.estado !== "listo") {
+    return (
+      <Dialogo abierto alCerrar={alCerrar} titulo="Caja chica nueva">
+        <p className="px-6 py-8 text-sm text-ink-soft">{estado.estado === "error" ? estado.mensaje : "Cargando…"}</p>
+      </Dialogo>
+    );
+  }
+  return (
+    <CajaChicaNueva nominaId={datos.nomina.id} orden={datos.lineas.length} contratos={estado.datos.filter((c) => !esOficina(c.id))}
+      cuentas={datos.cuentas} fondos={datos.fondos} alCerrar={alCerrar} alAgregada={alAgregada} />
   );
 }
 
