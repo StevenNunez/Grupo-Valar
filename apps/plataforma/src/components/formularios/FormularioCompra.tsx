@@ -37,6 +37,17 @@ import { retencionDe } from "@/lib/honorarios";
 import { CasillaHonorarios, ResumenHonorarios } from "../ui/Honorarios";
 
 /**
+ * Las categorías que puede llevar un gasto al contado: las de compras y,
+ * después, las de servicios del contrato. Un servicio pagado al contado (una
+ * grúa, una recarga de extintores) entra por este formulario —es el que llega
+ * a la nómina de pago—, y el Dashboard lo cuenta como Servicios porque
+ * `costos_unificados` clasifica cada compra por la familia de su categoría.
+ */
+function categoriasDeGasto(todas: Categoria[], contratoId: string) {
+  return [...categoriasDe(todas, contratoId, "compras"), ...categoriasDe(todas, contratoId, "servicios")];
+}
+
+/**
  * Una compra directa de Control de Gestión: el documento y sus líneas.
  *
  * Una factura de ferretería trae varias líneas con categorías distintas y a
@@ -178,7 +189,7 @@ export function FormularioCompra({
     ? compra.id
     : siguienteIdCompra(compras, f.datos.contrato_id, f.datos.periodo_control);
 
-  const propias = categoriasDe(categorias, f.datos.contrato_id, "compras");
+  const propias = categoriasDeGasto(categorias, f.datos.contrato_id);
   const afectaIva = (id: string) => categorias.find((c) => c.id === id)?.afectaIva ?? true;
   const neto = lineas.reduce((t, l) => t + netoLinea(l), 0);
   const ivaCalculado = lineas.reduce((t, l) => t + (afectaIva(l.categoria_id) ? ivaDe(netoLinea(l)) : 0), 0);
@@ -200,7 +211,7 @@ export function FormularioCompra({
   function elegirContrato(id: string) {
     if (id !== f.datos.contrato_id) setPropios({});
     f.cambiar("contrato_id", id);
-    const delNuevo = new Set(categoriasDe(categorias, id, "compras").map((c) => c.id));
+    const delNuevo = new Set(categoriasDeGasto(categorias, id).map((c) => c.id));
     setLineas((ls) => ls.map((l) => (delNuevo.has(l.categoria_id) ? l : { ...l, categoria_id: "" })));
   }
 
@@ -448,7 +459,7 @@ export function FormularioCompra({
               <LineasDeGasto
                 lineas={lineas}
                 alCambiar={setLineas}
-                categorias={propias.map((c) => ({ id: c.id, nombre: c.nombre, esActivo: c.esActivo }))}
+                categorias={propias.map((c) => ({ id: c.id, nombre: c.nombre, esActivo: c.esActivo, grupo: c.familia === "servicios" ? "Servicios" : "Compras" }))}
                 afectaIva={afectaIva}
               />
             )}

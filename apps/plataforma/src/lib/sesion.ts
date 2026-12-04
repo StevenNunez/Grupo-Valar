@@ -8,6 +8,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { olvidarConsultas } from "./consulta";
+import { reportarError } from "./errores";
 import { supabase } from "./supabase";
 
 /**
@@ -58,7 +59,9 @@ export type Usuario = {
 export type EstadoSesion =
   | { estado: "cargando" }
   | { estado: "sin-sesion" }
-  | { estado: "con-sesion"; usuario: Usuario };
+  | { estado: "con-sesion"; usuario: Usuario }
+  /** Hay sesión, pero no se pudo confirmar con el servidor (red caída o colgada). */
+  | { estado: "error"; mensaje: string; reintentar: () => void };
 
 /** "Francisco Valdés" → "FV"; "demo" → "DE". */
 function iniciales(nombre: string, correo: string) {
@@ -68,21 +71,40 @@ function iniciales(nombre: string, correo: string) {
   return base.slice(0, 2).toUpperCase();
 }
 
+/** Un corte o una espera agotada: se arregla volviendo a pedir, no es un "no tienes acceso". */
+const ES_DE_RED = /failed to fetch|network|load failed|fetch failed|tiempo agotado|timed out|timeout|aborted|\b(502|503|504|520|522|524)\b/i;
+const INTENTOS_PERFIL = 3;
+const esperar = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
 /** Trae el perfil del usuario. Si aún no existe, arma uno mínimo con el correo. */
 async function cargarUsuario(id: string, correo: string): Promise<Usuario> {
-  const [perfil, accesos, permisos] = await Promise.all([
-    supabase
-      .from("perfiles")
-      .select("nombre, cargo, rol, empresa_id, acceso_general")
-      .eq("id", id)
-      .maybeSingle(),
-    supabase.from("accesos").select("modulo_id, nivel").eq("usuario_id", id),
-    supabase.rpc("mis_permisos"),
-  ]);
+  let perfil, accesos, permisos;
+  for (let intento = 1; ; intento++) {
+    [perfil, accesos, permisos] = await Promise.all([
+      supabase
+        .from("perfiles")
+        .select("nombre, cargo, rol, empresa_id, acceso_general")
+        .eq("id", id)
+        .maybeSingle(),
+      supabase.from("accesos").select("modulo_id, nivel").eq("usuario_id", id),
+      supabase.rpc("mis_permisos"),
+    ]);
+    const fallo = [perfil, accesos, permisos].find((r) => r.error)?.error;
+    if (!fallo) break;
+    if (intento < INTENTOS_PERFIL) {
+      await esperar(1000 * intento);
+      continue;
+    }
+    // Un corte de red NO puede terminar en "entra sin accesos": la persona vería
+    // la plataforma vacía y ese perfil vacío quedaría guardado. Se avisa y se
+    // ofrece reintentar.
+    if (ES_DE_RED.test(fallo.message)) throw new Error(fallo.message);
+    break;
+  }
 
-  // Un fallo acá no debe dejar a nadie fuera: el trigger que crea el perfil
-  // puede ir un instante atrasado respecto del primer login. Sin accesos,
-  // la persona ve la plataforma vacía, que es lo seguro.
+  // Un fallo que no es de red no debe dejar a nadie fuera: el trigger que crea
+  // el perfil puede ir un instante atrasado respecto del primer login. Sin
+  // accesos, la persona ve la plataforma vacía, que es lo seguro.
   for (const r of [perfil, accesos, permisos]) {
     if (r.error) console.warn("No se pudo leer el acceso:", r.error.message);
   }
@@ -229,8 +251,65 @@ export function useSesion(): EstadoSesion {
     let actual: { id: string; correo: string; huella: string } | null = null;
     const previo = usuarioGuardado();
 
-    const { data } = supabase.auth.onAuthStateChange((_evento, sesion) => {
+    /* Volver a abrir desde cero, como cuando la persona recargaba a mano. */
+    const recargarPagina = () => window.location.reload();
+
+    let cargandoId: string | null = null;
+    function cargar(id: string, correo: string) {
+      if (cargandoId === id) return;
+      cargandoId = id;
+      cargarUsuario(id, correo)
+        .then((usuario) => {
+          if (!vigente) return;
+          const h = huella(usuario);
+          actual = { id, correo, huella: h };
+          guardarUsuario(usuario);
+          // Si es lo mismo que ya se mostró desde el guardado, no se vuelve a pintar.
+          if (previo?.id === id && huella(previo) === h) return;
+          setEstado({ estado: "con-sesion", usuario });
+        })
+        .catch((e: unknown) => {
+          if (!vigente) return;
+          // Con el perfil de la última vez en pantalla, se sigue trabajando con él
+          // y se vuelve a confirmar cuando la persona regrese a la pestaña.
+          if (previo?.id === id) {
+            console.warn("No se pudo confirmar el acceso:", e);
+            actual = { id, correo, huella: huella(previo) };
+            return;
+          }
+          reportarError("entrada: leer el perfil", e);
+          setEstado({
+            estado: "error",
+            mensaje: "No pudimos confirmar tu acceso: la conexión no respondió.",
+            reintentar: () => {
+              setEstado({ estado: "cargando" });
+              cargar(id, correo);
+            },
+          });
+        })
+        .finally(() => {
+          if (cargandoId === id) cargandoId = null;
+        });
+    }
+
+    const { data } = supabase.auth.onAuthStateChange((evento, sesion) => {
       if (!sesion?.user) {
+        /* Al abrir, Supabase entrega "sin sesión" también cuando no alcanzó a
+           renovar el token por un corte de red: la sesión sigue guardada y es
+           válida. Mandar a esa persona a la pantalla de ingreso la confunde;
+           mejor decirle qué pasó y dejarla reintentar. Si el token de verdad
+           venció, Supabase lo borra y acá no queda nada guardado. */
+        if (evento === "INITIAL_SESSION" && idDeSesionGuardada()) {
+          reportarError("entrada: renovar la sesión", new Error("Supabase no pudo renovar la sesión guardada al abrir"));
+          if (vigente) {
+            setEstado({
+              estado: "error",
+              mensaje: "No pudimos renovar tu sesión: la conexión no respondió.",
+              reintentar: recargarPagina,
+            });
+          }
+          return;
+        }
         actual = null;
         // Lo que vio esta sesión no puede abrirle la pantalla a la siguiente.
         olvidarConsultas();
@@ -243,15 +322,7 @@ export function useSesion(): EstadoSesion {
       // Supabase avisa varias veces (sesión inicial, token renovado): con el mismo
       // usuario ya cargado no hace falta volver a pedir el perfil.
       if (actual?.id === id) return;
-      cargarUsuario(id, email ?? "").then((usuario) => {
-        if (!vigente) return;
-        const h = huella(usuario);
-        actual = { id, correo: email ?? "", huella: h };
-        guardarUsuario(usuario);
-        // Si es lo mismo que ya se mostró desde el guardado, no se vuelve a pintar.
-        if (previo?.id === id && huella(previo) === h) return;
-        setEstado({ estado: "con-sesion", usuario });
-      });
+      cargar(id, email ?? "");
     });
 
     /* Los accesos se leían una sola vez, al entrar: si un administrador le

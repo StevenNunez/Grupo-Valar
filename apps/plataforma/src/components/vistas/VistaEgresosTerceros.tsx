@@ -266,6 +266,7 @@ export function VistaEgresosTerceros() {
                 contratos={datos.contratos}
                 campos={datos.campos}
                 categorias={datos.categorias}
+                proveedores={datos.proveedores}
                 alCerrar={() => {
                   setCreando(null);
                   edicion.cerrar();

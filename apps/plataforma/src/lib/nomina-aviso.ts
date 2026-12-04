@@ -57,10 +57,13 @@ export async function avisosDeNomina(sb: SupabaseClient, id: string): Promise<Av
         "monto, orden, cuenta_id, cuota:pagos_factura(numero), " +
           "compra:compras(id, documento, boleta_honorarios, proveedor_id, total, " +
           "proveedor_ficha:proveedores(id, razon_social, nombre_fantasia, rut, correo, correo_pago)), " +
+          // Los servicios (0143): se pagan enteros, así que nunca son abono.
+          "servicio:servicios(id, documento, boleta_honorarios, proveedor_id, total, " +
+          "proveedor_ficha:proveedores(id, razon_social, nombre_fantasia, rut, correo, correo_pago)), " +
           "cuenta:cuentas_bancarias(banco, numero)",
       )
       .eq("nomina_id", id)
-      .not("compra_id", "is", null)
+      .or("compra_id.not.is.null,servicio_id.not.is.null")
       .order("orden")
       .order("creado_en"),
     sb.from("config_nomina_bch").select("tope_transferencia, es_prueba").eq("empresa_id", n.empresa_id).maybeSingle(),
@@ -79,9 +82,11 @@ export async function avisosDeNomina(sb: SupabaseClient, id: string): Promise<Av
     cuenta_id: string;
     cuota: { numero: number } | { numero: number }[] | null;
     compra: Compra | Compra[] | null;
+    servicio: Compra | Compra[] | null;
     cuenta: { banco: string; numero: string } | { banco: string; numero: string }[] | null;
   }[]) {
-    const compra = una(l.compra);
+    const servicio = una(l.servicio);
+    const compra = una(l.compra) ?? servicio;
     const ficha = una(compra?.proveedor_ficha);
     if (!compra || !ficha) continue;
 
@@ -105,9 +110,10 @@ export async function avisosDeNomina(sb: SupabaseClient, id: string): Promise<Av
 
     p.monto += Number(l.monto);
     const cuota = una(l.cuota);
-    const tipo = compra.boleta_honorarios ? "Boleta de honorarios" : "Factura";
+    const tipo = compra.boleta_honorarios ? "Boleta de honorarios" : servicio ? "Servicio" : "Factura";
     const numero = compra.documento ? ` N.º ${compra.documento}` : "";
-    const parcial = cuota ? ` · cuota ${cuota.numero}` : Number(l.monto) < Number(compra.total) ? " · abono" : "";
+    // Un servicio se paga por su líquido (total menos la retención): no es abono.
+    const parcial = cuota ? ` · cuota ${cuota.numero}` : !servicio && Number(l.monto) < Number(compra.total) ? " · abono" : "";
     p.documentos.push({ texto: `${tipo}${numero}${parcial}`, monto: Number(l.monto) });
 
     p.porCuenta.set(l.cuenta_id, (p.porCuenta.get(l.cuenta_id) ?? 0) + Number(l.monto));

@@ -229,6 +229,8 @@ export type LineaDeNomina = {
   id: string;
   compraId: string | null;
   cuotaId: string | null;
+  /** Un servicio de Egresos → Servicios (0143). */
+  servicioId: string | null;
   fondoId: string | null;
   cuentaId: string;
   monto: number;
@@ -239,7 +241,7 @@ export type LineaDeNomina = {
 export async function cargarLineasDeNomina(nominaId: string): Promise<LineaDeNomina[]> {
   const { data, error } = await supabase
     .from("nominas_pago_lineas")
-    .select("id, compra_id, cuota_id, fondo_id, cuenta_id, monto, detalle, orden")
+    .select("id, compra_id, cuota_id, servicio_id, fondo_id, cuenta_id, monto, detalle, orden")
     .eq("nomina_id", nominaId)
     .order("orden")
     .order("creado_en");
@@ -248,6 +250,7 @@ export async function cargarLineasDeNomina(nominaId: string): Promise<LineaDeNom
     id: l.id,
     compraId: l.compra_id,
     cuotaId: l.cuota_id,
+    servicioId: l.servicio_id,
     fondoId: l.fondo_id,
     cuentaId: l.cuenta_id,
     monto: Number(l.monto),
@@ -278,13 +281,14 @@ export async function correosDelArchivo(nominaId: string): Promise<string[]> {
 export async function cargarComprasEnNominas(): Promise<Set<string>> {
   const { data, error } = await supabase
     .from("nominas_pago_lineas")
-    .select("compra_id, cuota_id, fondo_id, nomina:nominas_pago!inner(estado)")
+    .select("compra_id, cuota_id, servicio_id, fondo_id, nomina:nominas_pago!inner(estado)")
     .in("nomina.estado", ["borrador", "generada"]);
   if (error) throw new Error(error.message);
   const s = new Set<string>();
   for (const l of data ?? []) {
     if (l.cuota_id) s.add(`cuota:${l.cuota_id}`);
     else if (l.compra_id) s.add(`compra:${l.compra_id}`);
+    if (l.servicio_id) s.add(`servicio:${l.servicio_id}`);
     if (l.fondo_id) s.add(`fondo:${l.fondo_id}`);
   }
   return s;
@@ -305,11 +309,24 @@ async function proximaCuota(compraId: string): Promise<{ id: string; monto: numb
 }
 
 export function detalleDeCuenta(c: CuentaPorPagar) {
-  const doc = c.documento ? `F ${c.documento}` : c.ordenNumero ? c.ordenNumero : "Sin documento";
+  // El documento de un servicio ya dice qué es («EDP 537», «BH 245»); el de una compra es una factura.
+  const doc = c.documento ? (c.origen === "servicio" ? c.documento : `F ${c.documento}`) : c.ordenNumero ? c.ordenNumero : "Sin documento";
   return [doc, c.proveedor, c.contrato].filter(Boolean).join(" · ");
 }
 
 export async function agregarPagoANomina(nominaId: string, c: CuentaPorPagar, cuentaId: string, orden: number) {
+  // Un servicio se paga entero, por su líquido: la base no acepta abonos (0143).
+  if (c.servicioId) {
+    await crear("nominas_pago_lineas", {
+      nomina_id: nominaId,
+      servicio_id: c.servicioId,
+      cuenta_id: cuentaId,
+      monto: c.saldo,
+      detalle: detalleDeCuenta(c),
+      orden,
+    });
+    return;
+  }
   if (!c.compraId) throw new Error("Esa línea todavía no tiene compra registrada: no se puede pagar.");
   const cuota = c.cuotas > 0 ? await proximaCuota(c.compraId) : null;
   await crear("nominas_pago_lineas", {

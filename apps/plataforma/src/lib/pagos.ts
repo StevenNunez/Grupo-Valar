@@ -125,9 +125,11 @@ export const nombreEstadoCuenta: Record<EstadoCuenta, string> = {
 
 export type CuentaPorPagar = {
   id: string;
-  /** "factura" = documento del proveedor. "orden" = saldo de una OC sin facturar. */
-  origen: "factura" | "orden";
+  /** "factura" = documento del proveedor. "orden" = saldo de una OC sin facturar. "servicio" = Egresos → Servicios (0143). */
+  origen: "factura" | "orden" | "servicio";
   compraId: string | null;
+  /** El servicio, si la línea es uno: se paga entero, por su líquido, y solo por la nómina. */
+  servicioId: string | null;
   ordenId: string | null;
   ordenNumero: string | null;
   contratoId: string;
@@ -183,8 +185,10 @@ export const montoAPagar = (c: Pick<CuentaPorPagar, "cuotaMonto" | "saldo">) => 
 
 type FilaCuenta = {
   id: string;
-  origen: "factura" | "orden";
+  origen: "factura" | "orden" | "servicio";
   compra_id: string | null;
+  /** Sin la 0143 no viene. */
+  servicio_id?: string | null;
   orden_id: string | null;
   orden_numero: string | null;
   contrato_id: string;
@@ -230,6 +234,7 @@ export async function cargarCuentasPorPagar(): Promise<CuentaPorPagar[]> {
     id: f.id,
     origen: f.origen,
     compraId: f.compra_id,
+    servicioId: f.servicio_id ?? null,
     ordenId: f.orden_id,
     ordenNumero: f.orden_numero,
     contratoId: f.contrato_id,

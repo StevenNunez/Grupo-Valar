@@ -139,8 +139,11 @@ export function reportarError(donde: string, e: unknown) {
 
   void (async () => {
     try {
-      const { data } = await supabase.auth.getSession();
-      const token = data.session?.access_token;
+      // Si lo que falla es justamente la sesión, getSession() también puede quedar
+      // esperando: el aviso sale igual, solo que sin saber de quién es.
+      const sinEsperar = new Promise<null>((r) => setTimeout(() => r(null), 3000));
+      const resultado = await Promise.race([supabase.auth.getSession(), sinEsperar]);
+      const token = resultado?.data.session?.access_token;
       await fetch("/api/errores/", {
         method: "POST",
         keepalive: true,

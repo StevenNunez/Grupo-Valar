@@ -42,6 +42,17 @@ export function lineaVacia(parcial: Partial<LineaGasto> = {}): LineaGasto {
 
 export const netoLinea = (l: LineaGasto) => Math.round(l.cantidad * l.precio_unitario);
 
+/** Las categorías como opciones; si vienen de más de un grupo, cada grupo con su título. */
+function OpcionesDeCategoria({ categorias }: { categorias: { id: string; nombre: string; grupo?: string }[] }) {
+  const grupos = [...new Set(categorias.map((c) => c.grupo ?? ""))];
+  if (grupos.length < 2) return categorias.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>);
+  return grupos.map((g) => (
+    <optgroup key={g} label={g || "Otras"}>
+      {categorias.filter((c) => (c.grupo ?? "") === g).map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+    </optgroup>
+  ));
+}
+
 export function LineasDeGasto({
   lineas,
   alCambiar,
@@ -50,8 +61,8 @@ export function LineasDeGasto({
 }: {
   lineas: LineaGasto[];
   alCambiar: (lineas: LineaGasto[]) => void;
-  /** Las categorías del contrato elegido. */
-  categorias: { id: string; nombre: string; esActivo?: boolean }[];
+  /** Las categorías del contrato elegido. Con `grupo`, el selector las separa (Compras / Servicios). */
+  categorias: { id: string; nombre: string; esActivo?: boolean; grupo?: string }[];
   /** Si la categoría lleva IVA; sin categoría, sí. */
   afectaIva: (categoriaId: string) => boolean;
 }) {
@@ -152,7 +163,7 @@ export function LineasDeGasto({
             className="rounded-full border border-mist-deep bg-white px-3 py-1.5 text-xs font-semibold text-ink-soft">
             <option value="">Categoría…</option>
             <option value="-">— Sin categoría —</option>
-            {categorias.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+            <OpcionesDeCategoria categorias={categorias} />
           </select>
           <select aria-label="Tipo para todas las líneas" value=""
             onChange={(e) => e.target.value && alCambiar(lineas.map((l) => ({ ...l, tipo: e.target.value as TipoCompra })))}
@@ -187,7 +198,7 @@ export function LineasDeGasto({
                 <td data-label="Categoría" className="py-2 pr-3">
                   <select aria-label="Categoría" value={l.categoria_id} onChange={(e) => cambiar(l.clave, "categoria_id", e.target.value)} className={claseCelda}>
                     <option value="">— Sin categoría —</option>
-                    {categorias.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+                    <OpcionesDeCategoria categorias={categorias} />
                   </select>
                 </td>
                 <td data-label="UM" className="py-2 pr-3">

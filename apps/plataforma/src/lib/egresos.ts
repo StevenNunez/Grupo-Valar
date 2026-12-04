@@ -424,6 +424,8 @@ export type Servicio = {
   contratoId: string;
   contrato: string;
   contratista: string;
+  /** El proveedor del maestro (0143): de ahí salen la cuenta de la nómina y el aviso de pago. */
+  proveedorId: string | null;
   /** En qué línea de la planilla del contrato entra. */
   categoriaId: string | null;
   documento: string | null;
@@ -486,6 +488,7 @@ type FilaServicio = {
   fecha_pago?: string | null;
   boleta_honorarios?: boolean | null;
   retencion?: number | null;
+  proveedor_id?: string | null;
   contratos: { nombre: string } | null;
 };
 
@@ -494,7 +497,9 @@ const COLUMNAS_SERVICIO =
 
 export async function cargarServicios(): Promise<Servicio[]> {
   const consultar = (columnas: string) => supabase.from("servicios").select(columnas).order("fecha", { ascending: false });
-  let { data, error } = await consultar(`${COLUMNAS_SERVICIO}, boleta_honorarios, retencion`);
+  let { data, error } = await consultar(`${COLUMNAS_SERVICIO}, boleta_honorarios, retencion, proveedor_id`);
+  // Sin la 0143 la lista sigue cargando, sin el enlace al proveedor.
+  if (error && /proveedor_id/.test(error.message)) ({ data, error } = await consultar(`${COLUMNAS_SERVICIO}, boleta_honorarios, retencion`));
   // Sin la 0128 la lista sigue cargando, sin boletas de honorarios.
   if (error && /boleta_honorarios|retencion/.test(error.message)) ({ data, error } = await consultar(COLUMNAS_SERVICIO));
   if (error) throw new Error(error.message);
@@ -507,6 +512,7 @@ export async function cargarServicios(): Promise<Servicio[]> {
     contrato: f.contratos?.nombre ?? f.contrato_id,
     categoriaId: f.categoria_id ?? null,
     contratista: f.contratista,
+    proveedorId: f.proveedor_id ?? null,
     documento: f.documento,
     detalle: f.detalle,
     tipoServicio: f.tipo_servicio,

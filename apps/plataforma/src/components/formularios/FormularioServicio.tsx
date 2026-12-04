@@ -21,6 +21,8 @@ import {
   useFormulario,
 } from "../ui/Formulario";
 import { CamposDelContrato } from "../ui/CamposDelContrato";
+import { Combo } from "../ui/Combo";
+import { formatearRut, type Proveedor } from "@/lib/abastecimiento";
 import { LineasDeServicio } from "./LineasDeServicio";
 import { actualizar, crear } from "@/lib/crud";
 import type { CampoContrato, Datos } from "@/lib/campos";
@@ -63,6 +65,8 @@ type Borrador = {
   id: string;
   contrato_id: string;
   categoria_id: string;
+  /** El proveedor del maestro (0143); vacío en los servicios antiguos. */
+  proveedor_id: string;
   contratista: string;
   documento: string;
   detalle: string;
@@ -90,6 +94,7 @@ function borradorDe(s: Servicio | null, contratos: ContratoBreve[]): Borrador {
       contrato_id: contratos[0]?.id ?? "",
       anexo_id: "",
       categoria_id: "",
+      proveedor_id: "",
       contratista: "",
       documento: "",
       detalle: "",
@@ -114,6 +119,7 @@ function borradorDe(s: Servicio | null, contratos: ContratoBreve[]): Borrador {
     contrato_id: s.contratoId,
     anexo_id: s.anexoId ?? "",
     categoria_id: s.categoriaId ?? "",
+    proveedor_id: s.proveedorId ?? "",
     contratista: s.contratista,
     documento: s.documento ?? "",
     detalle: s.detalle,
@@ -139,11 +145,14 @@ export function FormularioServicio({
   contratos,
   campos,
   categorias,
+  proveedores,
   alCerrar,
   alGuardado,
 }: {
   servicio: Servicio | null;
   contratos: ContratoBreve[];
+  /** El maestro de Abastecimiento: de ahí sale la cuenta con que se paga en la nómina. */
+  proveedores: Proveedor[];
   /** La planilla propia de cada contrato. */
   campos: CampoContrato[];
   /** Las categorías de costo, propias de cada contrato. */
@@ -214,6 +223,14 @@ export function FormularioServicio({
     }
   }
 
+  /* El proveedor se elige del maestro y su nombre se copia: el enlace sirve para
+     pagar, el texto es lo que dice el documento. */
+  function elegirProveedor(id: string) {
+    f.cambiar("proveedor_id", id);
+    const p = proveedores.find((x) => x.id === id);
+    if (p) f.cambiar("contratista", p.razonSocial);
+  }
+
   const respaldos = useRespaldos("servicios", editando ? servicio.id : null);
   function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -221,7 +238,7 @@ export function FormularioServicio({
       f.setError("La fecha de término del servicio debe ser igual o posterior al inicio.");
       return;
     }
-    const { id, ...datosForm } = f.datos;
+    const { id, proveedor_id, ...datosForm } = f.datos;
     /* Una boleta de honorarios existe desde que se registra: no hay «factura por
        llegar». Sin fecha escrita vale la del gasto, y el plazo corre desde ahí. */
     const fechaDoc = honorarios ? datosForm.fecha_factura || datosForm.fecha : datosForm.fecha_factura;
@@ -238,6 +255,8 @@ export function FormularioServicio({
         ? { boleta_honorarios: honorarios, retencion: honorarios ? retencionDe(campos.neto, campos.fecha_factura || campos.fecha) : 0 }
         : {}),
       datos: propios,
+      // Solo se escribe si hay proveedor (o lo hubo): así sin la 0143 lo demás sigue guardando.
+      ...(proveedor_id || servicio?.proveedorId ? { proveedor_id: proveedor_id || null } : {}),
       categoria_id: campos.categoria_id || null,
       anexo_id: campos.anexo_id || null,
       documento: campos.documento.trim() || null,
@@ -259,6 +278,9 @@ export function FormularioServicio({
           if (editando) await actualizar("servicios", servicio.id, fila);
           else await crear("servicios", { ...fila, id: servicioId });
         } catch (e) {
+          if (e instanceof Error && /proveedor_id/.test(e.message)) {
+            throw new Error("Para enlazar el servicio a un proveedor falta aplicar la migración 0143 en Supabase.");
+          }
           throw errorSinMigracionHonorarios(e, "0128");
         }
         if (!editando) void respaldos.subirA(servicioId);
@@ -315,10 +337,26 @@ export function FormularioServicio({
               }
             />
 
+            <Combo
+              etiqueta="Proveedor"
+              opciones={proveedores
+                .filter((p) => p.estado === "activo" || p.estado === "por_completar" || p.id === f.datos.proveedor_id)
+                .map((p) => ({
+                  id: p.id,
+                  titulo: p.razonSocial,
+                  nota: [formatearRut(p.rut), ...p.rubros.slice(0, 2)].filter(Boolean).join(" · "),
+                }))}
+              marcador="Escribe para buscar…"
+              ayuda="Del maestro de Abastecimiento. Hace falta para pagarlo por la nómina: de ahí sale la cuenta bancaria."
+              valor={f.datos.proveedor_id}
+              alCambiar={elegirProveedor}
+            />
+
             <CampoTexto
               etiqueta="Contratista"
               requerido
               marcador="Layher Chile"
+              ayuda="Como lo dice el documento. Se completa al elegir el proveedor."
               {...f.campo("contratista")}
             />
 

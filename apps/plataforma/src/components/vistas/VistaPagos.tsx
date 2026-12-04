@@ -518,7 +518,9 @@ function columnasLinea({
       celda: (c) => (
         <>
           <span className="block text-ink">
-            {c.documento ? `Factura ${c.documento}` : "Sin factura"}
+            {c.origen === "servicio"
+              ? `Servicio · ${c.documento ?? "sin documento"}`
+              : c.documento ? `Factura ${c.documento}` : "Sin factura"}
           </span>
           <span className="mt-0.5 block text-xs text-ink-soft">
             {c.ordenNumero ? `${c.ordenNumero} · ` : ""}
@@ -614,6 +616,17 @@ function columnasLinea({
       derecha: true,
       celda: (c) => {
         const ocupado = trabajando === c.id;
+
+        /* Un servicio (0143) se registra y corrige en Egresos → Servicios y se
+           paga entero por la nómina: acá no lleva las acciones de una factura
+           (cuotas, retener, registrar factura). */
+        if (c.origen === "servicio") {
+          return c.estadoDocumento === "pagado" ? (
+            <span className="text-xs text-ink-soft">{formatearFecha(c.fechaPago)}</span>
+          ) : (
+            <span className="text-xs text-ink-soft">Se paga en la nómina</span>
+          );
+        }
 
         if (!c.documento) {
           if (!puedeProgramar) return <span className="text-xs text-ink-soft">Sin factura</span>;

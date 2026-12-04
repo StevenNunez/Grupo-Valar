@@ -214,6 +214,9 @@ function CuerpoDetalle({ datos, recargar, alVolver }: { datos: DatosDetalle; rec
 
   const porId = useMemo(() => new Map(cuentas.map((c) => [c.id, c])), [cuentas]);
   const compraPorId = useMemo(() => new Map(datos.porPagar.filter((c) => c.compraId).map((c) => [c.compraId!, c])), [datos.porPagar]);
+  const servicioPorId = useMemo(() => new Map(datos.porPagar.filter((c) => c.servicioId).map((c) => [c.servicioId!, c])), [datos.porPagar]);
+  const proveedorDeLinea = (l: LineaDeNomina) =>
+    (l.compraId ? compraPorId.get(l.compraId) : l.servicioId ? servicioPorId.get(l.servicioId) : undefined)?.proveedorId ?? null;
 
   // La vista previa: las mismas transferencias y revisiones que hará el servidor.
   const vista = useMemo(() => {
@@ -326,11 +329,11 @@ function CuerpoDetalle({ datos, recargar, alVolver }: { datos: DatosDetalle; rec
           <ul className="divide-y divide-mist">
             {lineas.map((l) => {
               const c = porId.get(l.cuentaId);
-              const opciones = cuentasPara(cuentas, l.compraId ? compraPorId.get(l.compraId)?.proveedorId ?? null : null, c?.titularRut ?? null);
+              const opciones = cuentasPara(cuentas, proveedorDeLinea(l), c?.titularRut ?? null);
               return (
                 <li key={l.id} className="flex flex-wrap items-center gap-3 px-5 py-3 text-sm">
                   <div className="min-w-0 flex-1">
-                    <p className="text-ink">{l.detalle ?? (l.fondoId ? "Fondo por rendir" : l.compraId)}</p>
+                    <p className="text-ink">{l.detalle ?? (l.fondoId ? "Fondo por rendir" : l.compraId ?? l.servicioId)}</p>
                     {c && (
                       <p className="text-xs text-ink-soft">
                         → {c.titularNombre} · {nombreBanco(c.banco)} {c.numero}
@@ -344,7 +347,8 @@ function CuerpoDetalle({ datos, recargar, alVolver }: { datos: DatosDetalle; rec
                       {opciones.map((o) => <option key={o.id} value={o.id}>{o.titularNombre} · {o.numero}</option>)}
                     </select>
                   )}
-                  {editable && !l.cuotaId && !l.fondoId ? (
+                  {/* Un servicio se paga entero: su monto no se toca (0143). */}
+                  {editable && !l.cuotaId && !l.fondoId && !l.servicioId ? (
                     <MontoEditable monto={l.monto} alCambiar={(m) => void hacer(() => cambiarMontoDeLinea(l.id, m))} />
                   ) : (
                     <span className="w-32 text-right font-semibold tabular-nums text-ink">{formatearPesos(l.monto)}</span>
@@ -512,10 +516,10 @@ function DialogoAgregar({ datos, alCerrar, alCambiar }: { datos: DatosDetalle; a
 
   const pendientes = datos.porPagar.filter(
     (c) =>
-      c.compraId &&
+      (c.compraId || c.servicioId) &&
       c.saldo > 0 &&
       !c.fechaPago &&
-      !datos.ocupados.has(`compra:${c.compraId}`) &&
+      !datos.ocupados.has(c.servicioId ? `servicio:${c.servicioId}` : `compra:${c.compraId}`) &&
       !agregados.has(c.id) &&
       coincide(texto, [c.proveedor, c.documento, c.ordenNumero, c.contrato, c.detalle]),
   );
@@ -579,14 +583,16 @@ function DialogoAgregar({ datos, alCerrar, alCambiar }: { datos: DatosDetalle; a
                 <span className="min-w-0 flex-1">
                   <span className="block font-semibold text-ink">{c.proveedor}</span>
                   <span className="block text-xs text-ink-soft">
-                    {c.documento ? `Factura ${c.documento}` : c.ordenNumero ?? "Sin documento"} · {c.contrato}
+                    {c.origen === "servicio" ? `Servicio · ${c.documento ?? "sin documento"}` : c.documento ? `Factura ${c.documento}` : c.ordenNumero ?? "Sin documento"} · {c.contrato}
                     {c.cuotas > 0 ? ` · cuota ${c.cuotaNumero} de ${c.cuotas}` : ""}
                     {c.vencimiento ? ` · vence ${formatearFecha(c.vencimiento)}` : ""}
                     {c.estadoDocumento === "retenido" ? " · RETENIDA" : ""}
                   </span>
                 </span>
                 <span className="font-semibold tabular-nums">{formatearPesos(montoAPagar(c))}</span>
-                <Boton tamano="chico" onClick={() => void agregar(c.id, cuentasPara(datos.cuentas, c.proveedorId, null),
+                <Boton tamano="chico" onClick={() => c.origen === "servicio" && !c.proveedorId
+                  ? setError(`El servicio ${c.servicioId} no tiene proveedor del maestro, y de ahí sale la cuenta. Ábrelo en Egresos → Servicios y elige el proveedor.`)
+                  : void agregar(c.id, cuentasPara(datos.cuentas, c.proveedorId, null),
                   (cuentaId) => agregarPagoANomina(datos.nomina.id, c, cuentaId, orden + agregados.size))}>Agregar</Boton>
               </li>
             ))}

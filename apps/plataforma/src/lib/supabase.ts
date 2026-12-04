@@ -44,7 +44,48 @@ if (typeof window !== "undefined") {
   }
 }
 
+/* ── Ninguna llamada espera para siempre ───────────────────────────────────────
+   El navegador no le pone plazo a un fetch: si la conexión queda a medias (Wi-Fi
+   de faena, el celular que vuelve de la suspensión, un proxy que se traga la
+   respuesta), la promesa no se resuelve nunca. Al abrir la plataforma eso
+   dejaba el esqueleto pegado hasta que la persona recargaba, y recargando
+   entraba al tiro: no era lentitud (la base responde en ~200 ms), era una
+   espera sin fin.
+
+   Con plazo, la llamada colgada falla como un corte de red —`TypeError`, no
+   `AbortError`— y entonces sí la reintentan quienes saben hacerlo: Supabase Auth
+   vuelve a pedir la renovación del token, PostgREST repite las lecturas y
+   `useConsulta` repite las demás. Archivos (storage) y funciones quedan sin
+   plazo: una subida grande puede tardar de verdad. */
+const PLAZO_MS: [RegExp, number][] = [
+  [/\/auth\/v1\//, 15_000],
+  // Por sobre el statement_timeout de la base (8 s): un informe pesado alcanza a
+  // contestar "tardó de más" antes de que lo corte este plazo.
+  [/\/rest\/v1\//, 20_000],
+];
+
+function fetchConPlazo(entrada: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const ruta = typeof entrada === "string" ? entrada : entrada instanceof URL ? entrada.href : entrada.url;
+  const plazo = PLAZO_MS.find(([patron]) => patron.test(ruta))?.[1];
+  if (!plazo) return fetch(entrada, init);
+
+  const control = new AbortController();
+  const externo = init?.signal;
+  if (externo) {
+    if (externo.aborted) control.abort(externo.reason);
+    else externo.addEventListener("abort", () => control.abort(externo.reason), { once: true });
+  }
+  // El reloj sigue corriendo mientras llega el cuerpo, que también puede quedar a
+  // medias. Si la respuesta ya terminó, abortar después no hace nada.
+  setTimeout(
+    () => control.abort(new TypeError(`Failed to fetch: sin respuesta en ${plazo / 1000} s (tiempo agotado)`)),
+    plazo,
+  );
+  return fetch(entrada, { ...init, signal: control.signal });
+}
+
 export const supabase = createClient(url, anonKey, {
+  global: { fetch: fetchConPlazo },
   auth: {
     // La sesión vive en localStorage y se renueva sola. No hay servidor que
     // pueda guardarla en una cookie: la app es estática.
