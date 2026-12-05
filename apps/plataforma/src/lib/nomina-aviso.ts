@@ -60,10 +60,13 @@ export async function avisosDeNomina(sb: SupabaseClient, id: string): Promise<Av
           // Los servicios (0143): se pagan enteros, así que nunca son abono.
           "servicio:servicios(id, documento, boleta_honorarios, proveedor_id, total, " +
           "proveedor_ficha:proveedores(id, razon_social, nombre_fantasia, rut, correo, correo_pago)), " +
+          // Las OC al contado (0144): se pagan antes de la factura.
+          "orden:ordenes_compra_proveedor(id, numero, proveedor_id, " +
+          "proveedor_ficha:proveedores(id, razon_social, nombre_fantasia, rut, correo, correo_pago)), " +
           "cuenta:cuentas_bancarias(banco, numero)",
       )
       .eq("nomina_id", id)
-      .or("compra_id.not.is.null,servicio_id.not.is.null")
+      .or("compra_id.not.is.null,servicio_id.not.is.null,orden_id.not.is.null")
       .order("orden")
       .order("creado_en"),
     sb.from("config_nomina_bch").select("tope_transferencia, es_prueba").eq("empresa_id", n.empresa_id).maybeSingle(),
@@ -75,6 +78,7 @@ export async function avisosDeNomina(sb: SupabaseClient, id: string): Promise<Av
 
   type Ficha = { id: string; razon_social: string | null; nombre_fantasia: string | null; rut: string | null; correo: string | null; correo_pago: string | null };
   type Compra = { id: string; documento: string | null; boleta_honorarios: boolean | null; proveedor_id: string | null; total: number; proveedor_ficha: Ficha | Ficha[] | null };
+  type Orden = { id: string; numero: string; proveedor_id: string | null; proveedor_ficha: Ficha | Ficha[] | null };
 
   const porProveedor = new Map<string, AvisoProveedor & { porCuenta: Map<string, number> }>();
   for (const l of (lineas ?? []) as unknown as {
@@ -83,12 +87,14 @@ export async function avisosDeNomina(sb: SupabaseClient, id: string): Promise<Av
     cuota: { numero: number } | { numero: number }[] | null;
     compra: Compra | Compra[] | null;
     servicio: Compra | Compra[] | null;
+    orden: Orden | Orden[] | null;
     cuenta: { banco: string; numero: string } | { banco: string; numero: string }[] | null;
   }[]) {
     const servicio = una(l.servicio);
+    const orden = una(l.orden);
     const compra = una(l.compra) ?? servicio;
-    const ficha = una(compra?.proveedor_ficha);
-    if (!compra || !ficha) continue;
+    const ficha = una(compra?.proveedor_ficha ?? orden?.proveedor_ficha);
+    if ((!compra && !orden) || !ficha) continue;
 
     let p = porProveedor.get(ficha.id);
     if (!p) {
@@ -109,12 +115,16 @@ export async function avisosDeNomina(sb: SupabaseClient, id: string): Promise<Av
     }
 
     p.monto += Number(l.monto);
-    const cuota = una(l.cuota);
-    const tipo = compra.boleta_honorarios ? "Boleta de honorarios" : servicio ? "Servicio" : "Factura";
-    const numero = compra.documento ? ` N.º ${compra.documento}` : "";
-    // Un servicio se paga por su líquido (total menos la retención): no es abono.
-    const parcial = cuota ? ` · cuota ${cuota.numero}` : !servicio && Number(l.monto) < Number(compra.total) ? " · abono" : "";
-    p.documentos.push({ texto: `${tipo}${numero}${parcial}`, monto: Number(l.monto) });
+    if (compra) {
+      const cuota = una(l.cuota);
+      const tipo = compra.boleta_honorarios ? "Boleta de honorarios" : servicio ? "Servicio" : "Factura";
+      const numero = compra.documento ? ` N.º ${compra.documento}` : "";
+      // Un servicio se paga por su líquido (total menos la retención): no es abono.
+      const parcial = cuota ? ` · cuota ${cuota.numero}` : !servicio && Number(l.monto) < Number(compra.total) ? " · abono" : "";
+      p.documentos.push({ texto: `${tipo}${numero}${parcial}`, monto: Number(l.monto) });
+    } else if (orden) {
+      p.documentos.push({ texto: `Orden de compra N.º ${orden.numero} (al contado)`, monto: Number(l.monto) });
+    }
 
     p.porCuenta.set(l.cuenta_id, (p.porCuenta.get(l.cuenta_id) ?? 0) + Number(l.monto));
     const cuenta = una(l.cuenta);

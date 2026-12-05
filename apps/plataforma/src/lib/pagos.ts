@@ -165,6 +165,11 @@ export type CuentaPorPagar = {
   /** La próxima cuota sin pagar: su monto y su número. */
   cuotaMonto: number | null;
   cuotaNumero: number | null;
+  /**
+   * De una OC al contado sin facturar (0144): lo que falta pagarle, con IVA.
+   * Se paga por la nómina antes de la factura. Nulo si no es una OC al contado.
+   */
+  porAnticipar: number | null;
 };
 
 /**
@@ -220,6 +225,8 @@ type FilaCuenta = {
   cuotas: number | null;
   cuota_monto: number | null;
   cuota_numero: number | null;
+  /** Sin la 0144 no viene. */
+  por_anticipar?: number | null;
 };
 
 export async function cargarCuentasPorPagar(): Promise<CuentaPorPagar[]> {
@@ -267,6 +274,7 @@ export async function cargarCuentasPorPagar(): Promise<CuentaPorPagar[]> {
     cuotas: Number(f.cuotas ?? 0),
     cuotaMonto: f.cuota_monto == null ? null : Number(f.cuota_monto),
     cuotaNumero: f.cuota_numero == null ? null : Number(f.cuota_numero),
+    porAnticipar: f.por_anticipar == null ? null : Number(f.por_anticipar),
   }));
 }
 

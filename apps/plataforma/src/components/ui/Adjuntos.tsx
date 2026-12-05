@@ -122,12 +122,17 @@ function Contenido({
 
   function agregar(archivos: FileList | null) {
     if (!archivos || archivos.length === 0) return;
+    /* Copiar los archivos YA, antes de limpiar el selector. La lista del <input>
+       es viva: al poner value = "" queda vacía, y React corre el actualizador
+       después. Por eso «elígelo del computador» a veces no agregaba nada (o
+       tardaba) mientras que arrastrar sí funcionaba. */
+    const nuevos = Array.from(archivos);
+    if (entrada.current) entrada.current.value = "";
     setError(null);
     setPorSubir((previos) => {
       const yaEstan = new Set(previos.map((a) => `${a.name}:${a.size}`));
-      return [...previos, ...Array.from(archivos).filter((a) => !yaEstan.has(`${a.name}:${a.size}`))];
+      return [...previos, ...nuevos.filter((a) => !yaEstan.has(`${a.name}:${a.size}`))];
     });
-    if (entrada.current) entrada.current.value = "";
   }
 
   async function guardar() {

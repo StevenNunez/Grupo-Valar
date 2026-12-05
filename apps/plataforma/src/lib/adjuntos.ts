@@ -22,18 +22,36 @@ export const EVENTO_RESPALDOS = "plataforma:respaldos";
 const avisarCambio = () => typeof window !== "undefined" && window.dispatchEvent(new Event(EVENTO_RESPALDOS));
 
 /** Lo que Storage acepta, igual que la lista del bucket en la migración. */
+const TIPO_POR_EXTENSION: Record<string, string> = {
+  pdf: "application/pdf",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  xls: "application/vnd.ms-excel",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  doc: "application/msword",
+  csv: "text/csv",
+  txt: "text/plain",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+};
+
+/**
+ * El filtro del selector de archivos. Lleva las extensiones además de los tipos:
+ * con solo tipos, Windows traduce cada uno según los programas instalados y,
+ * si en el equipo no hay Excel o Word, esos archivos ni aparecen al buscar.
+ */
 export const TIPOS_ACEPTADOS = [
-  "application/pdf",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  "application/vnd.ms-excel",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  "application/msword",
-  "text/csv",
-  "text/plain",
-  "image/png",
-  "image/jpeg",
-  "image/webp",
+  ...Object.keys(TIPO_POR_EXTENSION).map((e) => `.${e}`),
+  ...Array.from(new Set(Object.values(TIPO_POR_EXTENSION))),
 ].join(",");
+
+/** El tipo del archivo; si el navegador no lo sabe, se deduce de la extensión. */
+function tipoDe(archivo: File) {
+  if (archivo.type) return archivo.type;
+  const extension = archivo.name.split(".").pop()?.toLowerCase() ?? "";
+  return TIPO_POR_EXTENSION[extension] ?? "application/octet-stream";
+}
 
 export const TAMANO_MAXIMO = 25 * 1024 * 1024;
 
@@ -151,7 +169,7 @@ export async function subirAdjunto({
   const ruta = rutaPara(tabla, registroId, archivo.name);
 
   const subida = await supabase.storage.from(BUCKET).upload(ruta, archivo, {
-    contentType: archivo.type || "application/octet-stream",
+    contentType: tipoDe(archivo),
     upsert: false,
   });
   if (subida.error) throw new Error(traducir(subida.error.message));
@@ -161,7 +179,7 @@ export async function subirAdjunto({
     registro_id: registroId,
     nombre: archivo.name,
     ruta,
-    tipo: archivo.type || null,
+    tipo: tipoDe(archivo),
     tamano: archivo.size,
     descripcion: descripcion?.trim() || null,
   });

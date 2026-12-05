@@ -429,7 +429,10 @@ export function FormularioEstadoPago({
                   <p className="mt-1.5 text-xs text-ink-soft">El archivo se guarda al subirlo. Los cambios del formulario se guardan con el botón de abajo.</p>
                 </> : <>
                   <input type="file" multiple accept={TIPOS_ACEPTADOS} aria-label="Adjuntar respaldo"
-                    onChange={(e) => setPorSubir((previos) => [...previos, ...Array.from(e.target.files ?? [])])}
+                    onChange={(e) => {
+                      const nuevos = Array.from(e.target.files ?? []);
+                      setPorSubir((previos) => [...previos, ...nuevos]);
+                    }}
                     className="mt-2 block w-full text-xs text-ink-soft file:mr-3 file:rounded-full file:border file:border-mist-deep file:bg-white file:px-4 file:py-2 file:text-xs file:font-semibold file:text-ink" />
                   {porSubir.length > 0 && <ul className="mt-2 flex flex-col gap-1 text-xs text-ink-soft">
                     {porSubir.map((a, i) => <li key={a.name + i} className="flex items-center justify-between rounded-lg bg-mist/50 px-3 py-1.5">

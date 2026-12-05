@@ -9,7 +9,7 @@ function cuenta(c: Partial<CuentaPorPagar>): CuentaPorPagar {
     numeroCuenta: "123456", detalle: "", documento: "F-100", fechaFactura: null, neto: 0, iva: 0, total: 0, plazoDias: 30,
     vencimiento: null, diasParaVencer: null, diasSinFacturar: null, estadoDocumento: "recibido" as CuentaPorPagar["estadoDocumento"],
     alertaDocumental: "ninguna" as CuentaPorPagar["alertaDocumental"], aptoParaPago: true, fechaPagoProgramada: null, fechaPago: null,
-    semanaPago: null, pagado: 0, saldo: 0, cuotas: 0, cuotaMonto: null, cuotaNumero: null,
+    semanaPago: null, pagado: 0, saldo: 0, cuotas: 0, cuotaMonto: null, cuotaNumero: null, porAnticipar: null,
     ...c,
   };
 }
