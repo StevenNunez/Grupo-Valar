@@ -112,6 +112,21 @@ export async function crearCuentaBancaria(c: {
   });
 }
 
+/**
+ * Los datos bancarios que trae la ficha del proveedor (Abastecimiento). Son
+ * texto libre, sin confirmar: sirven para PRE-LLENAR la cuenta de la nómina,
+ * no para pagar directo.
+ */
+export async function fichaBancariaDeProveedor(proveedorId: string) {
+  const { data, error } = await supabase
+    .from("proveedores")
+    .select("razon_social, rut, banco, tipo_cuenta, numero_cuenta")
+    .eq("id", proveedorId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data as { razon_social: string | null; rut: string | null; banco: string | null; tipo_cuenta: string | null; numero_cuenta: string | null } | null;
+}
+
 export const corregirNombreTitular = (id: string, nombre: string) =>
   actualizar("cuentas_bancarias", id, { titular_nombre: nombre });
 export const eliminarCuentaBancaria = (id: string) => eliminar("cuentas_bancarias", id);

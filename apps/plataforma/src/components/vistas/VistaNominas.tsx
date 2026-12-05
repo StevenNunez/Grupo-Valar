@@ -8,7 +8,7 @@ import { Dialogo } from "../ui/Formulario";
 import { Contenido, Encabezado } from "../ui/Vista";
 import { FormularioCompra } from "../formularios/FormularioCompra";
 import { FormularioReembolso } from "../formularios/FormularioReembolso";
-import { CajaChicaNueva, CuentaDePersona, rutComoCuenta } from "../nomina/PagoAPersona";
+import { CajaChicaNueva, CuentaDePersona, CuentaDeProveedor, rutComoCuenta } from "../nomina/PagoAPersona";
 import { useConsulta } from "@/lib/consulta";
 import { mensajeParaPersona } from "@/lib/errores";
 import { formatearFecha, formatearPesos } from "@/lib/formato";
@@ -534,6 +534,8 @@ function DialogoAgregar({ datos, alCerrar, alCambiar }: { datos: DatosDetalle; a
   const [eligiendo, setEligiendo] = useState<{ clave: string; opciones: CuentaBancariaFila[]; hacer: (cuentaId: string) => Promise<void> } | null>(null);
   /* Un pago sin proveedor (un reembolso): se le paga a una persona, a la cuenta que se elija o se registre. */
   const [aPersona, setAPersona] = useState<CuentaPorPagar | null>(null);
+  /* Un proveedor sin cuenta en el registro: se registra con los datos de su ficha. */
+  const [cuentaProveedor, setCuentaProveedor] = useState<CuentaPorPagar | null>(null);
   const orden = datos.lineas.length;
 
   const pendientes = datos.porPagar.filter(
@@ -621,9 +623,13 @@ function DialogoAgregar({ datos, alCerrar, alCambiar }: { datos: DatosDetalle; a
                     ? setError(`La orden ${c.ordenNumero} no tiene proveedor del maestro, y de ahí sale la cuenta. Elígelo en la orden.`)
                   : !c.proveedorId
                     ? setAPersona(c)
-                    // Por proveedor y, si su cuenta se registró sin enlazarlo, por su RUT.
-                    : void agregar(c.id, cuentasPara(datos.cuentas, c.proveedorId, rutComoCuenta(c.rut)),
-                  (cuentaId) => agregarPagoANomina(datos.nomina.id, c, cuentaId, orden + agregados.size))}>Agregar</Boton>
+                    : (() => {
+                        // Por proveedor y, si su cuenta se registró sin enlazarlo, por su RUT.
+                        const opciones = cuentasPara(datos.cuentas, c.proveedorId, rutComoCuenta(c.rut));
+                        // Sin cuenta en el registro: se registra acá, con lo que trae su ficha.
+                        if (opciones.length === 0) { setError(null); setCuentaProveedor(c); return; }
+                        void agregar(c.id, opciones, (cuentaId) => agregarPagoANomina(datos.nomina.id, c, cuentaId, orden + agregados.size));
+                      })()}>Agregar</Boton>
               </li>
             ))}
           </ul>
@@ -648,6 +654,19 @@ function DialogoAgregar({ datos, alCerrar, alCambiar }: { datos: DatosDetalle; a
             ))}
           </ul>
         </Dialogo>
+      )}
+
+      {cuentaProveedor && cuentaProveedor.proveedorId && (
+        <CuentaDeProveedor proveedorId={cuentaProveedor.proveedorId} proveedor={cuentaProveedor.proveedor} rut={cuentaProveedor.rut}
+          monto={cuentaProveedor.origen === "orden" ? cuentaProveedor.porAnticipar ?? 0 : montoAPagar(cuentaProveedor)}
+          alCerrar={() => setCuentaProveedor(null)}
+          alCreada={async (cuentaId) => {
+            const c = cuentaProveedor;
+            await agregarPagoANomina(datos.nomina.id, c, cuentaId, orden + agregados.size);
+            setAgregados((s) => new Set(s).add(c.id));
+            setCuentaProveedor(null);
+            alCambiar();
+          }} />
       )}
 
       {aPersona && (

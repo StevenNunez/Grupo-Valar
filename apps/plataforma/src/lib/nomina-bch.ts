@@ -43,6 +43,47 @@ export const BANCOS_BCH = [
 
 export const CODIGO_BANCO_DE_CHILE = "001";
 
+/**
+ * El código BCH de un banco escrito como texto libre en la ficha del proveedor
+ * («BANCO SANTANDER», «Banco de Crédito e Inversiones», «BANCO DE CHILE /EDWARDS»).
+ * Nulo si no se reconoce: entonces se elige a mano.
+ */
+export function codigoDeBanco(texto: string | null | undefined): string | null {
+  const t = (texto ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  if (!t.trim()) return null;
+  const reglas: [RegExp, string][] = [
+    [/chile|edwards/, "001"],
+    [/internacional/, "009"],
+    [/estado|cuenta ?rut/, "012"],
+    [/scotia|desarrollo/, "014"],
+    [/\bbci\b|credito e inversiones|mach/, "016"],
+    [/bice/, "028"],
+    [/hsbc/, "031"],
+    [/santander/, "037"],
+    [/itau|corpbanca/, "039"],
+    [/tokyo|mufg/, "045"],
+    [/security/, "049"],
+    [/falabella/, "051"],
+    [/ripley/, "053"],
+    [/rabobank/, "054"],
+    [/consorcio/, "055"],
+    [/bbva/, "504"],
+    [/coopeuch/, "672"],
+    [/heroes/, "729"],
+    [/tenpo/, "730"],
+  ];
+  return reglas.find(([r]) => r.test(t))?.[1] ?? null;
+}
+
+/** El tipo de cuenta escrito en la ficha («Cuenta corriente», «Vista», «CuentaRUT»). Nulo si no dice. */
+export function tipoDeCuenta(texto: string | null | undefined): TipoCuentaBch | null {
+  const t = (texto ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  if (/corriente/.test(t)) return "corriente";
+  if (/vista|rut/.test(t)) return "vista";
+  if (/ahorro/.test(t)) return "ahorro";
+  return null;
+}
+
 export type TipoCuentaBch = "corriente" | "vista" | "ahorro";
 
 /** Tipo de pago de la nómina (tabla 1 de la macro). Valar paga proveedores. */

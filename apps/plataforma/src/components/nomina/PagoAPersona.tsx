@@ -7,10 +7,14 @@ import { CampoDinero, CampoSeleccion, CampoTexto, Campos, Dialogo, Pie, useFormu
 import { formatearRut } from "@/lib/abastecimiento";
 import type { ContratoBreve } from "@/lib/contratos";
 import { formatearPesos } from "@/lib/formato";
-import { BANCOS_BCH, limpiarCuenta, limpiarTexto, partirRutBch, rutValido, type TipoCuentaBch } from "@/lib/nomina-bch";
+import { BANCOS_BCH, codigoDeBanco, limpiarCuenta, limpiarTexto, partirRutBch, rutValido, tipoDeCuenta, type TipoCuentaBch } from "@/lib/nomina-bch";
+import { useConsulta } from "@/lib/consulta";
+import { usePuede } from "@/lib/sesion";
 import {
   agregarFondoANomina,
+  confirmarCuentaBancaria,
   crearCuentaBancaria,
+  fichaBancariaDeProveedor,
   crearFondo,
   type CuentaBancariaFila,
   type FondoPorRendir,
@@ -189,6 +193,113 @@ function CuentaNuevaDePersona({ nombre, alCerrar, alCreada }: {
           <CampoTexto etiqueta="RUT del titular" requerido {...f.campo("titularRut")} marcador="12.345.678-9" />
           <CampoTexto etiqueta="Nombre del titular" requerido {...f.campo("titularNombre")} />
           <CamposBanco f={f} />
+        </Campos>
+        <Pie error={f.error} guardando={f.guardando} alCancelar={alCerrar} textoGuardar="Registrar y agregar" />
+      </form>
+    </Dialogo>
+  );
+}
+
+/* ── La cuenta de un proveedor, desde su ficha ────────────────────────────── */
+
+/**
+ * El proveedor no tiene cuenta en el registro de la nómina, pero su ficha de
+ * Abastecimiento sí trae banco y número (texto libre, sin confirmar). Se
+ * pre-llena con eso, se revisa y se registra; quien tiene `pagos.cuentas` la
+ * puede confirmar en el mismo paso (queda anotado quién). Antes la nómina solo
+ * decía «No tiene cuenta bancaria registrada», aunque los datos estaban.
+ */
+export function CuentaDeProveedor({ proveedorId, proveedor, rut, monto, alCerrar, alCreada }: {
+  proveedorId: string;
+  proveedor: string;
+  rut: string | null;
+  monto: number;
+  alCerrar: () => void;
+  alCreada: (cuentaId: string) => Promise<void>;
+}) {
+  const { estado } = useConsulta(() => fichaBancariaDeProveedor(proveedorId));
+  if (estado.estado === "cargando") {
+    return (
+      <Dialogo abierto alCerrar={alCerrar} titulo="Cuenta del proveedor" descripcion={proveedor}>
+        <p className="px-6 py-8 text-center text-sm text-ink-soft">Leyendo la ficha del proveedor…</p>
+      </Dialogo>
+    );
+  }
+  const ficha = estado.estado === "listo" ? estado.datos : null;
+  return (
+    <FormularioCuentaDeProveedor proveedorId={proveedorId} monto={monto} alCerrar={alCerrar} alCreada={alCreada}
+      inicial={{
+        titularRut: formatearRut(ficha?.rut || rut || ""),
+        titularNombre: ficha?.razon_social || proveedor,
+        banco: codigoDeBanco(ficha?.banco) ?? "",
+        tipoCuenta: tipoDeCuenta(ficha?.tipo_cuenta) ?? "corriente",
+        numero: limpiarCuenta(ficha?.numero_cuenta),
+      }}
+      deLaFicha={Boolean(ficha?.numero_cuenta?.trim())}
+      bancoDeLaFicha={ficha?.banco ?? null} />
+  );
+}
+
+function FormularioCuentaDeProveedor({ proveedorId, monto, inicial, deLaFicha, bancoDeLaFicha, alCerrar, alCreada }: {
+  proveedorId: string;
+  monto: number;
+  inicial: { titularRut: string; titularNombre: string; banco: string; tipoCuenta: TipoCuentaBch; numero: string };
+  deLaFicha: boolean;
+  bancoDeLaFicha: string | null;
+  alCerrar: () => void;
+  alCreada: (cuentaId: string) => Promise<void>;
+}) {
+  const f = useFormulario(inicial);
+  const d = f.datos;
+  const puedeConfirmar = usePuede("pagos.cuentas");
+  const [confirmar, setConfirmar] = useState(false);
+  const creada = useRef<string | null>(null);
+
+  function guardar(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const rut = rutComoCuenta(d.titularRut);
+    if (!rut) return f.marcarCampo("titularRut", "El RUT no es válido (revisa el dígito verificador).");
+    if (!limpiarTexto(d.titularNombre)) return f.marcarCampo("titularNombre", "¿A nombre de quién está la cuenta?");
+    if (!d.banco) return f.marcarCampo("banco", "Elige el banco.");
+    const numero = limpiarCuenta(d.numero);
+    if (!/^\d{1,22}$/.test(numero)) return f.marcarCampo("numero", "Solo dígitos, hasta 22.");
+    void f.enviar(async () => {
+      // Si falla un paso y se reintenta, la cuenta ya creada se reutiliza.
+      const id = creada.current ?? await crearCuentaBancaria({
+        proveedorId, titularRut: rut, titularNombre: limpiarTexto(d.titularNombre),
+        banco: d.banco, tipoCuenta: d.tipoCuenta, numero,
+        origen: deLaFicha ? "Ficha del proveedor, al armar una nómina" : "Registrada al armar una nómina",
+      });
+      creada.current = id;
+      if (confirmar) await confirmarCuentaBancaria(id);
+      await alCreada(id);
+    }, () => undefined);
+  }
+
+  return (
+    <Dialogo abierto alCerrar={alCerrar} titulo="Cuenta del proveedor"
+      descripcion={`${formatearPesos(monto)} para ${inicial.titularNombre}. ${deLaFicha
+        ? "Estos datos vienen de su ficha de proveedor: revísalos antes de registrarla."
+        : "Su ficha no trae datos bancarios: ingrésalos."}`}>
+      <form onSubmit={guardar}>
+        <Campos>
+          <CampoTexto etiqueta="RUT del titular" requerido {...f.campo("titularRut")} marcador="12.345.678-9" />
+          <CampoTexto etiqueta="Nombre del titular" requerido {...f.campo("titularNombre")} />
+          <CamposBanco f={f} />
+          {bancoDeLaFicha && !inicial.banco && (
+            <p className="text-xs font-medium text-alerta">La ficha dice «{bancoDeLaFicha}»: elige el banco que corresponde.</p>
+          )}
+          {puedeConfirmar ? (
+            <label className="flex items-start gap-2 text-sm text-ink">
+              <input type="checkbox" checked={confirmar} onChange={(e) => setConfirmar(e.target.checked)} className="mt-0.5" />
+              <span>
+                <span className="font-semibold">Ya la verifiqué: confirmarla ahora</span>
+                <span className="block text-xs text-ink-soft">Queda anotado que la confirmaste tú. Sin marcar, queda por confirmar y la nómina no se genera hasta que alguien la revise en Cuentas bancarias.</span>
+              </span>
+            </label>
+          ) : (
+            <p className="text-xs text-ink-soft">Queda por confirmar: la nómina no se genera hasta que quien administra los pagos la revise en Cuentas bancarias.</p>
+          )}
         </Campos>
         <Pie error={f.error} guardando={f.guardando} alCancelar={alCerrar} textoGuardar="Registrar y agregar" />
       </form>

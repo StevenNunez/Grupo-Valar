@@ -195,3 +195,23 @@ describe("transferencias: una por cuenta, partidas en el tope", () => {
     expect(t[0]).toMatchObject({ banco: "001", numeroCuenta: "99", descripcion: "Pago Proveedores", correo: "avisos@ejemplo.cl" });
   });
 });
+
+describe("banco y tipo de cuenta desde la ficha del proveedor", async () => {
+  const { codigoDeBanco, tipoDeCuenta } = await import("./nomina-bch");
+  it("reconoce los nombres que vienen en las fichas de Valar", () => {
+    expect(codigoDeBanco("BANCO SANTANDER")).toBe("037");
+    expect(codigoDeBanco("BANCO DE CREDITO E INVERSIONES")).toBe("016");
+    expect(codigoDeBanco("BCI")).toBe("016");
+    expect(codigoDeBanco("BANCO DE CHILE /EDWARDS")).toBe("001");
+    expect(codigoDeBanco("BANCO ESTADO")).toBe("012");
+    expect(codigoDeBanco("BANCO SCOTIABANK")).toBe("014");
+    expect(codigoDeBanco("Itaú Corpbanca")).toBe("039");
+    expect(codigoDeBanco("")).toBeNull();
+    expect(codigoDeBanco("Banco Inventado")).toBeNull();
+  });
+  it("tipo de cuenta", () => {
+    expect(tipoDeCuenta("Cuenta corriente")).toBe("corriente");
+    expect(tipoDeCuenta("CuentaRUT")).toBe("vista");
+    expect(tipoDeCuenta(null)).toBeNull();
+  });
+});
