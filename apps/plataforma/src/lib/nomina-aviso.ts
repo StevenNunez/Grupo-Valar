@@ -5,31 +5,36 @@ import { BANCOS_BCH, partirEnTope } from "./nomina-bch";
 import { MARCA, escapar, firmaEnHtml, firmaEnTexto, firmaTeoLabs, type FirmaCorreo } from "./oc-envio/correo";
 
 /**
- * El aviso de pago al proveedor (0139).
+ * El aviso de pago (0139, y desde la 0145 también a personas).
  *
- * Cuando la nómina queda pagada, cada proveedor recibe un correo con lo que se
- * le pagó: qué facturas, cuánto, en qué fecha y a qué cuenta (solo los últimos
- * dígitos). Si el pago pasó el tope del banco, el correo explica que llega en
- * varias transferencias, para que el proveedor no crea que le pagaron a medias.
+ * Cuando la nómina queda pagada, cada destinatario recibe un correo con lo que
+ * se le pagó: qué documentos, cuánto, en qué fecha y a qué cuenta (solo los
+ * últimos dígitos). Si el pago pasó el tope del banco, el correo explica que
+ * llega en varias transferencias, para que no crea que le pagaron a medias.
  *
- * Solo a proveedores con ficha: la caja chica y los reembolsos son de personas
- * de Valar y no llevan aviso.
+ * Destinatario = un proveedor con ficha (su correo de pago o de contacto) o una
+ * persona sin ficha —la caja chica, un reembolso—, que se reconoce por el RUT
+ * de su cuenta bancaria y cuyo correo vive en esa cuenta (0145).
  */
 
 export type DocumentoPagado = { texto: string; monto: number };
 
 export type AvisoProveedor = {
-  proveedorId: string;
+  /** El id del proveedor, o «RUT:12345678-9» para una persona (0145). */
+  clave: string;
+  proveedorId: string | null;
+  /** Si es una persona: la cuenta donde se guarda su correo. */
+  cuentaId: string | null;
   nombre: string;
   rut: string | null;
-  /** El correo de pago y, si no hay, el de contacto. Null: no se le puede avisar. */
+  /** El correo de pago y, si no hay, el de contacto (o el de la cuenta, si es una persona). Null: falta. */
   correo: string | null;
   monto: number;
   documentos: DocumentoPagado[];
-  /** Las transferencias en que llega, ya partidas por el tope del banco. */
+  /** Las transferencias en que llega, una por pago y partidas por el tope del banco. */
   transferencias: number[];
   cuentas: { banco: string; terminacion: string }[];
-  avisado: { en: string; para: string; por: string | null } | null;
+  avisado: { en: string; para: string; cc: string[]; por: string | null } | null;
 };
 
 export type AvisosDeNomina = {
@@ -40,7 +45,15 @@ export type AvisosDeNomina = {
 const una = <T,>(x: T | T[] | null | undefined): T | null => (Array.isArray(x) ? (x[0] ?? null) : (x ?? null));
 const nombreDelBanco = (codigo: string) => BANCOS_BCH.find((b) => b.codigo === codigo)?.nombre ?? `Banco ${codigo}`;
 
-/** Lo que cada proveedor recibió en la nómina `id`, leído con la sesión de quien pide. */
+type Ficha = { id: string; razon_social: string | null; nombre_fantasia: string | null; rut: string | null; correo: string | null; correo_pago: string | null };
+type Compra = { id: string; documento: string | null; boleta_honorarios: boolean | null; proveedor_id: string | null; total: number; origen?: string | null; proveedor_ficha: Ficha | Ficha[] | null };
+type Orden = { id: string; numero: string; proveedor_id: string | null; proveedor_ficha: Ficha | Ficha[] | null };
+type Fondo = { id: string; concepto: string; persona_nombre: string };
+type Cuenta = { id: string; banco: string; numero: string; titular_rut: string; titular_nombre: string; correo: string | null };
+
+const FICHA = "proveedor_ficha:proveedores(id, razon_social, nombre_fantasia, rut, correo, correo_pago)";
+
+/** Lo que cada destinatario recibió en la nómina `id`, leído con la sesión de quien pide. */
 export async function avisosDeNomina(sb: SupabaseClient, id: string): Promise<AvisosDeNomina | null> {
   const { data: n, error } = await sb
     .from("nominas_pago")
@@ -54,93 +67,91 @@ export async function avisosDeNomina(sb: SupabaseClient, id: string): Promise<Av
     sb
       .from("nominas_pago_lineas")
       .select(
-        "monto, orden, cuenta_id, cuota:pagos_factura(numero), " +
-          "compra:compras(id, documento, boleta_honorarios, proveedor_id, total, " +
-          "proveedor_ficha:proveedores(id, razon_social, nombre_fantasia, rut, correo, correo_pago)), " +
+        "monto, orden, cuota:pagos_factura(numero), " +
+          `compra:compras(id, documento, boleta_honorarios, proveedor_id, total, origen, ${FICHA}), ` +
           // Los servicios (0143): se pagan enteros, así que nunca son abono.
-          "servicio:servicios(id, documento, boleta_honorarios, proveedor_id, total, " +
-          "proveedor_ficha:proveedores(id, razon_social, nombre_fantasia, rut, correo, correo_pago)), " +
+          `servicio:servicios(id, documento, boleta_honorarios, proveedor_id, total, ${FICHA}), ` +
           // Las OC al contado (0144): se pagan antes de la factura.
-          "orden:ordenes_compra_proveedor(id, numero, proveedor_id, " +
-          "proveedor_ficha:proveedores(id, razon_social, nombre_fantasia, rut, correo, correo_pago)), " +
-          "cuenta:cuentas_bancarias(banco, numero)",
+          `orden:ordenes_compra_proveedor(id, numero, proveedor_id, ${FICHA}), ` +
+          // La caja chica (0145): a una persona.
+          "fondo:fondos_por_rendir(id, concepto, persona_nombre), " +
+          "cuenta:cuentas_bancarias(id, banco, numero, titular_rut, titular_nombre, correo)",
       )
       .eq("nomina_id", id)
-      .or("compra_id.not.is.null,servicio_id.not.is.null,orden_id.not.is.null")
       .order("orden")
       .order("creado_en"),
     sb.from("config_nomina_bch").select("tope_transferencia, es_prueba").eq("empresa_id", n.empresa_id).maybeSingle(),
-    sb.from("nominas_pago_avisos").select("proveedor_id, para, enviado_en, enviado_por_nombre").eq("nomina_id", id),
+    sb.from("nominas_pago_avisos").select("destinatario, para, cc, enviado_en, enviado_por_nombre").eq("nomina_id", id),
   ]);
   if (e1) throw new Error(e1.message);
   if (e3) throw new Error(e3.message);
   const tope = Number(config?.tope_transferencia ?? 0);
 
-  type Ficha = { id: string; razon_social: string | null; nombre_fantasia: string | null; rut: string | null; correo: string | null; correo_pago: string | null };
-  type Compra = { id: string; documento: string | null; boleta_honorarios: boolean | null; proveedor_id: string | null; total: number; proveedor_ficha: Ficha | Ficha[] | null };
-  type Orden = { id: string; numero: string; proveedor_id: string | null; proveedor_ficha: Ficha | Ficha[] | null };
-
-  const porProveedor = new Map<string, AvisoProveedor & { porCuenta: Map<string, number> }>();
+  const porDestinatario = new Map<string, AvisoProveedor>();
   for (const l of (lineas ?? []) as unknown as {
     monto: number;
-    cuenta_id: string;
     cuota: { numero: number } | { numero: number }[] | null;
     compra: Compra | Compra[] | null;
     servicio: Compra | Compra[] | null;
     orden: Orden | Orden[] | null;
-    cuenta: { banco: string; numero: string } | { banco: string; numero: string }[] | null;
+    fondo: Fondo | Fondo[] | null;
+    cuenta: Cuenta | Cuenta[] | null;
   }[]) {
     const servicio = una(l.servicio);
     const orden = una(l.orden);
+    const fondo = una(l.fondo);
+    const cuenta = una(l.cuenta);
     const compra = una(l.compra) ?? servicio;
     const ficha = una(compra?.proveedor_ficha ?? orden?.proveedor_ficha);
-    if ((!compra && !orden) || !ficha) continue;
+    // Sin ficha, el pago es a una persona: se la reconoce por el RUT de su cuenta.
+    if (!ficha && !cuenta) continue;
+    const clave = ficha ? ficha.id : `RUT:${cuenta!.titular_rut}`;
 
-    let p = porProveedor.get(ficha.id);
+    let p = porDestinatario.get(clave);
     if (!p) {
-      const aviso = (avisos ?? []).find((a) => a.proveedor_id === ficha.id);
+      const aviso = (avisos ?? []).find((a) => a.destinatario === clave);
       p = {
-        proveedorId: ficha.id,
-        nombre: (ficha.razon_social || ficha.nombre_fantasia || ficha.id).trim(),
-        rut: ficha.rut,
-        correo: (ficha.correo_pago || ficha.correo || "").trim().toLowerCase() || null,
+        clave,
+        proveedorId: ficha?.id ?? null,
+        cuentaId: ficha ? null : cuenta!.id,
+        nombre: ficha ? (ficha.razon_social || ficha.nombre_fantasia || ficha.id).trim() : cuenta!.titular_nombre.trim(),
+        rut: ficha ? ficha.rut : cuenta!.titular_rut,
+        correo: ((ficha ? ficha.correo_pago || ficha.correo : cuenta!.correo) || "").trim().toLowerCase() || null,
         monto: 0,
         documentos: [],
         transferencias: [],
         cuentas: [],
-        avisado: aviso ? { en: aviso.enviado_en, para: aviso.para, por: aviso.enviado_por_nombre } : null,
-        porCuenta: new Map(),
+        avisado: aviso ? { en: aviso.enviado_en, para: aviso.para, cc: aviso.cc ?? [], por: aviso.enviado_por_nombre } : null,
       };
-      porProveedor.set(ficha.id, p);
+      porDestinatario.set(clave, p);
     }
 
-    p.monto += Number(l.monto);
-    if (compra) {
-      const cuota = una(l.cuota);
-      const tipo = compra.boleta_honorarios ? "Boleta de honorarios" : servicio ? "Servicio" : "Factura";
-      const numero = compra.documento ? ` N.º ${compra.documento}` : "";
-      // Un servicio se paga por su líquido (total menos la retención): no es abono.
-      const parcial = cuota ? ` · cuota ${cuota.numero}` : !servicio && Number(l.monto) < Number(compra.total) ? " · abono" : "";
-      p.documentos.push({ texto: `${tipo}${numero}${parcial}`, monto: Number(l.monto) });
+    const monto = Number(l.monto);
+    p.monto += monto;
+    const cuota = una(l.cuota);
+    if (fondo) {
+      p.documentos.push({ texto: `${fondo.concepto} (fondo por rendir)`, monto });
     } else if (orden) {
-      p.documentos.push({ texto: `Orden de compra N.º ${orden.numero} (al contado)`, monto: Number(l.monto) });
+      p.documentos.push({ texto: `Orden de compra N.º ${orden.numero} (al contado)`, monto });
+    } else if (compra) {
+      const reembolso = !servicio && compra.origen === "reembolso";
+      const tipo = reembolso ? "Reembolso de gastos" : compra.boleta_honorarios ? "Boleta de honorarios" : servicio ? "Servicio" : "Factura";
+      const numero = compra.documento && !reembolso ? ` N.º ${compra.documento}` : "";
+      // Un servicio se paga por su líquido (total menos la retención): no es abono.
+      const parcial = cuota ? ` · cuota ${cuota.numero}` : !servicio && !reembolso && monto < Number(compra.total) ? " · abono" : "";
+      p.documentos.push({ texto: `${tipo}${numero}${parcial}`, monto });
     }
 
-    p.porCuenta.set(l.cuenta_id, (p.porCuenta.get(l.cuenta_id) ?? 0) + Number(l.monto));
-    const cuenta = una(l.cuenta);
+    // Una transferencia por pago, como el archivo del banco.
+    p.transferencias.push(...partirEnTope(monto, tope));
     if (cuenta && !p.cuentas.some((c) => c.terminacion === cuenta.numero.slice(-4) && c.banco === nombreDelBanco(cuenta.banco))) {
       p.cuentas.push({ banco: nombreDelBanco(cuenta.banco), terminacion: cuenta.numero.slice(-4) });
     }
   }
 
-  const proveedores = [...porProveedor.values()].map(({ porCuenta, ...p }) => ({
-    ...p,
-    transferencias: [...porCuenta.values()].flatMap((total) => partirEnTope(total, tope)),
-  }));
-
   return {
     nomina: { id: n.id, empresaId: n.empresa_id, nombre: n.nombre, fechaPago: n.fecha_pago, estado: n.estado, pagadaEn: n.pagada_en, esPrueba: config?.es_prueba === true },
-    proveedores,
+    proveedores: [...porDestinatario.values()],
   };
 }
 
@@ -163,8 +174,10 @@ export function cuerpoDelAviso(
 ) {
   const cuenta = p.cuentas.map((c) => `${c.banco} terminada en ${c.terminacion}`).join(" y ");
   const partido = p.transferencias.length > 1;
+  // Un pago que pasó el tope del banco llega en partes; varios pagos, uno por transferencia.
+  const sobreTope = p.transferencias.length > p.documentos.length;
   const explicacion = partido
-    ? `El banco transfiere hasta ${pesos(Math.max(...p.transferencias))} por operación, así que el pago llega en ${p.transferencias.length} transferencias: ${p.transferencias.map(pesos).join(" + ")}.`
+    ? `${sobreTope ? `El banco transfiere hasta ${pesos(Math.max(...p.transferencias))} por operación, así que llega` : "Llega"} en ${p.transferencias.length} transferencias: ${p.transferencias.map(pesos).join(" + ")}.`
     : "";
   const respuesta = firma.correo
     ? `mailto:${firma.correo}?subject=${encodeURIComponent(`Consulta por el pago del ${fechaLarga(fechaPago)}`)}`

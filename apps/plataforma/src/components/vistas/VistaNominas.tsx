@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Chip, type Tono } from "../ui/Chip";
 import { Boton } from "../ui/Boton";
 import { Buscador, coincide } from "../ui/Buscador";
@@ -9,6 +9,8 @@ import { Contenido, Encabezado } from "../ui/Vista";
 import { FormularioCompra } from "../formularios/FormularioCompra";
 import { FormularioReembolso } from "../formularios/FormularioReembolso";
 import { CajaChicaNueva, CuentaDePersona, CuentaDeProveedor, rutComoCuenta } from "../nomina/PagoAPersona";
+import { AvisosDePago } from "../nomina/AvisosDePago";
+import { ComprobanteDeNomina } from "../nomina/ComprobanteDeNomina";
 import { useConsulta } from "@/lib/consulta";
 import { mensajeParaPersona } from "@/lib/errores";
 import { formatearFecha, formatearPesos } from "@/lib/formato";
@@ -48,8 +50,6 @@ import {
   generarArchivoNomina,
   marcarNominaPagada,
   avisarPagoAProveedores,
-  cargarAvisosDeNomina,
-  type AvisoDeProveedor,
   type ResultadoAviso,
   quitarLineaDeNomina,
   reabrirNomina,
@@ -421,6 +421,10 @@ function CuerpoDetalle({ datos, recargar, alVolver }: { datos: DatosDetalle; rec
         />
       )}
 
+      {(nomina.estado === "generada" || nomina.estado === "pagada") && (
+        <ComprobanteDeNomina nominaId={nomina.id} referencia={nomina.referencia} />
+      )}
+
       {nomina.estado === "pagada" && (
         <AvisosDePago nominaId={nomina.id} puedeAvisar={puedeMarcar} version={versionAvisos} resultadosPrevios={resultadosAvisos} />
       )}
@@ -775,8 +779,8 @@ function DialogoPagada({ nomina, alCerrar, alConfirmar }: {
         <label className="flex items-start gap-2 rounded-xl bg-mist/60 px-3 py-2.5 text-sm">
           <input type="checkbox" checked={avisar} onChange={(e) => setAvisar(e.target.checked)} className="mt-0.5" />
           <span>
-            <span className="font-semibold text-ink">Avisar por correo a los proveedores</span>
-            <span className="block text-xs text-ink-soft">Cada uno recibe qué se le pagó y a qué cuenta. Tú vas con copia y te responden a ti.</span>
+            <span className="font-semibold text-ink">Avisar por correo a quienes reciben el pago</span>
+            <span className="block text-xs text-ink-soft">Proveedores y personas con correo reciben qué se les pagó y a qué cuenta. Tú vas con copia. Para elegir a quiénes, escribir correos que falten o sumar copias, déjalo sin marcar y hazlo desde el panel de avisos.</span>
           </span>
         </label>
       </div>
@@ -788,92 +792,6 @@ function DialogoPagada({ nomina, alCerrar, alConfirmar }: {
         </Boton>
       </div>
     </Dialogo>
-  );
-}
-
-/* ── Aviso de pago a los proveedores (0139) ───────────────────────────────── */
-
-function AvisosDePago({ nominaId, puedeAvisar, version, resultadosPrevios }: {
-  nominaId: string;
-  puedeAvisar: boolean;
-  version: number;
-  resultadosPrevios: ResultadoAviso[] | null;
-}) {
-  const [lista, setLista] = useState<AvisoDeProveedor[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [enviando, setEnviando] = useState(false);
-  const [resultados, setResultados] = useState<ResultadoAviso[] | null>(null);
-  const [vuelta, setVuelta] = useState(0);
-
-  useEffect(() => {
-    let vigente = true;
-    cargarAvisosDeNomina(nominaId)
-      .then((l) => { if (vigente) { setLista(l); setError(null); } })
-      .catch((e) => { if (vigente) setError(mensajeParaPersona(e, "avisos de pago")); });
-    return () => { vigente = false; };
-  }, [nominaId, version, vuelta]);
-
-  const porAvisar = (lista ?? []).filter((p) => !p.avisado && p.correo);
-  const fallidos = (resultados ?? resultadosPrevios ?? []).filter((r) => !r.ok);
-
-  async function avisar() {
-    setEnviando(true);
-    try {
-      setResultados(await avisarPagoAProveedores(nominaId));
-    } catch (e) {
-      setResultados([{ proveedorId: "", nombre: "Aviso a los proveedores", ok: false, error: mensajeParaPersona(e, "aviso de pago") }]);
-    } finally {
-      setEnviando(false);
-      setVuelta((v) => v + 1);
-    }
-  }
-
-  if (lista && lista.length === 0 && !error) return null;
-
-  return (
-    <div className="mb-5 rounded-2xl border border-mist-deep bg-white">
-      <div className="border-b border-mist px-5 py-4">
-        <p className="font-semibold text-ink">Aviso de pago a los proveedores</p>
-        <p className="mt-0.5 text-xs text-ink-soft">
-          Cada proveedor recibe un correo con lo que se le pagó, la fecha y los últimos dígitos de su cuenta. Tú vas con copia y te responden a ti.
-        </p>
-      </div>
-      {error && <p className="px-5 py-4 text-sm text-peligro-fuerte">{error}</p>}
-      {!lista && !error && <p className="px-5 py-4 text-sm text-ink-soft">Revisando a quién avisar…</p>}
-      {lista && lista.length > 0 && (
-        <ul className="divide-y divide-mist">
-          {lista.map((p) => (
-            <li key={p.proveedorId} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3">
-              <div className="min-w-0 flex-1">
-                <p className="text-sm text-ink">{p.nombre}</p>
-                <p className="text-xs text-ink-soft">
-                  {p.avisado
-                    ? `Avisado a ${p.avisado.para} el ${new Date(p.avisado.en).toLocaleString("es-CL", { timeZone: "America/Santiago", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}${p.avisado.por ? ` · por ${p.avisado.por}` : ""}`
-                    : p.correo ?? "Su ficha no tiene correo: agrégalo en Proveedores para poder avisarle."}
-                  {p.transferencias.length > 1 && ` · llega en ${p.transferencias.length} transferencias`}
-                </p>
-              </div>
-              <span className="text-sm font-semibold tabular-nums text-ink">{formatearPesos(p.monto)}</span>
-              <Chip tono={p.avisado ? "bueno" : p.correo ? "aviso" : "neutro"}>
-                {p.avisado ? "Avisado" : p.correo ? "Por avisar" : "Sin correo"}
-              </Chip>
-            </li>
-          ))}
-        </ul>
-      )}
-      {fallidos.length > 0 && (
-        <ul className="mx-5 mb-4 list-disc rounded-xl bg-peligro-suave px-8 py-3 text-sm text-peligro-fuerte">
-          {fallidos.map((r, i) => <li key={i}>{r.nombre}: {r.error}</li>)}
-        </ul>
-      )}
-      {puedeAvisar && porAvisar.length > 0 && (
-        <div className="flex justify-end border-t border-mist px-5 py-3">
-          <Boton onClick={() => void avisar()} cargando={enviando} trabajando="Enviando…">
-            Avisar por correo ({porAvisar.length})
-          </Boton>
-        </div>
-      )}
-    </div>
   );
 }
 

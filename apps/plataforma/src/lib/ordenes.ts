@@ -819,12 +819,12 @@ type Respuesta<T> = { ok: true; datos: T } | { ok: false; error: string };
 export type Destinatario = { nombre: string; correo: string; cargo: string };
 
 export async function cargarDestinatarios(
-  para: "orden" | "cotizacion" = "orden",
+  para: "orden" | "cotizacion" | "pagos" = "orden",
 ): Promise<Respuesta<Destinatario[]>> {
   const t = await token();
   if (!t) return { ok: false, error: "La sesión expiró. Vuelve a ingresar." };
   try {
-    const r = await fetch(`/api/ordenes/destinatarios/${para === "cotizacion" ? "?para=cotizacion" : ""}`, {
+    const r = await fetch(`/api/ordenes/destinatarios/${para === "orden" ? "" : `?para=${para}`}`, {
       headers: { Authorization: `Bearer ${t}` },
     });
     return (await r.json()) as Respuesta<Destinatario[]>;

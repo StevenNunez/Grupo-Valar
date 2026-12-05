@@ -442,13 +442,16 @@ export async function descargarArchivoNomina(id: string): Promise<void> {
 /* ── Aviso de pago al proveedor (0139) ────────────────────────────────────── */
 
 export type AvisoDeProveedor = {
-  proveedorId: string;
+  /** El id del proveedor, o «RUT:12345678-9» para una persona (0145). */
+  clave: string;
+  proveedorId: string | null;
   nombre: string;
+  rut: string | null;
   correo: string | null;
   monto: number;
   documentos: { texto: string; monto: number }[];
   transferencias: number[];
-  avisado: { en: string; para: string; por: string | null } | null;
+  avisado: { en: string; para: string; cc: string[]; por: string | null } | null;
 };
 
 export type ResultadoAviso = { proveedorId: string; nombre: string; ok: boolean; para?: string; error?: string };
@@ -471,9 +474,16 @@ export async function cargarAvisosDeNomina(id: string): Promise<AvisoDeProveedor
   return ((await llamarAvisos(id, "GET")) as unknown as { proveedores: AvisoDeProveedor[] }).proveedores;
 }
 
-/** Manda el aviso de pago a los proveedores que faltan (o solo a los indicados). */
-export async function avisarPagoAProveedores(id: string, proveedores?: string[]): Promise<ResultadoAviso[]> {
-  return ((await llamarAvisos(id, "POST", proveedores ? { proveedores } : {})) as unknown as { resultados: ResultadoAviso[] }).resultados;
+/**
+ * Manda el aviso de pago a los que faltan. Sin opciones: a todos, a su correo
+ * de siempre. Con `destinatarios`: solo a esos, al correo escrito (si no tenían
+ * uno, queda guardado). `cc`: personas de la empresa que van con copia.
+ */
+export async function avisarPagoAProveedores(
+  id: string,
+  opciones?: { destinatarios?: { clave: string; para: string }[]; cc?: string[] },
+): Promise<ResultadoAviso[]> {
+  return ((await llamarAvisos(id, "POST", opciones ?? {})) as unknown as { resultados: ResultadoAviso[] }).resultados;
 }
 
 /* ── Fondos por rendir ────────────────────────────────────────────────────── */

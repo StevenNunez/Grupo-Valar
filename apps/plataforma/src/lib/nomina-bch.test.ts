@@ -168,7 +168,7 @@ describe("leerNominaBch: revisar un archivo ya hecho", () => {
   });
 });
 
-describe("transferencias: una por cuenta, partidas en el tope", () => {
+describe("transferencias: una por pago, partidas en el tope", () => {
   const cuentas = new Map([
     ["CB-1", { id: "CB-1", titularRut: "12345678-5", titularNombre: "Grúas del Sur", banco: "016", tipoCuenta: "corriente" as const, numero: "46914048" }],
     ["CB-2", { id: "CB-2", titularRut: "11111111-1", titularNombre: "Ana Pérez", banco: "001", tipoCuenta: "vista" as const, numero: "99" }],
@@ -181,18 +181,28 @@ describe("transferencias: una por cuenta, partidas en el tope", () => {
     expect(partirEnTope(5_000_000, 5_000_000)).toEqual([5_000_000]);
   });
 
-  it("dos facturas a la misma cuenta suman una transferencia; el orden es el de la primera línea", () => {
+  it("dos pagos a la misma cuenta van separados, en su orden (como la macro: caja chica y rendición de una persona)", () => {
     const t = transferenciasDeLineas(
-      [{ cuentaId: "CB-2", monto: 100 }, { cuentaId: "CB-1", monto: 4_000_000 }, { cuentaId: "CB-1", monto: 3_000_000 }],
+      [{ cuentaId: "CB-2", monto: 100 }, { cuentaId: "CB-1", monto: 4_000_000 }, { cuentaId: "CB-2", monto: 50 }, { cuentaId: "CB-1", monto: 3_000_000 }],
       cuentas,
       opciones,
     );
     expect(t.map((x) => [x.nombre, x.monto])).toEqual([
       ["Ana Pérez", 100],
-      ["Grúas del Sur", 5_000_000],
-      ["Grúas del Sur", 2_000_000],
+      ["Grúas del Sur", 4_000_000],
+      ["Ana Pérez", 50],
+      ["Grúas del Sur", 3_000_000],
     ]);
     expect(t[0]).toMatchObject({ banco: "001", numeroCuenta: "99", descripcion: "Pago Proveedores", correo: "avisos@ejemplo.cl" });
+  });
+});
+
+describe("un pago sobre el tope", () => {
+  it("se parte solo ese pago: 7 M → 5 M + 2 M", async () => {
+    const { transferenciasDeLineas } = await import("./nomina-bch");
+    const cuentas = new Map([["CB-1", { id: "CB-1", titularRut: "12345678-5", titularNombre: "Grúas del Sur", banco: "016", tipoCuenta: "corriente" as const, numero: "46914048" }]]);
+    const t = transferenciasDeLineas([{ cuentaId: "CB-1", monto: 7_000_000 }, { cuentaId: "CB-1", monto: 1_000 }], cuentas, { tope: 5_000_000, glosa: "x", correo: null });
+    expect(t.map((x) => x.monto)).toEqual([5_000_000, 2_000_000, 1_000]);
   });
 });
 

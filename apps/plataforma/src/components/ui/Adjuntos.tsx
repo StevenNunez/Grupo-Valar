@@ -29,6 +29,8 @@ const permisoParaAdjuntar: Record<string, string[]> = {
   recepciones: ["recepcion.registrar", "gestion.editar", "recepcion.directa"],
   proveedores: ["proveedores.editar"],
   articulos: ["articulos.editar"],
+  /* El comprobante del banco de una nómina (0145). */
+  nominas_pago: ["pagos.marcar", "pagos.programar"],
 };
 import {
   borrarAdjunto,

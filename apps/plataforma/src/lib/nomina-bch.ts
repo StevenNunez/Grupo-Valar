@@ -144,21 +144,19 @@ export type CuentaBancaria = {
 };
 
 /**
- * Lo que se le paga a cada cuenta: todas las líneas de una misma cuenta van en
- * una transferencia, y si pasa del tope se parte en transferencias del tope
- * más el resto (sobre $5.000.000 el banco no la procesa). El orden es el de
- * la primera línea de cada cuenta.
+ * Una transferencia por cada pago de la nómina, en su orden, aunque dos vayan a
+ * la misma cuenta: son pagos distintos (la caja chica y el reembolso de una
+ * misma persona) y así se ven separados en la cartola, como los arma la macro.
+ * Un pago que pasa del tope se parte en transferencias del tope más el resto
+ * (sobre $5.000.000 el banco no la procesa).
  */
 export function transferenciasDeLineas(
   lineas: { cuentaId: string; monto: number }[],
   cuentas: Map<string, CuentaBancaria>,
   opciones: { tope: number; glosa: string; correo: string | null },
 ): TransferenciaBch[] {
-  const porCuenta = new Map<string, number>();
-  for (const l of lineas) porCuenta.set(l.cuentaId, (porCuenta.get(l.cuentaId) ?? 0) + l.monto);
-
   const salida: TransferenciaBch[] = [];
-  for (const [cuentaId, total] of porCuenta) {
+  for (const { cuentaId, monto: total } of lineas) {
     const c = cuentas.get(cuentaId);
     if (!c) throw new Error(`Falta la cuenta ${cuentaId}.`);
     for (const monto of partirEnTope(total, opciones.tope)) {

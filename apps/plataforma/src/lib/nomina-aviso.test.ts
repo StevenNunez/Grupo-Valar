@@ -11,7 +11,9 @@ const empresa = { nombreEnOrdenes: "VALAR SpA.", razonSocial: "Empresa de Prueba
 const firma = { nombre: "Ana Pérez", area: "Finanzas", telefono: null, correo: "ana@ejemplo.cl", empresa: "VALAR SpA.", direccion: empresa.direccion };
 
 const partido: Aviso = {
+  clave: "PRV-1",
   proveedorId: "PRV-1",
+  cuentaId: null,
   nombre: "Equipos <Norte> & Cía.",
   rut: "76935140-K",
   correo: "pagos@ejemplo.cl",
@@ -20,7 +22,8 @@ const partido: Aviso = {
     { texto: "Factura N.º 8841", monto: 6_000_000 },
     { texto: "Factura N.º 8850 · cuota 2", monto: 1_616_000 },
   ],
-  transferencias: [5_000_000, 2_616_000],
+  // Una por pago; la factura de 6 M pasó el tope y se partió.
+  transferencias: [5_000_000, 1_000_000, 1_616_000],
   cuentas: [{ banco: "Santander", terminacion: "5420" }],
   avisado: null,
 };
@@ -36,7 +39,11 @@ describe("aviso de pago al proveedor", () => {
   });
 
   it("explica el pago partido por el tope del banco", () => {
-    expect(texto).toContain("llega en 2 transferencias: $5.000.000 + $2.616.000");
+    expect(texto).toContain("por operación, así que llega en 3 transferencias: $5.000.000 + $1.000.000 + $1.616.000");
+    // Dos pagos bajo el tope: dos transferencias, sin hablar del tope.
+    const dos = cuerpoDelAviso({ ...partido, transferencias: [6_000_000, 1_616_000] }, "2026-12-02", empresa, firma);
+    expect(dos.texto).toContain("Llega en 2 transferencias");
+    expect(dos.texto).not.toContain("por operación");
     const unaSola = cuerpoDelAviso({ ...partido, transferencias: [7_616_000] }, "2026-12-02", empresa, firma);
     expect(unaSola.texto).not.toContain("transferencias:");
   });
