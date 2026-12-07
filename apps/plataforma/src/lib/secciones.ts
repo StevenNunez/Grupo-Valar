@@ -178,6 +178,11 @@ export const seccionesAbastecimiento: Seccion[] = [
     href: `${RAIZ_ABASTECIMIENTO}/ordenes/`,
     base: `${RAIZ_ABASTECIMIENTO}/ordenes`,
     permiso: "ordenes.ver",
+    subsecciones: [
+      { titulo: "Órdenes", href: `${RAIZ_ABASTECIMIENTO}/ordenes/`, permiso: "ordenes.ver" },
+      /* Cuántas OC, quién y por cuánto; con PDF, Excel y el ZIP de las OC. */
+      { titulo: "Informes", href: `${RAIZ_ABASTECIMIENTO}/ordenes/informes/`, permiso: "ordenes.ver" },
+    ],
   },
   {
     /* Nóminas del Banco de Chile, sus cuentas confirmadas y la caja chica (0137). */

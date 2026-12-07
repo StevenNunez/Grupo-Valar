@@ -19,9 +19,14 @@ export async function GET(pedido: Request, { params }: Contexto) {
   const orden = await cargarOrdenParaEnviar(remitente.sb, decodeURIComponent(id));
   if (!orden) return new Response("No se encontró la orden.", { status: 404 });
 
-  // Es la vista previa de lo que va a enviar esta persona: lleva SU firma como quien emite.
+  /* Por defecto es la vista previa de lo que va a enviar esta persona: lleva SU
+     firma como quien emite. Con ?firma=emisor (el ZIP del informe de órdenes)
+     es la OC como quedó: con la firma de quien la creó. */
+  const comoQuedo = new URL(pedido.url).searchParams.get("firma") === "emisor";
   const servicio = supabaseDeServicio();
-  if (servicio) orden.firmas = await cargarFirmasDeOrden(servicio, orden.empresaId, remitente.id);
+  if (servicio) {
+    orden.firmas = await cargarFirmasDeOrden(servicio, orden.empresaId, comoQuedo ? orden.creadoPor : remitente.id);
+  }
 
   const pdf = await pdfDeOrden(orden);
   return new Response(Buffer.from(pdf), {

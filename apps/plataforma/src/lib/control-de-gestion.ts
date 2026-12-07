@@ -62,6 +62,8 @@ export type Contrato = {
   costoReembolsable: number;
   costoPersonal: number;
   facturado: number;
+  /** Ingreso efectivamente cobrado: estados de pago pagados, neto. Lo que entró, no lo emitido. */
+  cobrado: number;
   estado: EstadoContrato;
   termino: string;
   /** Puntual o permanente. */

@@ -34,6 +34,8 @@ export type OrdenParaEnviar = {
   correoContacto: string | null;
   telefonoContacto: string | null;
   emisorNombre: string | null;
+  /** Quien la creó en la plataforma: su firma va como «emite» al archivar la OC. */
+  creadoPor: string | null;
   emisorCorreo: string | null;
   emisorTelefono: string | null;
   fechaEmision: string;
@@ -103,6 +105,7 @@ export async function cargarOrdenParaEnviar(
     correoContacto: o.correo_contacto,
     telefonoContacto: o.telefono_contacto,
     emisorNombre: o.emisor_nombre,
+    creadoPor: (o.creado_por as string | null | undefined) ?? null,
     emisorCorreo: o.emisor_correo,
     emisorTelefono: o.emisor_telefono,
     fechaEmision: o.fecha_emision,

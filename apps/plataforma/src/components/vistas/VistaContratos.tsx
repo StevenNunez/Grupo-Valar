@@ -60,6 +60,59 @@ function consumoPct(c: Contrato): number | null {
   return (c.costoReal / c.montoVigente) * 100;
 }
 
+/** Qué parte del monto vigente ya se cobró. Igual que el consumo: sin monto total no hay porcentaje. */
+function cobradoPct(c: Contrato): number | null {
+  if (!c.montoVigente) return null;
+  return (c.cobrado / c.montoVigente) * 100;
+}
+
+const tonoConsumo = (pct: number) => (pct > 100 ? "peligro" : pct > 85 ? "alerta" : "exito");
+
+/**
+ * Un indicador con su porcentaje y su barra: «Consumo del monto vigente» o
+ * «Ingreso monto cobrado». El consumo se pinta por semáforo (pasarse es malo);
+ * lo cobrado va siempre en el color de la marca, porque cobrar más es bueno.
+ */
+function Indicador({
+  titulo,
+  pct,
+  monto,
+  leyenda,
+  tono,
+  grande = false,
+}: {
+  titulo: string;
+  pct: number;
+  monto: number;
+  leyenda: string;
+  tono: "exito" | "alerta" | "peligro" | "marca";
+  grande?: boolean;
+}) {
+  const texto = { exito: "text-exito", alerta: "text-alerta", peligro: "text-peligro", marca: "text-cyan-deep" }[tono];
+  const barra = { exito: "bg-exito", alerta: "bg-alerta-vivo", peligro: "bg-peligro", marca: "bg-cyan-deep" }[tono];
+  return (
+    <div>
+      <div className="flex items-baseline justify-between gap-2 text-xs">
+        <span className="text-ink-soft">{titulo}</span>
+        <span className={`font-semibold tabular-nums ${grande ? "font-display text-2xl" : ""} ${texto}`}>{pct.toFixed(0)}%</span>
+      </div>
+      <div
+        className={`mt-1 overflow-hidden rounded-full bg-mist ${grande ? "h-2.5" : "h-1.5"}`}
+        role="progressbar"
+        aria-label={titulo}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(Math.min(100, pct))}
+      >
+        <div className={`h-full rounded-full ${barra}`} style={{ width: `${Math.min(100, Math.max(0, pct))}%` }} />
+      </div>
+      <p className="mt-1 text-xs tabular-nums text-ink-soft">
+        {formatearMonto(monto)} {leyenda}
+      </p>
+    </div>
+  );
+}
+
 export function VistaContratos({ vista }: { vista: Vista }) {
   const { estado, recargar } = useConsulta<{ contratos: Contrato[]; anexos: Anexo[] }>(cargarContratosYAnexos);
   const edicion = useEdicion<Contrato>("contratos");
@@ -172,7 +225,14 @@ function Contenidos({
 
   const presupuesto = visibles.reduce((t, c) => t + (c.montoVigente ?? 0), 0);
   const costo = visibles.reduce((t, c) => t + c.costoReal, 0);
-  const facturado = visibles.reduce((t, c) => t + c.facturado, 0);
+  const cobrado = visibles.reduce((t, c) => t + c.cobrado, 0);
+  /* Los porcentajes se miden solo sobre los contratos con monto total: un
+     recurrente no tiene monto, y su costo o su cobro inflaría el porcentaje. */
+  const conMontoVisibles = visibles.filter((c) => c.montoVigente);
+  const montoMedible = conMontoVisibles.reduce((t, c) => t + (c.montoVigente ?? 0), 0);
+  const costoMedible = conMontoVisibles.reduce((t, c) => t + c.costoReal, 0);
+  const cobradoMedible = conMontoVisibles.reduce((t, c) => t + c.cobrado, 0);
+  const sinMonto = visibles.length - conMontoVisibles.length;
 
   const vigentes = filas.filter((c) => c.vigencia === "vigente");
   const porVencer = filas.filter((c) => c.vigencia === "por-vencer");
@@ -225,10 +285,42 @@ function Contenidos({
         ]}
       />
 
+      {vista !== "cerrados" && montoMedible > 0 && (
+        <section
+          aria-label="Monto, costo y cobro de los contratos"
+          className="mb-6 grid gap-5 rounded-2xl border border-mist-deep bg-white p-5 md:grid-cols-3 lg:p-6"
+        >
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-ink-soft">Monto de los contratos</p>
+            <p className="mt-2 font-display text-2xl font-semibold leading-none tabular-nums text-ink">{formatearMonto(montoMedible)}</p>
+            <p className="mt-2 text-xs text-ink-soft">
+              Monto vigente de {conMontoVisibles.length} {conMontoVisibles.length === 1 ? "contrato" : "contratos"}, con sus anexos
+              {sinMonto > 0 && ` · ${sinMonto} sin monto total no entran en los porcentajes`}
+            </p>
+          </div>
+          <Indicador
+            grande
+            titulo="Consumo o costo real"
+            pct={(costoMedible / montoMedible) * 100}
+            monto={costoMedible}
+            leyenda="de costo real"
+            tono={tonoConsumo((costoMedible / montoMedible) * 100)}
+          />
+          <Indicador
+            grande
+            titulo="Ingreso cobrado"
+            pct={(cobradoMedible / montoMedible) * 100}
+            monto={cobradoMedible}
+            leyenda="de ingreso cobrado"
+            tono="marca"
+          />
+        </section>
+      )}
+
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-ink-soft">
           {visibles.length} de {filas.length} contratos · monto {formatearMonto(presupuesto)} · costo{" "}
-          {formatearMonto(costo)} · facturado {formatearMonto(facturado)}
+          {formatearMonto(costo)} · cobrado {formatearMonto(cobrado)}
         </p>
       </div>
 
@@ -331,6 +423,7 @@ function TarjetaContrato({
   alVerCategorias: () => void;
 }) {
   const pct = consumoPct(c);
+  const pctCobrado = cobradoPct(c);
   // Una sola ficha abierta a la vez: detalle o anexos.
   const [abierto, setAbierto] = useState<"detalle" | "anexos" | null>(null);
   const alternar = (que: "detalle" | "anexos") => setAbierto((a) => (a === que ? null : que));
@@ -370,27 +463,18 @@ function TarjetaContrato({
         <Cifra etiqueta="Monto vigente" valor={c.montoVigente === null ? "—" : formatearMonto(c.montoVigente)}
           nota={c.montoAnexos !== 0 ? `base ${formatearMonto(c.presupuesto)} ${c.montoAnexos > 0 ? "+" : "−"} ${formatearMonto(Math.abs(c.montoAnexos))} adicionales` : c.montoVigente === null ? "sin monto total" : c.moneda === "UF" && c.montoUf ? `${formatearUf(c.montoUf)} UF a la UF de hoy` : undefined} />
         <Cifra etiqueta="Costo real" valor={formatearMonto(c.costoReal)} />
-        <Cifra etiqueta="Facturado" valor={formatearMonto(c.facturado)} />
+        <Cifra etiqueta="Cobrado" valor={formatearMonto(c.cobrado)}
+          nota={c.facturado > c.cobrado ? `${formatearMonto(c.facturado - c.cobrado)} facturado por cobrar` : undefined} />
       </dl>
       <p className="mt-2 text-xs text-ink-soft">
         {formatearMonto(c.costoCompras)} compras · {formatearMonto(c.costoServicios)} servicios ·{" "}
         {formatearMonto(c.costoPersonal)} personal
       </p>
 
-      {pct !== null && (
-        <div className="mt-3">
-          <div className="flex items-baseline justify-between text-xs">
-            <span className="text-ink-soft">Consumo del monto vigente</span>
-            <span className={`font-semibold ${pct > 100 ? "text-peligro" : pct > 85 ? "text-alerta" : "text-exito"}`}>
-              {pct.toFixed(0)}%
-            </span>
-          </div>
-          <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-mist" aria-hidden="true">
-            <div
-              className={`h-full rounded-full ${pct > 100 ? "bg-peligro" : pct > 85 ? "bg-alerta-vivo" : "bg-exito"}`}
-              style={{ width: `${Math.min(100, pct)}%` }}
-            />
-          </div>
+      {pct !== null && pctCobrado !== null && (
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <Indicador titulo="Consumo del monto vigente" pct={pct} monto={c.costoReal} leyenda="de costo real" tono={tonoConsumo(pct)} />
+          <Indicador titulo="Ingreso monto cobrado" pct={pctCobrado} monto={c.cobrado} leyenda="de ingreso cobrado" tono="marca" />
         </div>
       )}
 
