@@ -4,7 +4,7 @@ import { armarNomina, montoAPagar, partirRut, proximasFechasDePago, type CuentaP
 /** Una cuenta por pagar con lo mínimo; el resto, valores neutros. */
 function cuenta(c: Partial<CuentaPorPagar>): CuentaPorPagar {
   return {
-    id: "x", origen: "factura", compraId: null, servicioId: null, ordenId: null, ordenNumero: null, contratoId: "C-1", contrato: "Contrato",
+    id: "x", origen: "factura", compraId: null, servicioId: null, egresoOficinaId: null, ordenId: null, ordenNumero: null, contratoId: "C-1", contrato: "Contrato",
     proveedorId: "P-1", proveedor: "Ferretería Sur SpA", rut: "76.123.456-7", estadoCuenta: "creada", banco: "Banco Estado",
     numeroCuenta: "123456", detalle: "", documento: "F-100", fechaFactura: null, neto: 0, iva: 0, total: 0, plazoDias: 30,
     vencimiento: null, diasParaVencer: null, diasSinFacturar: null, estadoDocumento: "recibido" as CuentaPorPagar["estadoDocumento"],

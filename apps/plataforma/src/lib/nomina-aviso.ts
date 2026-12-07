@@ -73,6 +73,8 @@ export async function avisosDeNomina(sb: SupabaseClient, id: string): Promise<Av
           `servicio:servicios(id, documento, boleta_honorarios, proveedor_id, total, ${FICHA}), ` +
           // Las OC al contado (0144): se pagan antes de la factura.
           `orden:ordenes_compra_proveedor(id, numero, proveedor_id, ${FICHA}), ` +
+          // Los egresos de Oficina Central (0146): como un servicio, enteros.
+          `oficina:egresos_oficina_central(id, documento, boleta_honorarios, proveedor_id, total, ${FICHA}), ` +
           // La caja chica (0145): a una persona.
           "fondo:fondos_por_rendir(id, concepto, persona_nombre), " +
           "cuenta:cuentas_bancarias(id, banco, numero, titular_rut, titular_nombre, correo)",
@@ -94,10 +96,12 @@ export async function avisosDeNomina(sb: SupabaseClient, id: string): Promise<Av
     compra: Compra | Compra[] | null;
     servicio: Compra | Compra[] | null;
     orden: Orden | Orden[] | null;
+    oficina: Compra | Compra[] | null;
     fondo: Fondo | Fondo[] | null;
     cuenta: Cuenta | Cuenta[] | null;
   }[]) {
-    const servicio = una(l.servicio);
+    // Un egreso de Oficina Central se paga entero, como un servicio: nunca es abono.
+    const servicio = una(l.servicio) ?? una(l.oficina);
     const orden = una(l.orden);
     const fondo = una(l.fondo);
     const cuenta = una(l.cuenta);
@@ -135,7 +139,9 @@ export async function avisosDeNomina(sb: SupabaseClient, id: string): Promise<Av
       p.documentos.push({ texto: `Orden de compra N.º ${orden.numero} (al contado)`, monto });
     } else if (compra) {
       const reembolso = !servicio && compra.origen === "reembolso";
-      const tipo = reembolso ? "Reembolso de gastos" : compra.boleta_honorarios ? "Boleta de honorarios" : servicio ? "Servicio" : "Factura";
+      const deOficina = una(l.oficina) !== null;
+      const tipo = reembolso ? "Reembolso de gastos" : compra.boleta_honorarios ? "Boleta de honorarios"
+        : deOficina ? (compra.documento ? "Documento" : "Pago") : servicio ? "Servicio" : "Factura";
       const numero = compra.documento && !reembolso ? ` N.º ${compra.documento}` : "";
       // Un servicio se paga por su líquido (total menos la retención): no es abono.
       const parcial = cuota ? ` · cuota ${cuota.numero}` : !servicio && !reembolso && monto < Number(compra.total) ? " · abono" : "";

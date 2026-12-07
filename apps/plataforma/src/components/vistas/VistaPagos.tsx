@@ -427,7 +427,7 @@ function PorVencimiento({
       <Buscador valor={texto} alCambiar={setTexto} etiqueta="Buscar cuentas por pagar" placeholder="Buscar por N° de OC, proveedor, RUT, factura o contrato…" />
 
       <Tabla
-        columnas={columnasLinea({ semana, trabajando, accion, alFacturar, alPagos: setConPagos, alPagar: (linea, corrigiendo) => setPagando({ linea, corrigiendo }), umbralCuotas: datos.parametros.umbralCuotas, puedeProgramar, puedeMarcar })}
+        columnas={columnasLinea({ semana, trabajando, accion, alFacturar, alPagos: setConPagos, alPagar: (linea, corrigiendo) => setPagando({ linea, corrigiendo }), puedeProgramar, puedeMarcar })}
         filas={visibles}
         claveDe={(c) => c.id}
         vacio={texto.trim() ? "Ninguna cuenta coincide con la búsqueda." : "Nada en este estado."}
@@ -481,11 +481,8 @@ function columnasLinea({
   puedeMarcar,
   alPagos,
   alPagar,
-  umbralCuotas,
 }: {
   semana: string;
-  /** Desde qué total se ofrece «Pagar en cuotas». */
-  umbralCuotas: number;
   trabajando: string | null;
   /** Abrir los pagos en cuotas de una factura. */
   alPagos: (linea: CuentaPorPagar) => void;
@@ -520,7 +517,9 @@ function columnasLinea({
           <span className="block text-ink">
             {c.origen === "servicio"
               ? `Servicio · ${c.documento ?? "sin documento"}`
-              : c.documento ? `Factura ${c.documento}` : "Sin factura"}
+              : c.origen === "oficina"
+                ? `Oficina Central · ${c.documento ?? "gasto al contado"}`
+                : c.documento ? `Factura ${c.documento}` : "Sin factura"}
           </span>
           <span className="mt-0.5 block text-xs text-ink-soft">
             {c.ordenNumero ? `${c.ordenNumero} · ` : ""}
@@ -620,7 +619,8 @@ function columnasLinea({
         /* Un servicio (0143) se registra y corrige en Egresos → Servicios y se
            paga entero por la nómina: acá no lleva las acciones de una factura
            (cuotas, retener, registrar factura). */
-        if (c.origen === "servicio") {
+        /* Un egreso de Oficina Central (0146), igual: se corrige en Oficina Central. */
+        if (c.origen === "servicio" || c.origen === "oficina") {
           return c.estadoDocumento === "pagado" ? (
             <span className="text-xs text-ink-soft">{formatearFecha(c.fechaPago)}</span>
           ) : (
@@ -629,11 +629,18 @@ function columnasLinea({
         }
 
         if (!c.documento) {
-          if (!puedeProgramar) return <span className="text-xs text-ink-soft">Sin factura</span>;
+          /* Una compra directa sin documento también se paga en partes por fuera. */
+          const pagos = c.compraId && (puedeMarcar || c.cuotas > 0) && (
+            <Boton secundario disabled={ocupado} onClick={() => alPagos(c)}>Pagos</Boton>
+          );
+          if (!puedeProgramar) return pagos || <span className="text-xs text-ink-soft">Sin factura</span>;
           return (
-            <Boton onClick={() => alFacturar(c)} disabled={ocupado}>
-              Registrar factura
-            </Boton>
+            <div className="flex items-center justify-end gap-2">
+              {pagos}
+              <Boton onClick={() => alFacturar(c)} disabled={ocupado}>
+                Registrar factura
+              </Boton>
+            </div>
           );
         }
 
@@ -647,8 +654,8 @@ function columnasLinea({
               {c.cuotas > 0 ? (
                 <Boton secundario disabled={ocupado} onClick={() => alPagos(c)}>Ver pagos</Boton>
               ) : (
-                /* Se dio por pagada entera pero en realidad se pagó en partes: armar las cuotas la reabre por su saldo. */
-                c.compraId && puedeMarcar && <Boton secundario disabled={ocupado} onClick={() => alPagos(c)}>Pasar a cuotas</Boton>
+                /* Se dio por pagada entera pero en realidad se pagó en partes: anotar los pagos la reabre por su saldo. */
+                c.compraId && puedeMarcar && <Boton secundario disabled={ocupado} onClick={() => alPagos(c)}>Pagó en partes</Boton>
               )}
             </div>
           );
@@ -705,9 +712,10 @@ function columnasLinea({
             )}
             </>
             )}
-            {(puedeProgramar || puedeMarcar) && (c.cuotas > 0 || c.total >= umbralCuotas) && (
+            {/* Abonos hechos por fuera (cualquier monto) y, desde el umbral, el plan de cuotas. */}
+            {(puedeProgramar || puedeMarcar) && (
               <Boton secundario disabled={ocupado} onClick={() => alPagos(c)}>
-                {c.cuotas > 0 ? "Cuotas" : "Pagar en cuotas"}
+                {c.cuotas > 0 ? `Pagos (${c.cuotas})` : "Pagos"}
               </Boton>
             )}
             {puedeMarcar && (

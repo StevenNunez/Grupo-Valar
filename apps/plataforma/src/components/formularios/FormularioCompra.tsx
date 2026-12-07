@@ -30,11 +30,13 @@ import { formatearRut, type Proveedor } from "@/lib/abastecimiento";
 import type { CampoContrato, Datos } from "@/lib/campos";
 import { categoriasDe, type Categoria } from "@/lib/categorias";
 import { crearConId, eliminar } from "@/lib/crud";
-import { opcionesDeContrato, type ContratoBreve } from "@/lib/contratos";
+import { CONTRATO_OFICINA, esOficina, opcionesDeContrato, type ContratoBreve } from "@/lib/contratos";
 import { cargarLineasDeCompra, guardarCompraDirecta, siguienteIdCompra, type Compra, type EstadoPagoCompra } from "@/lib/egresos";
 import { formatearPesos } from "@/lib/formato";
 import { retencionDe } from "@/lib/honorarios";
 import { CasillaHonorarios, ResumenHonorarios } from "../ui/Honorarios";
+import { agregarCuotas } from "@/lib/pagos";
+import { PagosHechos, type PagoHecho } from "./PagosHechos";
 
 /**
  * Las categorías que puede llevar un gasto al contado: las de compras y,
@@ -78,6 +80,8 @@ type Cabecera = {
   periodo_control: string;
   iva: number;
   estado_pago: EstadoPagoCompra;
+  /** El día en que se pagó, si se ingresa pagada. */
+  fecha_pago: string;
 };
 
 const estadosPago = [
@@ -98,6 +102,7 @@ function cabeceraDe(compra: Compra | null, contratos: ContratoBreve[]): Cabecera
       periodo_control: mesActual(),
       iva: 0,
       estado_pago: "pendiente",
+      fecha_pago: hoy(),
     };
   }
   return {
@@ -110,6 +115,7 @@ function cabeceraDe(compra: Compra | null, contratos: ContratoBreve[]): Cabecera
     periodo_control: compra.periodoControl,
     iva: compra.iva,
     estado_pago: compra.estadoPago,
+    fecha_pago: compra.fechaPago ?? hoy(),
   };
 }
 
@@ -122,7 +128,14 @@ export function FormularioCompra({
   categorias,
   alCerrar,
   alGuardado,
+  alElegirOficina,
 }: {
+  /**
+   * Si se da, el selector ofrece también «Oficina Central». Oficina Central no
+   * es un contrato: su gasto es un egreso suyo, con su propio formulario, y
+   * quien llama lo abre al elegirla (la nómina, 0146).
+   */
+  alElegirOficina?: () => void;
   compra: Compra | null;
   /** Las que ya existen: de ahí sale el correlativo del código. */
   compras: Compra[];
@@ -155,6 +168,9 @@ export function FormularioCompra({
   const [propios, setPropios] = useState<Datos>(compra?.datos ?? {});
   const [creandoProveedor, setCreandoProveedor] = useState(false);
   const [pasandoAOficina, setPasandoAOficina] = useState(false);
+  /* Una compra nueva pagada en partes por fuera: cada transferencia con su día. */
+  const [enPartes, setEnPartes] = useState(false);
+  const [abonos, setAbonos] = useState<PagoHecho[]>([]);
   const [pasando, setPasando] = useState(false);
   const [errorPaso, setErrorPaso] = useState<string | null>(null);
 
@@ -209,6 +225,7 @@ export function FormularioCompra({
 
   /* Cambiar de contrato deja categorías que en el nuevo no existen. Se limpian. */
   function elegirContrato(id: string) {
+    if (alElegirOficina && esOficina(id)) return alElegirOficina();
     if (id !== f.datos.contrato_id) setPropios({});
     f.cambiar("contrato_id", id);
     const delNuevo = new Set(categoriasDeGasto(categorias, id).map((c) => c.id));
@@ -230,10 +247,17 @@ export function FormularioCompra({
     if (!f.datos.proveedor.trim()) return f.setError("Elige el proveedor.");
     if (conDescripcion.length === 0) return f.setError("Agrega al menos una línea con descripción.");
     if (conDescripcion.some((l) => l.cantidad <= 0)) return f.setError("Cada línea necesita una cantidad mayor que cero.");
+    if (f.datos.estado_pago === "pagada" && !f.datos.fecha_pago) return f.setError("Indica el día en que se pagó.");
+    if (f.datos.estado_pago === "pagada" && f.datos.fecha_pago > hoy()) return f.setError("La fecha de pago no puede ser futura.");
+    const hechos = enPartes ? abonos.filter((a) => a.monto > 0) : [];
+    if (hechos.some((a) => !a.fecha || a.fecha > hoy())) return f.setError("Cada pago hecho necesita su día, y no puede ser futuro.");
+    if (hechos.reduce((t, a) => t + a.monto, 0) > neto + iva) {
+      return f.setError(`Los pagos hechos suman más que el total de la compra (${formatearPesos(neto + iva)}).`);
+    }
 
     f.enviar(
-      () =>
-        guardarCompraDirecta({
+      async () => {
+        await guardarCompraDirecta({
           id: codigo,
           contratoId: f.datos.contrato_id,
           anexoId: f.datos.anexo_id || null,
@@ -244,6 +268,7 @@ export function FormularioCompra({
           periodoControl: f.datos.periodo_control,
           iva,
           estadoPago: f.datos.estado_pago,
+          fechaPago: f.datos.estado_pago === "pagada" ? f.datos.fecha_pago : null,
           datos: propios,
           // Solo se toca si hay boleta (o la hubo): así sin la 0129 lo demás sigue guardando.
           ...(honorarios || compra?.boletaHonorarios
@@ -252,7 +277,19 @@ export function FormularioCompra({
           lineas: conDescripcion.map(({ descripcion, unidad, cantidad, precio_unitario, categoria_id, tipo }) => ({
             descripcion: descripcion.trim(), unidad, cantidad, precio_unitario, categoria_id, tipo,
           })),
-        }),
+        });
+        /* Pagada en partes: cada transferencia con su día. La base suma lo pagado
+           y la deja «pagada» cuando completa el total (0097). */
+        if (hechos.length > 0) {
+          try {
+            await agregarCuotas(codigo, hechos.map((a, i) => ({
+              numero: i + 1, monto: a.monto, fechaProgramada: null, fechaPago: a.fecha, referencia: a.referencia,
+            })));
+          } catch (e) {
+            throw new Error(`La compra ${codigo} quedó guardada, pero sus pagos no: ${mensajeParaPersona(e, "FormularioCompra")} Anótalos en Pagos → Pagos.`);
+          }
+        }
+      },
       () => {
         if (!editando) void respaldos.subirA(codigo);
         alGuardado();
@@ -357,7 +394,11 @@ export function FormularioCompra({
             <CampoSeleccion
               etiqueta="Contrato"
               requerido
-              opciones={opcionesDeContrato(contratos)}
+              opciones={[
+                ...opcionesDeContrato(contratos.filter((c) => !esOficina(c.id))),
+                ...(alElegirOficina && !editando ? [{ id: CONTRATO_OFICINA, titulo: "Oficina Central (gasto de la empresa)" }] : []),
+              ]}
+              ayuda={alElegirOficina && !editando ? "Si es un gasto de la empresa y no de un contrato, elige Oficina Central." : undefined}
               valor={f.datos.contrato_id}
               alCambiar={elegirContrato}
             />
@@ -399,9 +440,25 @@ export function FormularioCompra({
             <CampoSeleccion
               etiqueta="Estado de pago"
               opciones={estadosPago}
-              ayuda="Una compra hecha por fuera (ya pagada) se ingresa directo como pagada."
-              {...f.campo("estado_pago")}
+              ayuda={editando
+                ? "Una compra hecha por fuera (ya pagada) se ingresa directo como pagada. Los pagos en partes se corrigen en Pagos."
+                : "Ya pagada entera: elige «Pagada» y su día. Pagada en partes: déjala pendiente y anota los pagos abajo."}
+              valor={f.datos.estado_pago}
+              alCambiar={(v) => {
+                f.cambiar("estado_pago", v as EstadoPagoCompra);
+                if (v !== "pendiente") setEnPartes(false);
+              }}
             />
+
+            {f.datos.estado_pago === "pagada" && (
+              <CampoFecha etiqueta="Día en que se pagó" requerido ayuda="El de la transferencia, no el de hoy." {...f.campo("fecha_pago")} />
+            )}
+
+            {!editando && f.datos.estado_pago === "pendiente" && (
+              <Ancho>
+                <PagosHechos activos={enPartes} alActivar={setEnPartes} abonos={abonos} alCambiar={setAbonos} total={neto + iva} />
+              </Ancho>
+            )}
 
             <Ancho>
               <div className="flex flex-col gap-2 sm:flex-row sm:items-end">

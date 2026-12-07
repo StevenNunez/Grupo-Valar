@@ -248,6 +248,8 @@ export type LineaDeNomina = {
   servicioId: string | null;
   /** Una OC al contado, pagada antes de su factura (0144). */
   ordenId: string | null;
+  /** Un egreso de Oficina Central (0146). */
+  egresoOficinaId: string | null;
   fondoId: string | null;
   cuentaId: string;
   monto: number;
@@ -258,7 +260,7 @@ export type LineaDeNomina = {
 export async function cargarLineasDeNomina(nominaId: string): Promise<LineaDeNomina[]> {
   const { data, error } = await supabase
     .from("nominas_pago_lineas")
-    .select("id, compra_id, cuota_id, servicio_id, orden_id, fondo_id, cuenta_id, monto, detalle, orden")
+    .select("id, compra_id, cuota_id, servicio_id, orden_id, egreso_oficina_id, fondo_id, cuenta_id, monto, detalle, orden")
     .eq("nomina_id", nominaId)
     .order("orden")
     .order("creado_en");
@@ -269,6 +271,7 @@ export async function cargarLineasDeNomina(nominaId: string): Promise<LineaDeNom
     cuotaId: l.cuota_id,
     servicioId: l.servicio_id,
     ordenId: l.orden_id,
+    egresoOficinaId: l.egreso_oficina_id,
     fondoId: l.fondo_id,
     cuentaId: l.cuenta_id,
     monto: Number(l.monto),
@@ -299,7 +302,7 @@ export async function correosDelArchivo(nominaId: string): Promise<string[]> {
 export async function cargarComprasEnNominas(): Promise<Set<string>> {
   const { data, error } = await supabase
     .from("nominas_pago_lineas")
-    .select("compra_id, cuota_id, servicio_id, orden_id, fondo_id, nomina:nominas_pago!inner(estado)")
+    .select("compra_id, cuota_id, servicio_id, orden_id, egreso_oficina_id, fondo_id, nomina:nominas_pago!inner(estado)")
     .in("nomina.estado", ["borrador", "generada"]);
   if (error) throw new Error(error.message);
   const s = new Set<string>();
@@ -308,6 +311,7 @@ export async function cargarComprasEnNominas(): Promise<Set<string>> {
     else if (l.compra_id) s.add(`compra:${l.compra_id}`);
     if (l.servicio_id) s.add(`servicio:${l.servicio_id}`);
     if (l.orden_id) s.add(`orden:${l.orden_id}`);
+    if (l.egreso_oficina_id) s.add(`oficina:${l.egreso_oficina_id}`);
     if (l.fondo_id) s.add(`fondo:${l.fondo_id}`);
   }
   return s;
@@ -329,7 +333,11 @@ async function proximaCuota(compraId: string): Promise<{ id: string; monto: numb
 
 export function detalleDeCuenta(c: CuentaPorPagar) {
   // El documento de un servicio ya dice qué es («EDP 537», «BH 245»); el de una compra es una factura.
-  const doc = c.documento ? (c.origen === "servicio" ? c.documento : `F ${c.documento}`) : c.ordenNumero ? c.ordenNumero : "Sin documento";
+  const doc = c.documento ? (c.origen === "servicio" ? c.documento : `F ${c.documento}`)
+    : c.ordenNumero ? c.ordenNumero
+    // Un gasto de Oficina Central sin documento se reconoce por su detalle.
+    : c.origen === "oficina" ? c.detalle
+    : "Sin documento";
   return [doc, c.proveedor, c.contrato].filter(Boolean).join(" · ");
 }
 
@@ -354,6 +362,18 @@ export async function agregarPagoANomina(nominaId: string, c: CuentaPorPagar, cu
     await crear("nominas_pago_lineas", {
       nomina_id: nominaId,
       servicio_id: c.servicioId,
+      cuenta_id: cuentaId,
+      monto: c.saldo,
+      detalle: detalleDeCuenta(c),
+      orden,
+    });
+    return;
+  }
+  // Un egreso de Oficina Central, igual: entero, por su líquido (0146).
+  if (c.egresoOficinaId) {
+    await crear("nominas_pago_lineas", {
+      nomina_id: nominaId,
+      egreso_oficina_id: c.egresoOficinaId,
       cuenta_id: cuentaId,
       monto: c.saldo,
       detalle: detalleDeCuenta(c),

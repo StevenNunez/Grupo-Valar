@@ -224,6 +224,8 @@ export async function guardarCompraDirecta(datos: {
   }[];
   /** Compra hecha por fuera: se ingresa directo como pagada. Omitido = no se toca. */
   estadoPago?: EstadoPagoCompra;
+  /** El día real en que se pagó (si va pagada). Sin él, hoy: antes era siempre hoy y movía la fecha al editar. */
+  fechaPago?: string | null;
   /** Una rendición: quién pagó, y si ya se le devolvió. */
   reembolso?: { rendidoPor: string; devuelto: boolean; fechaDevolucion: string };
   /**
@@ -262,7 +264,10 @@ export async function guardarCompraDirecta(datos: {
           p_fecha_pago: datos.reembolso.devuelto ? datos.reembolso.fechaDevolucion || null : null,
         }
       : datos.estadoPago
-        ? { p_estado_pago: datos.estadoPago, p_fecha_pago: datos.estadoPago === "pagada" ? new Date().toISOString().slice(0, 10) : null }
+        ? {
+            p_estado_pago: datos.estadoPago,
+            p_fecha_pago: datos.estadoPago === "pagada" ? datos.fechaPago || new Date().toISOString().slice(0, 10) : null,
+          }
         : {}),
   });
   if (error) {

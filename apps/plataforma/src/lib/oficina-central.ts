@@ -52,6 +52,11 @@ export type EgresoOficina = {
   /** Pesos retenidos del bruto y enterados al SII; al prestador se le paga neto − retención. */
   retencion: number;
   /**
+   * El proveedor del maestro (0146): de ahí sale la cuenta con que la nómina
+   * lo paga. Vacío si es a una persona (un reembolso) o si es antiguo.
+   */
+  proveedor_id: string | null;
+  /**
    * Si el egreso es una línea de una orden de compra de Oficina Central (0122):
    * la orden de la que sale. No se edita acá —se corrige en la orden— y cuenta
    * con la regla de costo de siempre: orden emitida, en su mes.
@@ -65,7 +70,7 @@ export type EgresoOficina = {
 };
 
 export type DatosEgresoOficina = Pick<EgresoOficina,
-  "categoria" | "centro_costo" | "fecha" | "proveedor" | "descripcion" | "documento" | "neto" | "iva" | "estado" | "observaciones">;
+  "categoria" | "centro_costo" | "fecha" | "proveedor" | "proveedor_id" | "descripcion" | "documento" | "neto" | "iva" | "estado" | "observaciones">;
 
 export async function cargarCatalogoOficina(): Promise<{ categorias: CategoriaOficina[]; centros: CentroCosto[] }> {
   const [cat, cen] = await Promise.all([
@@ -101,6 +106,7 @@ type FilaEgresoOficina = {
   id: string; categoria: string; centro_costo: string; fecha: string; proveedor: string | null;
   descripcion: string | null; documento: string | null; neto: number; iva: number; total: number;
   estado: string | null; observaciones: string | null; boleta_honorarios?: boolean | null; retencion?: number | null;
+  proveedor_id?: string | null;
 };
 
 const COLUMNAS_EGRESO_OFICINA = "id, categoria, centro_costo, fecha, proveedor, descripcion, documento, neto, iva, total, estado, observaciones";
@@ -119,13 +125,15 @@ const egresosAMano = (columnas: string) =>
 
 export async function cargarEgresosOficina(catalogoDado?: Catalogo): Promise<EgresoOficina[]> {
   const [primera, deOrdenes, catalogo] = await Promise.all([
-    egresosAMano(`${COLUMNAS_EGRESO_OFICINA}, boleta_honorarios, retencion`),
+    egresosAMano(`${COLUMNAS_EGRESO_OFICINA}, boleta_honorarios, retencion, proveedor_id`),
     cargarEgresosDeOrdenes(),
     catalogoDado ?? cargarCatalogoOficina(),
   ]);
-  // Sin la 0129 la lista sigue cargando, sin boletas de honorarios.
+  // Sin la 0146 la lista sigue cargando, sin el proveedor del maestro.
   const egresos =
-    primera.error && /boleta_honorarios|retencion/.test(primera.error.message) ? await egresosAMano(COLUMNAS_EGRESO_OFICINA) : primera;
+    primera.error && /proveedor_id/.test(primera.error.message)
+      ? await egresosAMano(`${COLUMNAS_EGRESO_OFICINA}, boleta_honorarios, retencion`)
+      : primera;
   if (egresos.error) throw new Error(egresos.error.message);
   const categorias = new Map(catalogo.categorias.map((c) => [c.id, c]));
   const centros = new Map(catalogo.centros.map((c) => [c.id, c]));
@@ -136,6 +144,7 @@ export async function cargarEgresosOficina(catalogoDado?: Catalogo): Promise<Egr
     total: Number(fila.total),
     boleta_honorarios: Boolean(fila.boleta_honorarios),
     retencion: Number(fila.retencion ?? 0),
+    proveedor_id: fila.proveedor_id ?? null,
   }));
   const porOrden = deOrdenes.map((fila) => ({
     id: fila.id,
@@ -153,6 +162,7 @@ export async function cargarEgresosOficina(catalogoDado?: Catalogo): Promise<Egr
     observaciones: null,
     boleta_honorarios: false,
     retencion: 0,
+    proveedor_id: null,
     ordenId: fila.orden_id,
     ordenNumero: fila.orden_numero,
   }));

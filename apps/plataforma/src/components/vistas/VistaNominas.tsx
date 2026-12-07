@@ -8,6 +8,8 @@ import { Dialogo } from "../ui/Formulario";
 import { Contenido, Encabezado } from "../ui/Vista";
 import { FormularioCompra } from "../formularios/FormularioCompra";
 import { FormularioReembolso } from "../formularios/FormularioReembolso";
+import { FormularioOficina } from "./VistaOficinaCentral";
+import { CENTRO_GENERAL, cargarCatalogoOficina } from "@/lib/oficina-central";
 import { CajaChicaNueva, CuentaDePersona, CuentaDeProveedor, rutComoCuenta } from "../nomina/PagoAPersona";
 import { AvisosDePago } from "../nomina/AvisosDePago";
 import { ComprobanteDeNomina } from "../nomina/ComprobanteDeNomina";
@@ -221,10 +223,12 @@ function CuerpoDetalle({ datos, recargar, alVolver }: { datos: DatosDetalle; rec
     () => new Map(datos.porPagar.filter((c) => c.origen === "orden" && c.ordenId).map((c) => [c.ordenId!, c])),
     [datos.porPagar],
   );
+  const oficinaPorId = useMemo(() => new Map(datos.porPagar.filter((c) => c.egresoOficinaId).map((c) => [c.egresoOficinaId!, c])), [datos.porPagar]);
   const proveedorDeLinea = (l: LineaDeNomina) =>
     (l.compraId ? compraPorId.get(l.compraId)
       : l.servicioId ? servicioPorId.get(l.servicioId)
       : l.ordenId ? ordenPorId.get(l.ordenId)
+      : l.egresoOficinaId ? oficinaPorId.get(l.egresoOficinaId)
       : undefined)?.proveedorId ?? null;
 
   // La vista previa: las mismas transferencias y revisiones que hará el servidor.
@@ -344,7 +348,7 @@ function CuerpoDetalle({ datos, recargar, alVolver }: { datos: DatosDetalle; rec
               return (
                 <li key={l.id} className="flex flex-wrap items-center gap-3 px-5 py-3 text-sm">
                   <div className="min-w-0 flex-1">
-                    <p className="text-ink">{l.detalle ?? (l.fondoId ? "Fondo por rendir" : l.compraId ?? l.servicioId ?? l.ordenId)}</p>
+                    <p className="text-ink">{l.detalle ?? (l.fondoId ? "Fondo por rendir" : l.egresoOficinaId ? "Egreso de Oficina Central" : l.compraId ?? l.servicioId ?? l.ordenId)}</p>
                     {l.ordenId && (
                       <p className="text-xs text-ink-soft">Se paga antes de la factura: cuando llegue, queda pagada sola.</p>
                     )}
@@ -361,8 +365,8 @@ function CuerpoDetalle({ datos, recargar, alVolver }: { datos: DatosDetalle; rec
                       {opciones.map((o) => <option key={o.id} value={o.id}>{o.titularNombre} · {o.numero}</option>)}
                     </select>
                   )}
-                  {/* Un servicio se paga entero: su monto no se toca (0143). */}
-                  {editable && !l.cuotaId && !l.fondoId && !l.servicioId ? (
+                  {/* Un servicio (0143) o un egreso de Oficina Central (0146) se paga entero: su monto no se toca. */}
+                  {editable && !l.cuotaId && !l.fondoId && !l.servicioId && !l.egresoOficinaId ? (
                     <MontoEditable monto={l.monto} alCambiar={(m) => void hacer(() => cambiarMontoDeLinea(l.id, m))} />
                   ) : (
                     <span className="w-32 text-right font-semibold tabular-nums text-ink">{formatearPesos(l.monto)}</span>
@@ -473,7 +477,10 @@ function CuerpoDetalle({ datos, recargar, alVolver }: { datos: DatosDetalle; rec
         <DialogoAgregar datos={datos} alCerrar={() => setDialogo(null)} alCambiar={recargar} />
       )}
       {dialogo === "gasto" && (
-        <GastoAlContado alCerrar={() => setDialogo(null)} alGuardado={() => { setDialogo(null); recargar(); }} />
+        /* Guardado, se abre «Agregar pagos» para sumarlo a esta nómina. El formulario
+           cierra después de avisar que guardó: ese cierre no debe tapar «Agregar pagos». */
+        <GastoAlContado alCerrar={() => setDialogo((d) => (d === "gasto" ? null : d))}
+          alGuardado={() => { recargar(); setDialogo("agregar"); }} />
       )}
       {dialogo === "reembolso" && (
         <ReembolsoNuevo alCerrar={() => setDialogo(null)} alGuardado={() => { setDialogo(null); recargar(); setDialogo("agregar"); }} />
@@ -545,9 +552,12 @@ function DialogoAgregar({ datos, alCerrar, alCambiar }: { datos: DatosDetalle; a
   const pendientes = datos.porPagar.filter(
     (c) =>
       /* Una OC al contado (0144) entra por lo que falta pagarle con IVA, sin esperar la factura. */
-      (c.origen === "orden" ? (c.porAnticipar ?? 0) > 0 : (c.compraId || c.servicioId) && c.saldo > 0 && !c.fechaPago) &&
+      (c.origen === "orden" ? (c.porAnticipar ?? 0) > 0 : (c.compraId || c.servicioId || c.egresoOficinaId) && c.saldo > 0 && !c.fechaPago) &&
       !datos.ocupados.has(
-        c.origen === "orden" ? `orden:${c.ordenId}` : c.servicioId ? `servicio:${c.servicioId}` : `compra:${c.compraId}`,
+        c.origen === "orden" ? `orden:${c.ordenId}`
+          : c.servicioId ? `servicio:${c.servicioId}`
+          : c.egresoOficinaId ? `oficina:${c.egresoOficinaId}`
+          : `compra:${c.compraId}`,
       ) &&
       !agregados.has(c.id) &&
       coincide(texto, [c.proveedor, c.documento, c.ordenNumero, c.contrato, c.detalle]),
@@ -613,6 +623,7 @@ function DialogoAgregar({ datos, alCerrar, alCambiar }: { datos: DatosDetalle; a
                   <span className="block font-semibold text-ink">{c.proveedor}</span>
                   <span className="block text-xs text-ink-soft">
                     {c.origen === "servicio" ? `Servicio · ${c.documento ?? "sin documento"}`
+                      : c.origen === "oficina" ? `${c.documento ? `Doc. ${c.documento}` : "Gasto al contado"} · ${c.detalle}`
                       : c.origen === "orden" ? `${c.ordenNumero ?? "OC"} · al contado, sin factura (con IVA)`
                       : c.documento ? `Factura ${c.documento}` : c.ordenNumero ?? "Sin documento"} · {c.contrato}
                     {c.cuotas > 0 ? ` · cuota ${c.cuotaNumero} de ${c.cuotas}` : ""}
@@ -701,6 +712,11 @@ async function cargarApoyo(): Promise<Apoyo> {
 
 function GastoAlContado({ alCerrar, alGuardado }: { alCerrar: () => void; alGuardado: () => void }) {
   const { estado } = useConsulta<Apoyo>(cargarApoyo);
+  /* Oficina Central no es un contrato: su gasto es un egreso suyo (0146), que
+     queda por pagar y se suma a la nómina igual que una factura. */
+  const [oficina, setOficina] = useState(false);
+  const veOficina = usePuede("oficina_central.ver");
+  if (oficina) return <GastoDeOficina alCerrar={alCerrar} alGuardado={alGuardado} />;
   if (estado.estado !== "listo") {
     return (
       <Dialogo abierto alCerrar={alCerrar} titulo="Gasto al contado nuevo">
@@ -711,7 +727,23 @@ function GastoAlContado({ alCerrar, alGuardado }: { alCerrar: () => void; alGuar
   const d = estado.datos;
   return (
     <FormularioCompra compra={null} compras={d.compras} contratos={d.contratos} campos={d.campos}
-      proveedores={d.proveedores} categorias={d.categorias} alCerrar={alCerrar} alGuardado={alGuardado} />
+      proveedores={d.proveedores} categorias={d.categorias} alCerrar={alCerrar} alGuardado={alGuardado}
+      alElegirOficina={veOficina ? () => setOficina(true) : undefined} />
+  );
+}
+
+function GastoDeOficina({ alCerrar, alGuardado }: { alCerrar: () => void; alGuardado: () => void }) {
+  const { estado } = useConsulta(cargarCatalogoOficina);
+  if (estado.estado !== "listo") {
+    return (
+      <Dialogo abierto alCerrar={alCerrar} titulo="Gasto al contado de Oficina Central">
+        <p className="px-6 py-8 text-sm text-ink-soft">{estado.estado === "error" ? estado.mensaje : "Cargando…"}</p>
+      </Dialogo>
+    );
+  }
+  return (
+    <FormularioOficina registro={null} categoriaInicial="compras" centroInicial={CENTRO_GENERAL} catalogo={estado.datos}
+      paraNomina alCerrar={alCerrar} alGuardado={alGuardado} />
   );
 }
 

@@ -27,6 +27,8 @@ import {
   Campos, Confirmacion, Dialogo, Pie, ResumenIva, ivaDe, useBorrado, useFormulario,
 } from "../ui/Formulario";
 import { DialogoHistorial } from "../ui/Historial";
+import { Combo } from "../ui/Combo";
+import { cargarProveedores, formatearRut } from "@/lib/abastecimiento";
 import { CasillaHonorarios, ResumenHonorarios, errorSinMigracionHonorarios } from "../ui/Honorarios";
 import { brutoDesdeLiquido, liquidoDe, retencionDe } from "@/lib/honorarios";
 import { Buscador, coincide } from "../ui/Buscador";
@@ -54,6 +56,7 @@ function borradorNuevo(categoria: string, centro: string): DatosEgresoOficina {
     centro_costo: centro,
     fecha: fechaHoy(),
     proveedor: "",
+    proveedor_id: null,
     descripcion: "",
     documento: null,
     neto: 0,
@@ -218,19 +221,30 @@ function columnas(editar: ((fila: EgresoOficina) => void) | null, verHistorial: 
   ];
 }
 
-function FormularioOficina({ registro, categoriaInicial, centroInicial, catalogo, alCerrar, alGuardado }: {
+/**
+ * El egreso de Oficina Central. Lo usa esta pantalla y la nómina de pago
+ * («Gasto al contado nuevo» → Oficina Central, 0146): ahí `paraNomina` lo deja
+ * pendiente y explica que se paga en la nómina.
+ */
+export function FormularioOficina({ registro, categoriaInicial, centroInicial, catalogo, alCerrar, alGuardado, paraNomina = false }: {
   registro: EgresoOficina | null;
   categoriaInicial: string;
   centroInicial: string;
   catalogo: Catalogo;
   alCerrar: () => void;
   alGuardado: () => void;
+  paraNomina?: boolean;
 }) {
   const inicial: DatosEgresoOficina = registro ? {
     categoria: registro.categoria, centro_costo: registro.centro_costo, fecha: registro.fecha, proveedor: registro.proveedor,
+    proveedor_id: registro.proveedor_id,
     descripcion: registro.descripcion, documento: registro.documento, neto: registro.neto,
     iva: registro.iva, estado: registro.estado, observaciones: registro.observaciones,
   } : borradorNuevo(categoriaInicial, centroInicial);
+  /* El maestro de proveedores, para pagarlo por la nómina. Si no se puede leer
+     (otro módulo, sin acceso), el egreso se carga igual, con el nombre a mano. */
+  const maestro = useConsulta(cargarProveedores);
+  const proveedores = maestro.estado.estado === "listo" ? maestro.estado.datos : [];
   // Solo se ofrece lo encendido; si el egreso ya tenía una categoría o centro apagado, ese sigue disponible.
   const opcionesCategoria = catalogo.categorias.filter((c) => c.activa || c.id === inicial.categoria).map((c) => ({ id: c.id, titulo: c.titulo }));
   const opcionesCentro = catalogo.centros.filter((c) => c.activo || c.id === inicial.centro_costo).map((c) => ({ id: c.id, titulo: c.nombre }));
@@ -260,8 +274,11 @@ function FormularioOficina({ registro, categoriaInicial, centroInicial, catalogo
       formulario.setError("Completa fecha, proveedor, detalle y un monto neto mayor que cero.");
       return;
     }
+    const { proveedor_id, ...resto } = d;
     const datos = {
-      ...d,
+      ...resto,
+      // Solo se escribe si hay proveedor (o lo hubo): así sin la 0146 lo demás sigue guardando.
+      ...(proveedor_id || registro?.proveedor_id ? { proveedor_id: proveedor_id || null } : {}),
       iva: ivaDe(d.neto, !exento && !honorarios),
       // Solo se escriben si hay boleta (o la hubo): así sin la 0129 lo demás sigue guardando.
       ...(honorarios || registro?.boleta_honorarios
@@ -274,6 +291,9 @@ function FormularioOficina({ registro, categoriaInicial, centroInicial, catalogo
           if (registro) await actualizar("egresos_oficina_central", registro.id, datos);
           else void respaldos.subirA(await crearConId("egresos_oficina_central", datos));
         } catch (e) {
+          if (e instanceof Error && /proveedor_id/.test(e.message)) {
+            throw new Error("Para enlazar el egreso a un proveedor falta aplicar la migración 0146 en Supabase.");
+          }
           throw errorSinMigracionHonorarios(e, "0129");
         }
       },
@@ -282,13 +302,30 @@ function FormularioOficina({ registro, categoriaInicial, centroInicial, catalogo
   }
 
   return <>
-    <Dialogo titulo={registro ? "Editar egreso de Oficina Central" : "Nuevo egreso de Oficina Central"} abierto alCerrar={alCerrar}
-      descripcion="Basta con el monto neto: el IVA (19%) y el total se calculan solos. Si es boleta de honorarios, la retención también.">
+    <Dialogo titulo={registro ? "Editar egreso de Oficina Central" : paraNomina ? "Gasto al contado de Oficina Central" : "Nuevo egreso de Oficina Central"} abierto alCerrar={alCerrar}
+      descripcion={paraNomina
+        ? "Un gasto de la empresa, no de un contrato: cuenta en Oficina Central en su fecha. Queda por pagar y, al guardarlo, lo sumas a esta nómina."
+        : "Basta con el monto neto: el IVA (19%) y el total se calculan solos. Si es boleta de honorarios, la retención también."}>
       <form onSubmit={guardar}>
         <Campos>
           <CampoSeleccion etiqueta="Categoría" ayuda="Qué tipo de gasto es." opciones={opcionesCategoria} requerido {...formulario.campo("categoria")} />
           <CampoSeleccion etiqueta="Centro de costo" ayuda="Para quién o para qué se gastó." opciones={opcionesCentro} requerido {...formulario.campo("centro_costo")} />
           <CampoFecha etiqueta="Fecha del egreso" requerido {...formulario.campo("fecha")} />
+          {formulario.datos.categoria !== "reembolsos" && (
+            <Combo
+              etiqueta="Proveedor del maestro"
+              opciones={proveedores
+                .filter((p) => p.estado === "activo" || p.estado === "por_completar" || p.id === formulario.datos.proveedor_id)
+                .map((p) => ({ id: p.id, titulo: p.razonSocial, nota: formatearRut(p.rut) }))}
+              ayuda="Para pagarlo por la nómina: de ahí sale la cuenta bancaria. Si es a una persona, déjalo vacío."
+              valor={formulario.datos.proveedor_id ?? ""}
+              alCambiar={(id) => {
+                formulario.cambiar("proveedor_id", id || null);
+                const p = proveedores.find((x) => x.id === id);
+                if (p) formulario.cambiar("proveedor", p.razonSocial);
+              }}
+            />
+          )}
           <CampoTexto etiqueta={formulario.datos.categoria === "reembolsos" ? "Quién rindió (a quién se le devuelve)" : "Proveedor o beneficiario"} requerido {...formulario.campo("proveedor")} />
           <CampoTexto etiqueta="Nº de documento" valor={formulario.datos.documento ?? ""} alCambiar={(v) => formulario.cambiar("documento", v)} ayuda="Factura, boleta o comprobante, si existe." />
           <Ancho><CampoTexto etiqueta="Detalle" requerido {...formulario.campo("descripcion")} /></Ancho>
@@ -306,7 +343,9 @@ function FormularioOficina({ registro, categoriaInicial, centroInicial, catalogo
           ) : (
             <CampoDinero etiqueta="Neto" requerido {...formulario.campo("neto")} />
           )}
-          <CampoSeleccion etiqueta="Estado de pago" opciones={[{ id: "pendiente", titulo: "Pendiente" }, { id: "pagado", titulo: "Pagado" }]} {...formulario.campo("estado")} />
+          {!paraNomina && (
+            <CampoSeleccion etiqueta="Estado de pago" opciones={[{ id: "pendiente", titulo: "Pendiente" }, { id: "pagado", titulo: "Pagado" }]} {...formulario.campo("estado")} />
+          )}
           {honorarios ? (
             <ResumenHonorarios bruto={formulario.datos.neto} fecha={formulario.datos.fecha} />
           ) : (
