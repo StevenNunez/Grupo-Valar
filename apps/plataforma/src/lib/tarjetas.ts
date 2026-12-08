@@ -42,11 +42,29 @@ export type CompraConTarjeta = {
   total: number;
   usadaPor: string | null;
   revisadaEn: string | null;
+  /** En cuántas cuotas se pagó (0150); 1 = sin cuotas. */
+  cuotas: number;
+};
+
+/** Una cuota que el banco cobra en un estado de cuenta (vista `tarjeta_cuotas`, 0150). */
+export type CuotaDelMes = {
+  compraId: string;
+  fecha: string;
+  contratoId: string;
+  proveedor: string;
+  detalle: string;
+  documento: string | null;
+  usadaPor: string | null;
+  total: number;
+  cuotas: number;
+  numero: number;
+  monto: number;
 };
 
 export type PagoTarjeta = { id: string; fecha: string; monto: number; periodo: string | null; referencia: string | null };
 
 function mensaje(m: string) {
+  if (/tarjeta_cuotas|p_cuotas/.test(m)) return "Para las cuotas de la tarjeta falta aplicar la migración 0150 en la base.";
   return /tarjetas_(credito|resumen)|tarjeta_pagos|tarjeta_id/.test(m) && /exist|schema cache|column/i.test(m)
     ? "Falta aplicar la migración 0147 en la base."
     : m;
@@ -77,19 +95,48 @@ export async function guardarTarjeta(id: string | null, d: DatosTarjeta) {
   if (error) throw new Error(mensaje(error.message));
 }
 
+const COLUMNAS_TARJETA = "id, fecha, contrato_id, proveedor, detalle, documento, neto, total, tarjeta_usada_por, tarjeta_revisada_en";
+
 export async function cargarComprasDeTarjeta(tarjetaId: string): Promise<CompraConTarjeta[]> {
-  const { data, error } = await supabase
+  const consultar = (columnas: string) => supabase
     .from("compras")
-    .select("id, fecha, contrato_id, proveedor, detalle, documento, neto, total, tarjeta_usada_por, tarjeta_revisada_en")
+    .select(columnas)
     .eq("tarjeta_id", tarjetaId)
     .neq("estado_pago", "anulada")
     .order("fecha", { ascending: false })
     .limit(200);
+  let { data, error } = await consultar(`${COLUMNAS_TARJETA}, tarjeta_cuotas`);
+  // Sin la 0150 la lista sigue cargando, sin cuotas.
+  if (error && /tarjeta_cuotas/.test(error.message)) ({ data, error } = await consultar(COLUMNAS_TARJETA));
   if (error) throw new Error(mensaje(error.message));
-  return (data ?? []).map((r) => ({
+  type Fila = {
+    id: string; fecha: string; contrato_id: string; proveedor: string | null; detalle: string | null; documento: string | null;
+    neto: number | null; total: number | null; tarjeta_usada_por: string | null; tarjeta_revisada_en: string | null; tarjeta_cuotas?: number;
+  };
+  return ((data ?? []) as unknown as Fila[]).map((r) => ({
     id: r.id, fecha: r.fecha, contratoId: r.contrato_id, proveedor: r.proveedor ?? "", detalle: r.detalle ?? "",
     documento: r.documento, neto: Number(r.neto ?? 0), total: Number(r.total ?? 0),
-    usadaPor: r.tarjeta_usada_por, revisadaEn: r.tarjeta_revisada_en,
+    usadaPor: r.tarjeta_usada_por, revisadaEn: r.tarjeta_revisada_en, cuotas: Number(r.tarjeta_cuotas ?? 1),
+  }));
+}
+
+/** Lo que el banco cobra en el estado de cuenta de un mes ("AAAA-MM"): una fila por cuota. */
+export async function cargarEstadoDeCuenta(tarjetaId: string, mes: string): Promise<CuotaDelMes[]> {
+  const { data, error } = await supabase
+    .from("tarjeta_cuotas")
+    .select("compra_id, fecha, contrato_id, proveedor, detalle, documento, usada_por, total, cuotas, numero, monto")
+    .eq("tarjeta_id", tarjetaId)
+    .eq("mes", `${mes.slice(0, 7)}-01`)
+    .order("fecha")
+    .order("compra_id");
+  if (error) {
+    throw new Error(/tarjeta_cuotas/.test(error.message) && /exist|schema cache|relation/i.test(error.message)
+      ? "Para ver el estado de cuenta por mes falta aplicar la migración 0150 en la base."
+      : mensaje(error.message));
+  }
+  return (data ?? []).map((r) => ({
+    compraId: r.compra_id, fecha: r.fecha, contratoId: r.contrato_id, proveedor: r.proveedor ?? "", detalle: r.detalle ?? "",
+    documento: r.documento, usadaPor: r.usada_por, total: Number(r.total), cuotas: Number(r.cuotas), numero: Number(r.numero), monto: Number(r.monto),
   }));
 }
 
@@ -107,13 +154,18 @@ export async function buscarComprasSinTarjeta(texto: string): Promise<CompraConT
   if (error) throw new Error(mensaje(error.message));
   return (data ?? []).map((r) => ({
     id: r.id, fecha: r.fecha, contratoId: r.contrato_id, proveedor: r.proveedor ?? "", detalle: r.detalle ?? "",
-    documento: r.documento, neto: Number(r.neto ?? 0), total: Number(r.total ?? 0), usadaPor: null, revisadaEn: null,
+    documento: r.documento, neto: Number(r.neto ?? 0), total: Number(r.total ?? 0), usadaPor: null, revisadaEn: null, cuotas: 1,
   }));
 }
 
-/** La compra queda pagada con la tarjeta (o sale de ella, con `null`). */
-export async function asignarTarjeta(compraId: string, tarjetaId: string | null, usadaPor: string) {
-  const { error } = await supabase.rpc("asignar_tarjeta", { p_compra: compraId, p_tarjeta: tarjetaId, p_usada_por: usadaPor });
+/**
+ * La compra queda pagada con la tarjeta (o sale de ella, con `null`), en
+ * `cuotas` cuotas. Llamarla de nuevo sobre una compra de la tarjeta cambia
+ * quién la usó y sus cuotas.
+ */
+export async function asignarTarjeta(compraId: string, tarjetaId: string | null, usadaPor: string, cuotas = 1) {
+  if (!Number.isInteger(cuotas) || cuotas < 1 || cuotas > 48) throw new Error("Las cuotas van de 1 a 48.");
+  const { error } = await supabase.rpc("asignar_tarjeta", { p_compra: compraId, p_tarjeta: tarjetaId, p_usada_por: usadaPor, p_cuotas: cuotas });
   if (error) throw new Error(mensaje(error.message));
 }
 

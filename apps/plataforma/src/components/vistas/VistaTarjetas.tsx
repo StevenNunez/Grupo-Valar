@@ -20,10 +20,11 @@ import { usePuede } from "@/lib/sesion";
 import { useRetardado } from "@/lib/lista-servidor";
 import { hoyLocal } from "@/lib/depreciacion";
 import {
-  asignarTarjeta, buscarComprasSinTarjeta, cargarComprasDeTarjeta, cargarPagosTarjeta, cargarTarjetas, guardarTarjeta,
+  asignarTarjeta, buscarComprasSinTarjeta, cargarComprasDeTarjeta, cargarEstadoDeCuenta, cargarPagosTarjeta, cargarTarjetas, guardarTarjeta,
   quitarPagoTarjeta, registrarPagoTarjeta, revisarCompra,
-  type CompraConTarjeta, type DatosTarjeta, type PagoTarjeta, type Tarjeta,
+  type CompraConTarjeta, type CuotaDelMes, type DatosTarjeta, type PagoTarjeta, type Tarjeta,
 } from "@/lib/tarjetas";
+import { calendarioDeCuotas, cuotasPendientes } from "@/lib/cuotas-tarjeta";
 
 /**
  * Pagos → Tarjeta de crédito (0147).
@@ -99,6 +100,7 @@ function DetalleTarjeta({ tarjeta: t, contratos, alCambiar, alEditar }: {
   const [asignando, setAsignando] = useState(false);
   const [pagando, setPagando] = useState(false);
   const [soloPorRevisar, setSoloPorRevisar] = useState(false);
+  const [cambiandoCuotas, setCambiandoCuotas] = useState<CompraConTarjeta | null>(null);
   const nombre = new Map(contratos.map((c) => [c.id as string, esOficina(c.id) ? "Oficina Central" : c.nombreCorto || c.id]));
 
   useEffect(() => {
@@ -157,6 +159,26 @@ function DetalleTarjeta({ tarjeta: t, contratos, alCambiar, alEditar }: {
             { clave: "u", titulo: "La usó", celda: (c) => c.usadaPor ?? <span className="text-ink-soft">—</span> },
             { clave: "t", titulo: "Total", derecha: true, celda: (c) => formatearPesos(c.total) },
             {
+              clave: "q", titulo: "Cuotas",
+              celda: (c) => {
+                const cal = calendarioDeCuotas(c.total, c.cuotas, c.fecha, t.diaCierre);
+                const quedan = cuotasPendientes(cal, hoyLocal());
+                return (
+                  <span className="inline-flex flex-col items-start">
+                    {c.cuotas > 1
+                      ? <span className="whitespace-nowrap tabular-nums">{c.cuotas} × {formatearPesos(cal[cal.length - 1].monto)}</span>
+                      : <span className="text-ink-soft">Sin cuotas</span>}
+                    {c.cuotas > 1 && (
+                      <span className="text-xs text-ink-soft">{quedan.cuotas ? `quedan ${quedan.cuotas} · ${formatearPesos(quedan.monto)}` : "todas cobradas"}</span>
+                    )}
+                    {puedeMarcar && !c.revisadaEn && (
+                      <button type="button" onClick={() => setCambiandoCuotas(c)} className="text-xs font-semibold text-cyan-deep hover:underline">Cambiar</button>
+                    )}
+                  </span>
+                );
+              },
+            },
+            {
               clave: "r", titulo: "Revisión",
               celda: (c) => (
                 <span className="inline-flex flex-wrap items-center gap-2">
@@ -178,6 +200,8 @@ function DetalleTarjeta({ tarjeta: t, contratos, alCambiar, alEditar }: {
           ]} />
         )}
       </section>
+
+      <EstadoDeCuenta tarjeta={t} nombre={nombre} version={version} />
 
       <section className="rounded-2xl border border-mist-deep bg-white">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-mist px-6 py-4">
@@ -201,8 +225,90 @@ function DetalleTarjeta({ tarjeta: t, contratos, alCambiar, alEditar }: {
       {registrando && <CompraNueva tarjeta={t} alCerrar={() => setRegistrando(false)} alGuardado={refrescar} />}
       {asignando && <PasarCompra tarjeta={t} nombre={nombre} alCerrar={() => setAsignando(false)} alGuardado={refrescar} />}
       {pagando && <FormularioPago tarjeta={t} alCerrar={() => setPagando(false)} alGuardado={refrescar} />}
+      {cambiandoCuotas && <CambiarCuotas tarjeta={t} compra={cambiandoCuotas} alCerrar={() => setCambiandoCuotas(null)} alGuardado={refrescar} />}
     </>
   );
+}
+
+/* ── El estado de cuenta de un mes: lo que cobra el banco, cuota por cuota ── */
+
+function EstadoDeCuenta({ tarjeta: t, nombre, version }: { tarjeta: Tarjeta; nombre: Map<string, string>; version: number }) {
+  const [mes, setMes] = useState(`${hoyLocal().slice(0, 7)}-01`);
+  const [cuotas, setCuotas] = useState<CuotaDelMes[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let vigente = true;
+    cargarEstadoDeCuenta(t.id, mes)
+      .then((c) => { if (vigente) { setCuotas(c); setError(null); } })
+      .catch((e: unknown) => { if (vigente) setError(mensajeParaPersona(e, "estado de cuenta de la tarjeta")); });
+    return () => { vigente = false; };
+  }, [t.id, mes, version]);
+
+  const total = (cuotas ?? []).reduce((s, c) => s + c.monto, 0);
+  return (
+    <section className="mb-6 rounded-2xl border border-mist-deep bg-white">
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-mist px-6 py-4">
+        <div>
+          <h2 className="font-display text-lg font-semibold text-ink">Estado de cuenta del mes</h2>
+          <p className="mt-1 text-sm text-ink-soft">
+            Lo que cobra el banco ese mes: cada compra en cuotas aparece una vez por mes con su cuota.
+            {t.diaCierre ? ` Lo comprado después del día ${t.diaCierre} pasa al mes siguiente.` : ""} No es costo: el costo va entero en el mes de la compra.
+          </p>
+        </div>
+        <div className="w-48"><CampoMes etiqueta="Mes" valor={mes} alCambiar={(v) => { if (v) { setMes(v); setCuotas(null); setError(null); } }} /></div>
+      </div>
+      {error ? <p role="alert" className="px-6 py-6 text-sm text-peligro">{error}</p>
+        : cuotas === null ? <p className="px-6 py-10 text-center text-sm text-ink-soft">Cargando…</p> : (
+          <>
+            <Tabla filas={cuotas} claveDe={(c) => `${c.compraId}|${c.numero}`} vacio="El banco no cobra nada de esta tarjeta ese mes." columnas={[
+              { clave: "f", titulo: "Compra del", celda: (c) => formatearFecha(c.fecha) },
+              { clave: "d", titulo: "Compra", encabezado: true, celda: (c) => <span>{c.proveedor || "—"}<span className="block text-xs text-ink-soft">{c.detalle || c.compraId}{c.documento ? ` · doc. ${c.documento}` : ""}</span></span> },
+              { clave: "c", titulo: "Centro de costo", celda: (c) => nombre.get(c.contratoId) ?? c.contratoId },
+              { clave: "u", titulo: "La usó", celda: (c) => c.usadaPor ?? <span className="text-ink-soft">—</span> },
+              { clave: "n", titulo: "Cuota", celda: (c) => c.cuotas > 1 ? `${c.numero} de ${c.cuotas}` : <span className="text-ink-soft">Sin cuotas</span> },
+              { clave: "m", titulo: "Monto", derecha: true, celda: (c) => formatearPesos(c.monto) },
+            ]} />
+            {cuotas.length > 0 && (
+              <p className="border-t border-mist px-6 py-3 text-right text-sm text-ink-soft">
+                Total del mes <span className="ml-2 font-display text-base font-semibold tabular-nums text-ink">{formatearPesos(total)}</span>
+              </p>
+            )}
+          </>
+        )}
+    </section>
+  );
+}
+
+/* ── Cambiar las cuotas de una compra de la tarjeta ───────────────────────── */
+
+function CambiarCuotas({ tarjeta, compra, alCerrar, alGuardado }: { tarjeta: Tarjeta; compra: CompraConTarjeta; alCerrar: () => void; alGuardado: () => void }) {
+  const f = useFormulario({ cuotas: compra.cuotas });
+  const cal = calendarioDeCuotas(compra.total, f.datos.cuotas, compra.fecha, tarjeta.diaCierre);
+  function guardar(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    void f.enviar(() => asignarTarjeta(compra.id, tarjeta.id, compra.usadaPor ?? "", f.datos.cuotas), () => { alGuardado(); alCerrar(); });
+  }
+  return (
+    <Dialogo abierto alCerrar={alCerrar} titulo="Cuotas de la compra" descripcion={`${compra.proveedor || compra.id} · ${formatearPesos(compra.total)}. El costo no cambia: va entero en el mes de la compra.`}>
+      <form onSubmit={guardar}>
+        <Campos>
+          <CampoNumero etiqueta="Cuotas" min={1} max={48} {...f.campo("cuotas")} ayuda="1 = sin cuotas." />
+          <Ancho><p className="text-sm text-ink-soft">{textoCuotas(cal)}</p></Ancho>
+        </Campos>
+        <Pie error={f.error} guardando={f.guardando} alCancelar={alCerrar} />
+      </form>
+    </Dialogo>
+  );
+}
+
+/** «3 cuotas de $333.334 (la primera) y $333.333, de dic 2026 a feb 2027». */
+function textoCuotas(cal: { monto: number; mes: string }[]) {
+  if (cal.length <= 1) return "Sin cuotas: el banco la cobra entera en un estado de cuenta.";
+  const mes = (m: string) => new Date(`${m}-15T12:00:00`).toLocaleDateString("es-CL", { month: "short", year: "numeric" });
+  const primera = cal[0].monto, resto = cal[cal.length - 1].monto;
+  const montos = primera === resto ? `de ${formatearPesos(resto)}` : `de ${formatearPesos(resto)} (la primera, ${formatearPesos(primera)})`;
+  return `${cal.length} cuotas ${montos}, de ${mes(cal[0].mes)} a ${mes(cal[cal.length - 1].mes)}.`;
 }
 
 /* ── La tarjeta ───────────────────────────────────────────────────────────── */
@@ -252,13 +358,18 @@ function CompraNueva({ tarjeta, alCerrar, alGuardado }: { tarjeta: Tarjeta; alCe
   const { estado } = useConsulta<Apoyo>(cargarApoyo);
   const [quien, setQuien] = useState<string | null>(null);
   const [nombreQuien, setNombreQuien] = useState(tarjeta.encargado);
+  const [cuotas, setCuotas] = useState(1);
   const [error, setError] = useState<string | null>(null);
 
   if (quien === null) {
     return (
-      <Dialogo abierto alCerrar={alCerrar} titulo="Compra con la tarjeta" descripcion="Primero, quién usó la tarjeta. Después se llena la compra como cualquier gasto: contrato, categoría, documento y líneas (una línea puede ser «Activo»).">
+      <Dialogo abierto alCerrar={alCerrar} titulo="Compra con la tarjeta" descripcion="Primero, quién usó la tarjeta y en cuántas cuotas. Después se llena la compra como cualquier gasto: contrato, categoría, documento y líneas (una línea puede ser «Activo», y se puede repartir entre contratos).">
         <form onSubmit={(e) => { e.preventDefault(); if (nombreQuien.trim()) setQuien(nombreQuien.trim()); }}>
-          <Campos><Ancho><CampoTexto etiqueta="La usó" valor={nombreQuien} alCambiar={setNombreQuien} requerido /></Ancho></Campos>
+          <Campos>
+            <CampoTexto etiqueta="La usó" valor={nombreQuien} alCambiar={setNombreQuien} requerido />
+            <CampoNumero etiqueta="Cuotas" min={1} max={48} valor={cuotas} alCambiar={(v) => setCuotas(Math.min(48, Math.max(1, Math.floor(v) || 1)))}
+              ayuda="1 = sin cuotas. El costo va entero en el mes de la compra." />
+          </Campos>
           <Pie error={null} guardando={false} alCancelar={alCerrar} textoGuardar="Seguir" />
         </form>
       </Dialogo>
@@ -277,7 +388,7 @@ function CompraNueva({ tarjeta, alCerrar, alGuardado }: { tarjeta: Tarjeta; alCe
       proveedores={d.proveedores} categorias={d.categorias} alCerrar={() => { if (!error) alCerrar(); }}
       alGuardado={(codigo) => {
         if (!codigo) return alGuardado();
-        asignarTarjeta(codigo, tarjeta.id, quien)
+        asignarTarjeta(codigo, tarjeta.id, quien, cuotas)
           .then(alGuardado)
           .catch((e: unknown) => setError(`La compra ${codigo} quedó guardada, pero no en la tarjeta: ${mensajeParaPersona(e, "tarjeta")} Pásala con «Pasar una compra ya cargada».`));
       }} />
@@ -291,6 +402,7 @@ function PasarCompra({ tarjeta, nombre, alCerrar, alGuardado }: { tarjeta: Tarje
   const buscado = useRetardado(texto);
   const [lista, setLista] = useState<CompraConTarjeta[] | null>(null);
   const [quien, setQuien] = useState(tarjeta.encargado);
+  const [cuotas, setCuotas] = useState(1);
   const [error, setError] = useState<string | null>(null);
   const [pasadas, setPasadas] = useState<Set<string>>(new Set());
 
@@ -305,7 +417,7 @@ function PasarCompra({ tarjeta, nombre, alCerrar, alGuardado }: { tarjeta: Tarje
   async function pasar(c: CompraConTarjeta) {
     setError(null);
     try {
-      await asignarTarjeta(c.id, tarjeta.id, quien);
+      await asignarTarjeta(c.id, tarjeta.id, quien, cuotas);
       setPasadas((s) => new Set(s).add(c.id));
       alGuardado();
     } catch (e) {
@@ -317,10 +429,14 @@ function PasarCompra({ tarjeta, nombre, alCerrar, alGuardado }: { tarjeta: Tarje
     <Dialogo abierto alCerrar={alCerrar} ancho="max-w-4xl" titulo="Pasar una compra a la tarjeta"
       descripcion="Compras al contado ya cargadas (sin orden de compra y sin pagos anotados). Al pasarlas quedan pagadas con la tarjeta el día de la compra.">
       <div className="px-6 py-4">
-        <div className="mb-3 grid gap-3 sm:grid-cols-[1fr_16rem]">
+        <div className="mb-3 grid gap-3 sm:grid-cols-[1fr_14rem_6rem]">
           <Buscador valor={texto} alCambiar={setTexto} etiqueta="Buscar compras" placeholder="Buscar por proveedor, detalle o documento…" />
           <label className="text-xs text-ink-soft">La usó
             <input value={quien} onChange={(e) => setQuien(e.target.value)} className="mt-1 block w-full rounded-lg border border-mist-deep px-3 py-2 text-sm text-ink" />
+          </label>
+          <label className="text-xs text-ink-soft">Cuotas
+            <input type="number" min={1} max={48} value={cuotas} onChange={(e) => setCuotas(Math.min(48, Math.max(1, Math.floor(Number(e.target.value)) || 1)))}
+              className="mt-1 block w-full rounded-lg border border-mist-deep px-3 py-2 text-right text-sm tabular-nums text-ink" />
           </label>
         </div>
         {error && <p role="alert" className="mb-3 rounded-xl bg-peligro-suave px-4 py-3 text-sm text-peligro">{error}</p>}

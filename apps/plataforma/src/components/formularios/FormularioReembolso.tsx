@@ -17,10 +17,10 @@ import {
   Pie,
   useFormulario,
 } from "../ui/Formulario";
-import { claseCelda } from "./LineasDeGasto";
+import { claseCelda, contratoDeLinea, netoPorContrato, ResumenReparto } from "./LineasDeGasto";
 import { categoriasDe, tipoSegunCategoria, type Categoria } from "@/lib/categorias";
 import { eliminar } from "@/lib/crud";
-import { opcionesDeContrato, type ContratoBreve } from "@/lib/contratos";
+import { esOficina, opcionesDeContrato, type ContratoBreve } from "@/lib/contratos";
 import {
   cargarLineasDeCompra,
   costoRendido,
@@ -70,6 +70,8 @@ type LineaRendicion = {
   tipo: TipoCompra;
   /** Lo que se pagó, con IVA si lo tenía: lo que dice el comprobante. */
   pagado: number;
+  /** El contrato del gasto cuando la rendición se reparte (0150). Vacío = el de la rendición. */
+  contrato_id: string;
 };
 
 const hoy = () => new Date().toISOString().slice(0, 10);
@@ -88,6 +90,7 @@ function lineaVacia(parcial: Partial<LineaRendicion> = {}): LineaRendicion {
     categoria_id: "",
     tipo: "ordinario",
     pagado: 0,
+    contrato_id: "",
     ...parcial,
   };
 }
@@ -156,6 +159,8 @@ export function FormularioReembolso({
   const [confirmando, setConfirmando] = useState(false);
   const [errorBorrado, setErrorBorrado] = useState<string | null>(null);
   const [borrando, setBorrando] = useState(false);
+  /* Repartir los gastos entre contratos (0150): cada uno elige el suyo. */
+  const [repartir, setRepartir] = useState(false);
 
   // Al editar se traen sus líneas. Lo pagado es el neto más el IVA que tenía.
   useEffect(() => {
@@ -164,7 +169,10 @@ export function FormularioReembolso({
     cargarLineasDeCompra(compra.id)
       .then((ls) => {
         if (!vigente) return;
+        const contratoDe = (id: string) => (id === compra.contratoId ? "" : id);
+        if (ls.some((l) => contratoDe(l.contratoId))) setRepartir(true);
         setLineas(ls.map((l) => lineaVacia({
+          contrato_id: contratoDe(l.contratoId),
           fecha: l.fecha_documento,
           tipo_documento: l.tipo_documento ?? (l.iva > 0 ? "factura" : "boleta"),
           documento: l.documento,
@@ -186,6 +194,9 @@ export function FormularioReembolso({
 
   const codigo = editando ? compra.id : siguienteIdReembolso(compras, f.datos.contrato_id, f.datos.periodo_control);
   const propias = categoriasDe(categorias, f.datos.contrato_id, "compras");
+  /* Las categorías de un gasto: las de su contrato. */
+  const propiasDe = (l: LineaRendicion) => (repartir ? categoriasDe(categorias, contratoDeLinea(l, f.datos.contrato_id), "compras") : propias);
+  const opcionesLinea = opcionesDeContrato(contratos.filter((c) => !esOficina(c.id)));
   const quienesRindieron = [...new Set(compras.map((c) => c.rendidoPor).filter((x): x is string => Boolean(x)))].sort();
 
   const conAlgo = lineas.filter((l) => l.descripcion.trim() || l.pagado > 0);
@@ -201,7 +212,28 @@ export function FormularioReembolso({
   function elegirContrato(id: string) {
     f.cambiar("contrato_id", id);
     const delNuevo = new Set(categoriasDe(categorias, id, "compras").map((c) => c.id));
-    setLineas((ls) => ls.map((l) => (delNuevo.has(l.categoria_id) ? l : { ...l, categoria_id: "" })));
+    setLineas((ls) => ls.map((l) => {
+      if (l.contrato_id === id) return { ...l, contrato_id: "" };
+      if (l.contrato_id) return l;
+      return delNuevo.has(l.categoria_id) ? l : { ...l, categoria_id: "" };
+    }));
+  }
+
+  /* El contrato de un gasto; su categoría solo sigue si existe en el nuevo. */
+  function elegirContratoDeLinea(l: LineaRendicion, id: string) {
+    const contrato_id = id === f.datos.contrato_id ? "" : id;
+    const sigue = categoriasDe(categorias, id, "compras").some((c) => c.id === l.categoria_id);
+    cambiar(l.clave, { contrato_id, ...(sigue ? {} : { categoria_id: "" }) });
+  }
+
+  /* Dejar de repartir: todos los gastos vuelven al contrato de la rendición. */
+  function cambiarReparto(si: boolean) {
+    setRepartir(si);
+    if (si) return;
+    const delDocumento = new Set(propias.map((c) => c.id));
+    setLineas((ls) => ls.map((l) => (l.contrato_id
+      ? { ...l, contrato_id: "", categoria_id: delDocumento.has(l.categoria_id) ? l.categoria_id : "" }
+      : l)));
   }
 
   const respaldos = useRespaldos("compras", editando ? compra.id : null);
@@ -234,6 +266,7 @@ export function FormularioReembolso({
             precio_unitario: costos[i].neto,
             categoria_id: l.categoria_id,
             tipo: l.tipo,
+            contrato_id: repartir ? l.contrato_id : "",
             afecto: l.tipo_documento === "factura",
             tipo_documento: l.tipo_documento,
             documento: l.documento.trim(),
@@ -360,6 +393,18 @@ export function FormularioReembolso({
               </button>
             </div>
 
+            <label className="mb-4 flex items-start gap-3 rounded-xl border border-mist-deep bg-mist/30 px-4 py-3">
+              <input type="checkbox" checked={repartir} onChange={(e) => cambiarReparto(e.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 rounded border-mist-deep accent-cyan" />
+              <span>
+                <span className="block text-sm font-semibold text-ink">Repartir entre contratos</span>
+                <span className="mt-0.5 block text-xs leading-relaxed text-ink-soft">
+                  Cada gasto va al contrato que elijas, como activo o consumible. A la persona se le devuelve una vez el total; lo que se reparte es el costo.
+                  {repartir && f.datos.anexo_id && " El anexo elegido arriba vale solo para los gastos del contrato de la rendición."}
+                </span>
+              </span>
+            </label>
+
             {cargandoLineas ? (
               <p className="py-6 text-center text-sm text-ink-soft">Cargando los gastos…</p>
             ) : (
@@ -372,6 +417,7 @@ export function FormularioReembolso({
                       <th className="w-24 py-2 pr-3">N°</th>
                       <th className="w-36 py-2 pr-3">Comercio</th>
                       <th className="py-2 pr-3">Detalle</th>
+                      {repartir && <th className="w-40 py-2 pr-3">Contrato</th>}
                       <th className="w-36 py-2 pr-3">Categoría</th>
                       <th className="w-32 py-2 pr-3">Tipo</th>
                       <th className="w-32 py-2 pr-3 text-right">Pagado</th>
@@ -400,13 +446,21 @@ export function FormularioReembolso({
                         <td className="py-2 pr-3">
                           <input aria-label="Detalle" value={l.descripcion} placeholder="Chapa bodega, taxi a planta…" onChange={(e) => cambiar(l.clave, { descripcion: e.target.value })} className={claseCelda} />
                         </td>
+                        {repartir && (
+                          <td className="py-2 pr-3">
+                            <select aria-label="Contrato del gasto" value={contratoDeLinea(l, f.datos.contrato_id)}
+                              onChange={(e) => elegirContratoDeLinea(l, e.target.value)} className={claseCelda}>
+                              {opcionesLinea.map((c) => <option key={c.id} value={c.id}>{c.titulo}</option>)}
+                            </select>
+                          </td>
+                        )}
                         <td className="py-2 pr-3">
                           <select aria-label="Categoría" value={l.categoria_id} onChange={(e) => cambiar(l.clave, {
                             categoria_id: e.target.value,
-                            tipo: tipoSegunCategoria(l.tipo, propias.find((c) => c.id === l.categoria_id), propias.find((c) => c.id === e.target.value)),
+                            tipo: tipoSegunCategoria(l.tipo, propiasDe(l).find((c) => c.id === l.categoria_id), propiasDe(l).find((c) => c.id === e.target.value)),
                           })} className={claseCelda}>
                             <option value="">— Sin categoría —</option>
-                            {propias.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+                            {propiasDe(l).map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
                           </select>
                         </td>
                         <td className="py-2 pr-3">
@@ -440,6 +494,12 @@ export function FormularioReembolso({
 
             <div className="mt-4 flex flex-col items-end gap-1 text-sm">
               <p className="text-ink-soft">Costo para el contrato <span className="ml-2 font-semibold tabular-nums text-ink">{formatearPesos(neto)}</span></p>
+              {repartir && (
+                <div className="self-stretch">
+                  <ResumenReparto total={neto} nombre={(id) => opcionesLinea.find((c) => c.id === id)?.titulo ?? id}
+                    partes={netoPorContrato(conAlgo, f.datos.contrato_id, (l) => costoRendido(l.pagado, l.tipo_documento).neto)} />
+                </div>
+              )}
               {iva > 0 && <p className="text-ink-soft">IVA recuperable (facturas) <span className="ml-2 tabular-nums">{formatearPesos(iva)}</span></p>}
               <p className="mt-1 rounded-xl border-2 border-ink bg-white px-4 py-2 font-display font-semibold text-ink">
                 A devolver a {f.datos.rendido_por.trim() || "quien rindió"} <span className="ml-2 tabular-nums">{formatearPesos(pagado)}</span>

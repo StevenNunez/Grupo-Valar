@@ -571,7 +571,7 @@ function Contenidos({
         <Tabla
           columnas={columnas(edicion, abrirOrden, boletas)}
           filas={visibles}
-          claveDe={(e) => `${e.id}|${e.periodo}`}
+          claveDe={(e) => `${e.id}|${e.periodo}|${e.contratoId}`}
           vacio={texto.trim() ? "Ningún movimiento coincide con la búsqueda." : mes === "todos" || mes === "cerrados" ? "Ningún movimiento en este filtro." : "Ningún movimiento en este mes con este filtro."}
           pie={
             <>

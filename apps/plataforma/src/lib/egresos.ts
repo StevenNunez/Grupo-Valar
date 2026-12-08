@@ -141,20 +141,21 @@ export async function cargarCompras(): Promise<Compra[]> {
 export async function cargarLineasDeCompra(compraId: string) {
   const { data, error } = await supabase
     .from("factura_items")
-    .select("item_id, items_compra(descripcion, unidad, cantidad, precio_unitario, iva, categoria_id, tipo, tipo_documento, documento, comercio, fecha_documento)")
+    .select("item_id, items_compra(contrato_id, descripcion, unidad, cantidad, precio_unitario, iva, categoria_id, tipo, tipo_documento, documento, comercio, fecha_documento)")
     .eq("compra_id", compraId)
     .order("item_id");
   if (error) throw new Error(error.message);
   type Fila = {
     item_id: string;
     items_compra: {
-      descripcion: string; unidad: string; cantidad: number; precio_unitario: number; iva: number; categoria_id: string | null; tipo: TipoCompra;
+      contrato_id: string; descripcion: string; unidad: string; cantidad: number; precio_unitario: number; iva: number; categoria_id: string | null; tipo: TipoCompra;
       tipo_documento: TipoDocumentoRendicion | null; documento: string | null; comercio: string | null; fecha_documento: string | null;
     } | null;
   };
   return ((data ?? []) as unknown as Fila[])
     .filter((f) => f.items_compra)
     .map((f) => ({
+      contratoId: f.items_compra!.contrato_id,
       descripcion: f.items_compra!.descripcion,
       unidad: f.items_compra!.unidad,
       cantidad: Number(f.items_compra!.cantidad),
@@ -215,6 +216,8 @@ export async function guardarCompraDirecta(datos: {
   datos: Datos;
   lineas: {
     descripcion: string; unidad: string; cantidad: number; precio_unitario: number; categoria_id: string; tipo: TipoCompra;
+    /** El contrato de la línea, si se reparte (0150). Vacío u omitido = el del documento. */
+    contrato_id?: string;
     /** Solo en rendiciones (0068): false = sin IVA aunque la categoría lo lleve (una boleta). */
     afecto?: boolean;
     tipo_documento?: TipoDocumentoRendicion;

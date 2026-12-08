@@ -23,7 +23,54 @@ export type LineaGasto = {
   precio_unitario: number;
   categoria_id: string;
   tipo: TipoCompra;
+  /** El contrato de la línea cuando la compra se reparte (0150). Vacío = el del documento. */
+  contrato_id: string;
 };
+
+type CategoriaDeLinea = { id: string; nombre: string; esActivo?: boolean; grupo?: string };
+
+/**
+ * Repartir la compra entre contratos (0150): cada línea elige el suyo y sus
+ * categorías salen de ese contrato. El documento se paga una vez y entero; lo
+ * que se reparte es el costo.
+ */
+export type Reparto = {
+  contratos: { id: string; titulo: string }[];
+  /** El contrato del documento: el de las líneas que no eligen otro. */
+  delDocumento: string;
+  categoriasDe: (contratoId: string) => CategoriaDeLinea[];
+};
+
+/** El contrato al que va una línea. */
+export const contratoDeLinea = (l: { contrato_id: string }, delDocumento: string) => l.contrato_id || delDocumento;
+
+/** El neto por contrato, en el orden en que aparecen: el resumen del reparto. */
+export function netoPorContrato<T extends { contrato_id: string }>(lineas: T[], delDocumento: string, neto: (l: T) => number) {
+  const partes = new Map<string, number>();
+  for (const l of lineas) {
+    const id = contratoDeLinea(l, delDocumento);
+    partes.set(id, (partes.get(id) ?? 0) + neto(l));
+  }
+  return [...partes].map(([contratoId, monto]) => ({ contratoId, neto: monto }));
+}
+
+/** El resumen bajo las líneas: cuánto va a cada contrato y que suma el total. */
+export function ResumenReparto({ partes, nombre, total }: {
+  partes: { contratoId: string; neto: number }[];
+  nombre: (id: string) => string;
+  total: number;
+}) {
+  if (partes.length < 2) return null;
+  return (
+    <p className="mt-3 rounded-xl bg-cyan/5 px-4 py-3 text-sm text-ink">
+      <span className="font-semibold">Reparto del costo:</span>{" "}
+      {partes.map((p, i) => (
+        <span key={p.contratoId}>{i > 0 && " · "}{nombre(p.contratoId)} <span className="tabular-nums">{formatearPesos(p.neto)}</span></span>
+      ))}
+      {" · "}<span className="font-semibold">Total neto <span className="tabular-nums">{formatearPesos(total)}</span> ✓</span>
+    </p>
+  );
+}
 
 let correlativo = 0;
 export function lineaVacia(parcial: Partial<LineaGasto> = {}): LineaGasto {
@@ -36,6 +83,7 @@ export function lineaVacia(parcial: Partial<LineaGasto> = {}): LineaGasto {
     precio_unitario: 0,
     categoria_id: "",
     tipo: "ordinario",
+    contrato_id: "",
     ...parcial,
   };
 }
@@ -58,7 +106,10 @@ export function LineasDeGasto({
   alCambiar,
   categorias,
   afectaIva,
+  reparto,
 }: {
+  /** Si se da, cada línea elige su contrato (y sus categorías son las de ese contrato). */
+  reparto?: Reparto;
   lineas: LineaGasto[];
   alCambiar: (lineas: LineaGasto[]) => void;
   /** Las categorías del contrato elegido. Con `grupo`, el selector las separa (Compras / Servicios). */
@@ -70,18 +121,28 @@ export function LineasDeGasto({
   const [texto, setTexto] = useState("");
   const pegadas = leerPegado(texto);
 
+  /* Las categorías de una línea: las de su contrato si se reparte. */
+  const categoriasDeLinea = (l: LineaGasto) =>
+    reparto ? reparto.categoriasDe(contratoDeLinea(l, reparto.delDocumento)) : categorias;
+
   const cambiar = (clave: string, campo: keyof LineaGasto, valor: unknown) =>
     alCambiar(
       lineas.map((l) => {
         if (l.clave !== clave) return l;
         const nueva = { ...l, [campo]: valor };
+        const propias = categoriasDeLinea(l);
         // Elegir una categoría de activos marca la línea como activo.
         if (campo === "categoria_id") {
           nueva.tipo = tipoSegunCategoria(
             l.tipo,
-            categorias.find((c) => c.id === l.categoria_id),
-            categorias.find((c) => c.id === valor),
+            propias.find((c) => c.id === l.categoria_id),
+            propias.find((c) => c.id === valor),
           );
+        }
+        // Otro contrato: la categoría del anterior no existe en el nuevo.
+        if (campo === "contrato_id" && reparto) {
+          if (valor === reparto.delDocumento) nueva.contrato_id = "";
+          if (!reparto.categoriasDe(contratoDeLinea(nueva, reparto.delDocumento)).some((c) => c.id === l.categoria_id)) nueva.categoria_id = "";
         }
         return nueva;
       }),
@@ -154,10 +215,13 @@ export function LineasDeGasto({
           <select aria-label="Categoría para todas las líneas" value=""
             onChange={(e) => e.target.value && alCambiar(lineas.map((l) => {
               const id = e.target.value === "-" ? "" : e.target.value;
+              const propias = categoriasDeLinea(l);
+              // Con reparto, una categoría de un contrato no se pone en líneas de otro.
+              if (id && !propias.some((c) => c.id === id)) return l;
               return {
                 ...l,
                 categoria_id: id,
-                tipo: tipoSegunCategoria(l.tipo, categorias.find((c) => c.id === l.categoria_id), categorias.find((c) => c.id === id)),
+                tipo: tipoSegunCategoria(l.tipo, propias.find((c) => c.id === l.categoria_id), propias.find((c) => c.id === id)),
               };
             }))}
             className="rounded-full border border-mist-deep bg-white px-3 py-1.5 text-xs font-semibold text-ink-soft">
@@ -179,6 +243,7 @@ export function LineasDeGasto({
           <thead>
             <tr className="border-b border-mist text-left text-xs font-semibold uppercase tracking-[0.1em] text-ink-soft">
               <th className="py-2 pr-3">Descripción</th>
+              {reparto && <th className="w-44 py-2 pr-3">Contrato</th>}
               <th className="w-40 py-2 pr-3">Categoría</th>
               <th className="w-20 py-2 pr-3">UM</th>
               <th className="w-24 py-2 pr-3 text-right">Cant.</th>
@@ -195,10 +260,18 @@ export function LineasDeGasto({
                   <input aria-label="Descripción" value={l.descripcion} onPaste={alPegarEnCelda}
                     onChange={(e) => cambiar(l.clave, "descripcion", e.target.value)} className={claseCelda} />
                 </td>
+                {reparto && (
+                  <td data-label="Contrato" className="py-2 pr-3">
+                    <select aria-label="Contrato de la línea" value={contratoDeLinea(l, reparto.delDocumento)}
+                      onChange={(e) => cambiar(l.clave, "contrato_id", e.target.value)} className={claseCelda}>
+                      {reparto.contratos.map((c) => <option key={c.id} value={c.id}>{c.titulo}</option>)}
+                    </select>
+                  </td>
+                )}
                 <td data-label="Categoría" className="py-2 pr-3">
                   <select aria-label="Categoría" value={l.categoria_id} onChange={(e) => cambiar(l.clave, "categoria_id", e.target.value)} className={claseCelda}>
                     <option value="">— Sin categoría —</option>
-                    <OpcionesDeCategoria categorias={categorias} />
+                    <OpcionesDeCategoria categorias={categoriasDeLinea(l)} />
                   </select>
                 </td>
                 <td data-label="UM" className="py-2 pr-3">
@@ -238,6 +311,12 @@ export function LineasDeGasto({
       <div className="mt-4 flex flex-col items-end gap-1 text-sm">
         <p className="text-ink-soft">Neto <span className="ml-2 font-semibold tabular-nums text-ink">{formatearPesos(neto)}</span></p>
         <p className="text-ink-soft">IVA según categorías <span className="ml-2 tabular-nums">{formatearPesos(iva)}</span></p>
+        {reparto && (
+          <div className="self-stretch">
+            <ResumenReparto partes={netoPorContrato(lineas, reparto.delDocumento, netoLinea)} total={neto}
+              nombre={(id) => reparto.contratos.find((c) => c.id === id)?.titulo ?? id} />
+          </div>
+        )}
         {reembolsable > 0 && (
           <p className="mt-1"><Etiqueta destacada>{formatearPesos(reembolsable)} reembolsables — no descuentan del margen</Etiqueta></p>
         )}

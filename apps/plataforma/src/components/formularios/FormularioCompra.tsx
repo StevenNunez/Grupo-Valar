@@ -49,6 +49,8 @@ function categoriasDeGasto(todas: Categoria[], contratoId: string) {
   return [...categoriasDe(todas, contratoId, "compras"), ...categoriasDe(todas, contratoId, "servicios")];
 }
 
+const comoOpcion = (c: Categoria) => ({ id: c.id, nombre: c.nombre, esActivo: c.esActivo, grupo: c.familia === "servicios" ? "Servicios" : "Compras" });
+
 /**
  * Una compra directa de Control de Gestión: el documento y sus líneas.
  *
@@ -174,6 +176,8 @@ export function FormularioCompra({
   const [abonos, setAbonos] = useState<PagoHecho[]>([]);
   const [pasando, setPasando] = useState(false);
   const [errorPaso, setErrorPaso] = useState<string | null>(null);
+  /* Repartir el costo entre contratos (0150): cada línea elige el suyo. */
+  const [repartir, setRepartir] = useState(false);
 
   /* Al editar se traen sus líneas. Una compra anterior a las líneas no tiene:
      se muestra como una sola, con su detalle, categoría, tipo y neto; al
@@ -184,9 +188,12 @@ export function FormularioCompra({
     cargarLineasDeCompra(compra.id)
       .then((ls) => {
         if (!vigente) return;
+        // Una línea de otro contrato: la compra está repartida.
+        const contratoDe = (id: string) => (id === compra.contratoId ? "" : id);
+        if (ls.some((l) => contratoDe(l.contratoId))) setRepartir(true);
         setLineas(
           ls.length > 0
-            ? ls.map((l) => lineaVacia(l))
+            ? ls.map(({ contratoId, ...l }) => lineaVacia({ ...l, contrato_id: contratoDe(contratoId) }))
             : [lineaVacia({ descripcion: compra.detalle, cantidad: 1, precio_unitario: compra.neto, categoria_id: compra.categoriaId ?? "", tipo: compra.tipo })],
         );
       })
@@ -230,7 +237,23 @@ export function FormularioCompra({
     if (id !== f.datos.contrato_id) setPropios({});
     f.cambiar("contrato_id", id);
     const delNuevo = new Set(categoriasDeGasto(categorias, id).map((c) => c.id));
-    setLineas((ls) => ls.map((l) => (delNuevo.has(l.categoria_id) ? l : { ...l, categoria_id: "" })));
+    setLineas((ls) => ls.map((l) => {
+      // Las que ya iban al contrato nuevo pasan a seguir al documento.
+      if (l.contrato_id === id) return { ...l, contrato_id: "" };
+      // Las que tienen su propio contrato no cambian.
+      if (l.contrato_id) return l;
+      return delNuevo.has(l.categoria_id) ? l : { ...l, categoria_id: "" };
+    }));
+  }
+
+  /* Dejar de repartir: todas las líneas vuelven al contrato del documento. */
+  function cambiarReparto(si: boolean) {
+    setRepartir(si);
+    if (si) return;
+    const delDocumento = new Set(propias.map((c) => c.id));
+    setLineas((ls) => ls.map((l) => (l.contrato_id
+      ? { ...l, contrato_id: "", categoria_id: delDocumento.has(l.categoria_id) ? l.categoria_id : "" }
+      : l)));
   }
 
   /* El proveedor se elige del maestro y el nombre se copia: el enlace sirve para
@@ -275,8 +298,9 @@ export function FormularioCompra({
           ...(honorarios || compra?.boletaHonorarios
             ? { honorarios: { retencion: honorarios ? retencionDe(neto, f.datos.fecha) : null, teniaBoleta: Boolean(compra?.boletaHonorarios) } }
             : {}),
-          lineas: conDescripcion.map(({ descripcion, unidad, cantidad, precio_unitario, categoria_id, tipo }) => ({
+          lineas: conDescripcion.map(({ descripcion, unidad, cantidad, precio_unitario, categoria_id, tipo, contrato_id }) => ({
             descripcion: descripcion.trim(), unidad, cantidad, precio_unitario, categoria_id, tipo,
+            contrato_id: repartir ? contrato_id : "",
           })),
         });
         /* Pagada en partes: cada transferencia con su día. La base suma lo pagado
@@ -514,12 +538,30 @@ export function FormularioCompra({
             {cargandoLineas ? (
               <p className="py-6 text-center text-sm text-ink-soft">Cargando las líneas…</p>
             ) : (
-              <LineasDeGasto
-                lineas={lineas}
-                alCambiar={setLineas}
-                categorias={propias.map((c) => ({ id: c.id, nombre: c.nombre, esActivo: c.esActivo, grupo: c.familia === "servicios" ? "Servicios" : "Compras" }))}
-                afectaIva={afectaIva}
-              />
+              <>
+                <label className="mb-4 flex items-start gap-3 rounded-xl border border-mist-deep bg-mist/30 px-4 py-3">
+                  <input type="checkbox" checked={repartir} onChange={(e) => cambiarReparto(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 rounded border-mist-deep accent-cyan" />
+                  <span>
+                    <span className="block text-sm font-semibold text-ink">Repartir entre contratos</span>
+                    <span className="mt-0.5 block text-xs leading-relaxed text-ink-soft">
+                      Cada línea va al contrato que elijas, como activo o consumible. La boleta se paga una vez y entera; lo que se reparte es el costo.
+                      {repartir && f.datos.anexo_id && " El anexo elegido arriba vale solo para las líneas del contrato del documento."}
+                    </span>
+                  </span>
+                </label>
+                <LineasDeGasto
+                  lineas={lineas}
+                  alCambiar={setLineas}
+                  categorias={propias.map(comoOpcion)}
+                  afectaIva={afectaIva}
+                  reparto={repartir ? {
+                    contratos: opcionesDeContrato(contratos.filter((c) => !esOficina(c.id))),
+                    delDocumento: f.datos.contrato_id,
+                    categoriasDe: (id) => categoriasDeGasto(categorias, id).map(comoOpcion),
+                  } : undefined}
+                />
+              </>
             )}
           </section>
 
