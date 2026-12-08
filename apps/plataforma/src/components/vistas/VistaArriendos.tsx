@@ -3,6 +3,7 @@
 import { SeccionRespaldos, useRespaldos } from "@/components/ui/Respaldos";
 import { useFiltro } from "@/lib/vista-guardada";
 import { useEffect, useMemo, useState } from "react";
+import { ActasDeArriendo } from "@/components/ActasDeArriendo";
 import { DialogoAdjuntos } from "../ui/Adjuntos";
 import { Chip } from "../ui/Chip";
 import {
@@ -128,6 +129,7 @@ function Contenidos({ datos, edicion }: { datos: Datos; edicion: ReturnType<type
   const [tipo, setTipo] = useFiltro<"todos" | TipoArriendo>("arriendos:tipo", "todos");
   const [filtro, setFiltro] = useFiltro<Estatus>("arriendos:estado", "en_uso");
   const [texto, setTexto] = useState("");
+  const [actas, setActas] = useState<Arriendo | null>(null);
 
   /* Carpas es un anexo de Misceláneos: cada anexo se mira como un centro de costo aparte. */
   const unidadDeFila = (a: Arriendo) => unidadDe(anexos, a.contratoId, a.anexoId);
@@ -226,7 +228,7 @@ function Contenidos({ datos, edicion }: { datos: Datos; edicion: ReturnType<type
         }
       >
         <Tabla
-          columnas={columnas(edicion, (a) => nombreCentro.get(unidadDeFila(a)) ?? a.contratoId, valorUf)}
+          columnas={columnas(edicion, (a) => nombreCentro.get(unidadDeFila(a)) ?? a.contratoId, valorUf, setActas)}
           filas={visibles}
           claveDe={(a) => a.id}
           vacio={todos.length === 0 ? "Todavía no hay arriendos registrados. Crea el primero con «Nuevo arriendo»." : "Ningún arriendo con estos filtros."}
@@ -239,6 +241,7 @@ function Contenidos({ datos, edicion }: { datos: Datos; edicion: ReturnType<type
           ) : undefined}
         />
       </Panel>
+      {actas && <ActasDeArriendo arriendo={actas} alCerrar={() => setActas(null)} />}
     </>
   );
 }
@@ -255,6 +258,7 @@ const columnas = (
   edicion: ReturnType<typeof useEdicion<Arriendo>>,
   centroDe: (a: Arriendo) => string,
   valorUf: number | null,
+  alVerActas: (a: Arriendo) => void,
 ): Columna<Arriendo>[] => [
   {
     clave: "equipo",
@@ -346,6 +350,8 @@ const columnas = (
     titulo: "",
     derecha: true,
     celda: (a) => (
+      <span className="inline-flex items-center gap-3">
+      <button type="button" onClick={() => alVerActas(a)} className="text-sm font-semibold text-cyan-deep hover:underline">Actas</button>
       <AccionesFila
         permiso={PERMISO}
         alEditar={() => edicion.abrirEdicion(a)}
@@ -354,6 +360,7 @@ const columnas = (
         alVerRespaldo={() => edicion.abrirRespaldo(a.id, `Arriendo · ${a.descripcion}`)}
         cuantosAdjuntos={edicion.cuantosAdjuntos(a.id)}
       />
+      </span>
     ),
   },
 ];

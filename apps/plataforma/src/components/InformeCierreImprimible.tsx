@@ -10,6 +10,7 @@ import { causalesFiniquito } from "@/lib/finiquitos";
 import { nombreEdp, type Ciclo } from "@/lib/ingresos";
 import { descargarCsv, nombreDeArchivo } from "@/lib/csv";
 import { formatearFecha, formatearPesos, mesLargo } from "@/lib/formato";
+import { estadosActivo, propiedades, sumaAlPatrimonio, type ActivoFila } from "@/lib/activos";
 
 /**
  * El informe de cierre de un contrato, listo para imprimir o guardar como PDF.
@@ -100,7 +101,60 @@ export function InformeCierreImprimible({
           )}
         </Parte>
       )}
+
+      {partes.includes("activos") && (
+        <Parte numero={numero++} titulo="Activos">
+          <ParteActivos contratoId={contrato.id} activos={detalle.activos} />
+        </Parte>
+      )}
     </HojaInforme>
+  );
+}
+
+const dondeEsta = (a: ActivoFila, contratoId: string) =>
+  a.ubicacion === null ? "Por identificar" : a.ubicacion === "oficina_central" ? "Oficina Central" : a.contratoUbicacion === contratoId ? "En este contrato" : a.contratoUbicacion ?? "Otro contrato";
+
+function ParteActivos({ contratoId, activos }: { contratoId: string; activos: ActivoFila[] }) {
+  if (activos.length === 0) return <SinDatos />;
+  const propios = activos.filter((a) => a.origen === contratoId && sumaAlPatrimonio(a));
+  const invertido = propios.reduce((t, a) => t + (a.valor ?? 0), 0);
+  const hoy = propios.reduce((t, a) => t + (a.valorActual ?? 0), 0);
+  const quedan = activos.filter((a) => a.ubicacion === "contrato" && a.contratoUbicacion === contratoId);
+  return (
+    <>
+      <p className="mt-2 text-xs text-ink-soft">
+        Comprados para el contrato o que están hoy en él. Un activo también fue gasto del contrato en su mes; acá se ve cuánto vale
+        hoy con la depreciación interna. Los que siguen en el contrato hay que trasladarlos al cerrarlo.
+      </p>
+      <div className="mt-3 grid grid-cols-4 gap-3">
+        <Cifra etiqueta="Activos propios comprados" valor={String(propios.length)} />
+        <Cifra etiqueta="Invertido (neto)" valor={formatearPesos(invertido)} />
+        <Cifra etiqueta="Valen hoy" valor={formatearPesos(hoy)} />
+        <Cifra etiqueta="Siguen en el contrato" valor={String(quedan.length)} />
+      </div>
+      <table className="mt-4 w-full text-[11px]">
+        <thead>
+          <tr className="border-b border-ink text-left">
+            <th className="py-1 pr-2">Activo</th><th className="py-1 pr-2">Propiedad</th><th className="py-1 pr-2">Compra</th>
+            <th className="py-1 pr-2">Dónde está</th><th className="py-1 pr-2">Estado</th>
+            <th className="py-1 pr-2 text-right">Valor de compra</th><th className="py-1 text-right">Vale hoy</th>
+          </tr>
+        </thead>
+        <tbody>
+          {activos.map((a) => (
+            <tr key={a.clave} className="border-b border-mist">
+              <td className="py-1 pr-2">{a.codigo} · {a.nombre}</td>
+              <td className="py-1 pr-2">{propiedades.find((p) => p.id === a.propiedad)?.titulo}</td>
+              <td className="py-1 pr-2">{a.fecha ? formatearFecha(a.fecha) : "—"}</td>
+              <td className="py-1 pr-2">{dondeEsta(a, contratoId)}{a.ubicacionPagnol ? ` · ${a.ubicacionPagnol}` : ""}</td>
+              <td className="py-1 pr-2">{estadosActivo[a.estado] ?? a.estado}</td>
+              <td className="py-1 pr-2 text-right">{a.valor ? formatearPesos(a.valor) : "—"}</td>
+              <td className="py-1 text-right">{a.valorActual != null ? formatearPesos(a.valorActual) : "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
   );
 }
 
@@ -424,6 +478,18 @@ export function descargarExcelCierre({
       detalle.finiquitos.map((f) => [
         f.periodo.slice(0, 7), f.unidad, f.trabajador, f.rut, f.cargo, causalesFiniquito.find((c) => c.id === f.causal)?.titulo ?? "",
         f.fechaPago, f.indemnizacionAnios, f.indemnizacionAviso, f.feriadoProporcional, f.otrosMontos, f.total, f.conReserva ? "Sí" : "No",
+      ]),
+    );
+  }
+
+  if (partes.includes("activos")) {
+    seccion(
+      "ACTIVOS",
+      ["Código", "Activo", "Propiedad", "Cómo llegó", "Comprado para", "Fecha de compra", "Dónde está", "Ubicación en Pagnol", "Estado", "Valor de compra (neto)", "% depreciado", "Vale hoy"],
+      detalle.activos.map((a) => [
+        a.codigo, a.nombre, propiedades.find((p) => p.id === a.propiedad)?.titulo ?? a.propiedad, a.origenRegistro, a.origen ?? "",
+        a.fecha ?? "", dondeEsta(a, contrato.id), a.ubicacionPagnol ?? "", estadosActivo[a.estado] ?? a.estado,
+        a.valor ?? "", a.porcentajeDepreciado ?? "", a.valorActual ?? "",
       ]),
     );
   }

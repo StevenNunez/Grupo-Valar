@@ -364,9 +364,9 @@ export interface components {
         CreateActivo: {
             /**
              * Format: uuid
-             * @description Ítem rastreable del catálogo (`rastreable: true` en `/materiales`). La unidad copia sus datos.
+             * @description Ítem rastreable del catálogo (`rastreable: true` en `/materiales`). La unidad copia sus datos. Sin él, se crea un activo fijo suelto con su `nombre`.
              */
-            material_id: string;
+            material_id?: string;
             /** @description Por defecto, el nombre del ítem del catálogo. */
             nombre?: string;
             /** Format: uuid */

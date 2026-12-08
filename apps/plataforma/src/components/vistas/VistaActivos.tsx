@@ -3,14 +3,17 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Chip } from "../ui/Chip";
 import { Buscador } from "../ui/Buscador";
-import { Campos, CampoDinero, CampoFecha, CampoSeleccion, CampoTexto, Dialogo, Pie, useFormulario, Ancho } from "../ui/Formulario";
+import { Campos, CampoDinero, CampoFecha, CampoNumero, CampoSeleccion, CampoTexto, Dialogo, Pie, useFormulario, Ancho } from "../ui/Formulario";
 import { Tabla, Total, type Columna } from "../ui/Tabla";
 import { CampoFiltro, Contenido, Desplegable, Encabezado, Filtro, Panel, Resumen } from "../ui/Vista";
 import {
-  actualizarDesdePagnol, cargarPaginaActivos, cargarResumenActivos, cargarTodosLosActivos, estadosActivo, guardarActivos,
+  actualizarDesdePagnol, buscarLineasDeCompra, cargarPaginaActivos, cargarResumenActivos, cargarTodosLosActivos, crearActivoManual,
+  estadosActivo, guardarActivos, guardarTramos, marcarLineaActivo, origenesRegistro,
   propiedades, SIN_IDENTIFICAR, sumaAlPatrimonio,
-  type ActivoFila, type CambiosDeActivo, type FiltrosActivos, type Propiedad, type Ubicacion,
+  type ActivoFila, type CambiosDeActivo, type FiltrosActivos, type LineaDeCompra, type OrigenRegistro, type Propiedad, type Ubicacion,
 } from "@/lib/activos";
+import { hoyLocal, porcentajeDepreciado, valorDepreciado, type Tramo } from "@/lib/depreciacion";
+
 import { cargarContratosBreve, type ContratoBreve } from "@/lib/contratos";
 import { useConsulta } from "@/lib/consulta";
 import { formatearFecha, formatearMonto, formatearPesos } from "@/lib/formato";
@@ -54,6 +57,10 @@ export function VistaActivos() {
   const [propiedad, setPropiedad] = useFiltro<FiltroPropiedad>("activos:propiedad", "todos");
   const [donde, setDonde] = useFiltro<string>("activos:donde", "todos");
   const [origen, setOrigen] = useFiltro<string>("activos:origen", "todos");
+  const [registro, setRegistro] = useFiltro<string>("activos:registro", "todos");
+  const [nuevo, setNuevo] = useState(false);
+  const [marcando, setMarcando] = useState(false);
+  const [depreciando, setDepreciando] = useState(false);
   const [texto, setTexto] = useState("");
   const textoBuscado = useRetardado(texto);
   const [elegidos, setElegidos] = useState<Map<string, ActivoFila>>(new Map());
@@ -64,7 +71,7 @@ export function VistaActivos() {
   const [aviso, setAviso] = useState<{ tono: "ok" | "error"; texto: string } | null>(null);
   const puedeEditar = usePuede("gestion.editar");
 
-  const filtros = useMemo<FiltrosActivos>(() => ({ texto: textoBuscado, propiedad, donde, origen }), [textoBuscado, propiedad, donde, origen]);
+  const filtros = useMemo<FiltrosActivos>(() => ({ texto: textoBuscado, propiedad, donde, origen, registro }), [textoBuscado, propiedad, donde, origen, registro]);
   const lista = useListaServidor<ActivoFila, FiltrosActivos>({ traer: cargarPaginaActivos, filtros });
 
   const listaContratos = useMemo(() => (contratos.estado.estado === "listo" ? contratos.estado.datos : []), [contratos.estado]);
@@ -122,14 +129,22 @@ export function VistaActivos() {
   }
 
   const ultima = resumen.estado.estado === "listo" ? resumen.estado.datos.ultimaSync : null;
+  const tramos = resumen.estado.estado === "listo" ? resumen.estado.datos.tramos : null;
 
   return (
     <>
       <Encabezado
         titulo="Activos"
-        descripcion="Lo que la empresa tiene: para qué contrato se compró cada activo, dónde está hoy y cuánto vale. Pagnol dice qué activos existen; acá se identifican y se valorizan. Los montos son netos de IVA."
+        descripcion="Lo que la empresa tiene: para qué contrato se compró cada activo, en qué centro de costo está y cuánto vale hoy. Pagnol dice qué activos existen y dónde están físicamente; acá se identifican y se valorizan. Los montos son netos de IVA."
         acciones={
-          <div className="flex flex-col items-end gap-1">
+          <div className="flex flex-col items-end gap-2">
+            {puedeEditar && (
+              <div className="flex flex-wrap justify-end gap-2">
+                <button type="button" onClick={() => setNuevo(true)} className="rounded-full bg-cyan-deep px-4 py-2 text-sm font-semibold text-white hover:bg-cyan-hondo">Agregar activo</button>
+                <button type="button" onClick={() => setMarcando(true)} className="rounded-full border border-mist-deep px-4 py-2 text-sm font-semibold text-ink hover:border-ink">Marcar compras como activo</button>
+                <button type="button" onClick={() => setDepreciando(true)} className="rounded-full border border-mist-deep px-4 py-2 text-sm font-semibold text-ink hover:border-ink">Depreciación</button>
+              </div>
+            )}
             <button
               type="button"
               disabled={sincronizando !== null}
@@ -152,7 +167,7 @@ export function VistaActivos() {
         {(r) => {
           const tituloLugar = (id: string) => (id === OFICINA ? "Oficina Central" : id === SIN_IDENTIFICAR ? "Por identificar" : nombre(id));
           const lugares = [...r.lugares.map((l) => l.id)].sort((a, b) => (a === OFICINA ? -1 : b === OFICINA ? 1 : a === SIN_IDENTIFICAR ? 1 : b === SIN_IDENTIFICAR ? -1 : nombre(a).localeCompare(nombre(b))));
-          const resumenLugar = (id: string) => r.lugares.find((l) => l.id === id) ?? { id, cantidad: 0, valor: 0 };
+          const resumenLugar = (id: string) => r.lugares.find((l) => l.id === id) ?? { id, cantidad: 0, valor: 0, valorActual: 0 };
           const origenes = r.origenes.map((o) => o.id).sort((a, b) => nombre(a).localeCompare(nombre(b)));
           const filaOrigen = (id: string) => r.origenes.find((o) => o.id === id)!;
 
@@ -163,11 +178,12 @@ export function VistaActivos() {
               clave: "sel", titulo: "", ancho: "w-10",
               celda: (f: ActivoFila) => <input type="checkbox" aria-label={`Elegir ${f.codigo}`} checked={elegidos.has(f.clave)} onChange={() => alternar(f)} className="h-4 w-4 accent-cyan" />,
             }] : []),
-            { clave: "codigo", titulo: "Activo", encabezado: true, celda: (f) => <div><span className={`text-xs text-ink-soft ${f.pagnolId ? "font-mono" : ""}`}>{f.codigo}</span><span className="block text-ink">{f.nombre}</span></div> },
+            { clave: "codigo", titulo: "Activo", encabezado: true, celda: (f) => <div><span className={`text-xs text-ink-soft ${f.pagnolId ? "font-mono" : ""}`}>{f.codigo}</span><span className="block text-ink">{f.nombre}</span><span className="block text-xs text-ink-soft">{origenesRegistro[f.origenRegistro]}{f.ordenNumero ? ` · ${f.ordenNumero}` : f.documento ? ` · doc. ${f.documento}` : ""}</span></div> },
             { clave: "propiedad", titulo: "Propiedad", celda: (f) => <Chip tono={f.propiedad === "propio" ? "bueno" : "neutro"}>{propiedades.find((p) => p.id === f.propiedad)?.titulo}</Chip> },
             { clave: "origen", titulo: "Comprado para", celda: (f) => f.origen ? <span>{nombre(f.origen)}{f.origenDeLaOrden && <span className="block text-xs text-ink-soft">{f.pagnolId ? "de su orden de compra" : "de la compra"}</span>}</span> : <span className="text-ink-soft">—</span> },
-            { clave: "donde", titulo: "Está en", celda: (f) => f.ubicacion === null ? <Chip tono="aviso">Por identificar</Chip> : <span>{tituloLugar(dondeDe(f))}</span> },
-            { clave: "valor", titulo: "Valor neto", derecha: true, celda: (f) => f.valor ? <span>{formatearPesos(f.valor)}{f.valorDe !== "valar" && <span className="block text-xs text-ink-soft">{f.valorDe === "pagnol" ? "de Pagnol" : "de la compra"}</span>}</span> : <span className="text-ink-soft">Sin valor</span> },
+            { clave: "donde", titulo: "Centro de costo", celda: (f) => <span>{f.ubicacion === null ? <Chip tono="aviso">Por identificar</Chip> : tituloLugar(dondeDe(f))}{(f.ubicacionPagnol || f.responsablePagnol) && <span className="block text-xs text-ink-soft">{[f.ubicacionPagnol, f.responsablePagnol && `lo tiene ${f.responsablePagnol}`].filter(Boolean).join(" · ")}</span>}</span> },
+            { clave: "valor", titulo: "Valor de compra", derecha: true, celda: (f) => f.valor ? <span>{formatearPesos(f.valor)}{f.valorDe !== "valar" && <span className="block text-xs text-ink-soft">{f.valorDe === "pagnol" ? "de Pagnol" : "de la compra"}</span>}</span> : <span className="text-ink-soft">Sin valor</span> },
+            { clave: "actual", titulo: "Valor hoy", derecha: true, celda: (f) => f.valorActual != null ? <span>{formatearPesos(f.valorActual)}<span className="block text-xs text-ink-soft">−{f.porcentajeDepreciado ?? 0} %</span></span> : <span className="text-ink-soft">—</span> },
             { clave: "fecha", titulo: "Compra", celda: (f) => f.fecha ? formatearFecha(f.fecha) : <span className="text-ink-soft">—</span> },
             { clave: "estado", titulo: "Estado", celda: (f) => estadosActivo[f.estado] ?? f.estado },
             {
@@ -188,7 +204,8 @@ export function VistaActivos() {
           return (
             <>
               <Resumen datos={[
-                { etiqueta: "Valor de los activos propios", valor: formatearMonto(r.patrimonio), nota: `${r.conValor} de ${r.propios} propios con valor · neto` },
+                { etiqueta: "Valor de compra de los propios", valor: formatearMonto(r.patrimonio), nota: `${r.conValor} de ${r.propios} propios con valor · neto` },
+                { etiqueta: "Valor hoy", valor: formatearMonto(r.valorActual), nota: `Con la depreciación interna: ${r.tramos.map((t) => `${t.porcentaje} % a los ${t.meses} meses`).join(", ")}` },
                 { etiqueta: "Activos", valor: String(r.total), nota: `${r.propios} propios · ${r.arrendados} arrendados · ${r.delCliente} del cliente` },
                 { etiqueta: "Arriendos", valor: formatearMonto(r.costoArriendos), nota: `${r.arrendados} ${r.arrendados === 1 ? "activo arrendado" : "activos arrendados"} · costo neto, no suma al valor` },
                 { etiqueta: "Por identificar", valor: String(r.porIdentificar), nota: r.porIdentificar ? "Sin contrato de origen ni ubicación confirmados" : "Todos identificados", acento: r.porIdentificar ? "aviso" : "bueno" },
@@ -204,6 +221,7 @@ export function VistaActivos() {
                       className={`rounded-2xl border p-5 text-left transition-colors ${activo ? "border-cyan bg-cyan/5" : "border-mist-deep bg-white hover:border-cyan"}`}>
                       <span className="block text-sm font-semibold text-ink">{tituloLugar(id)}</span>
                       <span className="mt-2 block font-display text-xl font-semibold text-ink">{formatearMonto(l.valor)}</span>
+                      <span className="block text-xs text-ink-soft">Hoy vale {formatearMonto(l.valorActual)}</span>
                       <span className="mt-2 block text-xs text-ink-soft">{l.cantidad} {l.cantidad === 1 ? "activo" : "activos"} · {activo ? "ver todos" : "ver solo estos"}</span>
                     </button>
                   );
@@ -219,7 +237,8 @@ export function VistaActivos() {
                   <Tabla filas={origenes} claveDe={(id) => id} columnas={[
                     { clave: "c", titulo: "Contrato de origen", encabezado: true, celda: (id) => <button type="button" onClick={() => setOrigen(origen === id ? "todos" : id)} className="text-left font-semibold text-cyan-deep hover:underline">{nombre(id)}</button> },
                     { clave: "n", titulo: "Activos", derecha: true, celda: (id) => filaOrigen(id).cantidad },
-                    { clave: "v", titulo: "Valor neto", derecha: true, celda: (id) => formatearPesos(filaOrigen(id).valor) },
+                    { clave: "v", titulo: "Invertido (neto)", derecha: true, celda: (id) => formatearPesos(filaOrigen(id).valor) },
+                    { clave: "va", titulo: "Vale hoy", derecha: true, celda: (id) => formatearPesos(filaOrigen(id).valorActual) },
                     { clave: "o", titulo: "Hoy en Oficina Central", derecha: true, celda: (id) => filaOrigen(id).enOficina },
                     { clave: "s", titulo: "En su contrato", derecha: true, celda: (id) => filaOrigen(id).enSuContrato },
                     { clave: "x", titulo: "En otro contrato", derecha: true, celda: (id) => filaOrigen(id).enOtro },
@@ -239,8 +258,11 @@ export function VistaActivos() {
                   <CampoFiltro etiqueta="Comprado para">
                     <Desplegable etiqueta="Comprado para" valor={origen} alCambiar={setOrigen} grupos={[{ opciones: [{ id: "todos", titulo: "Todos los contratos" }, ...origenes.map((id) => ({ id, titulo: nombre(id) })), { id: SIN_IDENTIFICAR, titulo: "Sin contrato de origen" }] }]} />
                   </CampoFiltro>
+                  <CampoFiltro etiqueta="Cómo llegó">
+                    <Desplegable etiqueta="Cómo llegó" valor={registro} alCambiar={setRegistro} grupos={[{ opciones: [{ id: "todos", titulo: "De cualquier forma" }, ...(Object.keys(origenesRegistro) as OrigenRegistro[]).filter((k) => r.porRegistro[k]).map((k) => ({ id: k, titulo: `${origenesRegistro[k]} (${r.porRegistro[k]})` }))] }]} />
+                  </CampoFiltro>
                 </>}>
-                <Buscador valor={texto} alCambiar={setTexto} etiqueta="Buscar activos" placeholder="Buscar por código, nombre o contrato…" />
+                <Buscador valor={texto} alCambiar={setTexto} etiqueta="Buscar activos" placeholder="Buscar por código, nombre, contrato, pañol, OC o documento…" />
                 {puedeEditar && (
                   <div className="mb-3 flex flex-wrap items-center gap-3 text-sm">
                     <label className="inline-flex items-center gap-2 text-ink-soft">
@@ -274,7 +296,7 @@ export function VistaActivos() {
                 ) : (
                   <Tabla filas={lista.filas} claveDe={(f) => f.clave} columnas={columnas}
                     vacio={texto.trim() ? "Ningún activo coincide con la búsqueda." : "No hay activos para este filtro."}
-                    pie={<><Total colSpan={puedeEditar ? 5 : 4}>Valor neto de los propios que se ven</Total><Total derecha>{formatearPesos(lista.filas.filter(sumaAlPatrimonio).reduce((t, f) => t + (f.valor ?? 0), 0))}</Total><Total colSpan={3} /></>} />
+                    pie={<><Total colSpan={puedeEditar ? 5 : 4}>Valor neto de los propios que se ven</Total><Total derecha>{formatearPesos(lista.filas.filter(sumaAlPatrimonio).reduce((t, f) => t + (f.valor ?? 0), 0))}</Total><Total derecha>{formatearPesos(lista.filas.filter(sumaAlPatrimonio).reduce((t, f) => t + (f.valorActual ?? 0), 0))}</Total><Total colSpan={3} /></>} />
                 )}
                 {lista.hayMas && !lista.error && (
                   <div className="flex justify-center border-t border-mist px-6 py-4">
@@ -290,8 +312,11 @@ export function VistaActivos() {
         }}
       </Contenido>
 
-      {edicion && <FormularioActivos key={edicion.clave} filas={[edicion]} contratos={listaContratos} alCerrar={() => setEdicion(null)} alGuardado={alGuardar} />}
-      {masivo && <FormularioActivos key="masivo" filas={[...elegidos.values()]} contratos={listaContratos} alCerrar={() => setMasivo(false)} alGuardado={alGuardar} />}
+      {edicion && <FormularioActivos key={edicion.clave} filas={[edicion]} contratos={listaContratos} tramos={tramos} alCerrar={() => setEdicion(null)} alGuardado={alGuardar} />}
+      {nuevo && <FormularioNuevoActivo contratos={listaContratos} alCerrar={() => setNuevo(false)} alGuardado={(codigo) => { setAviso({ tono: "ok", texto: `Listo: ${codigo} quedó creado en Pagnol y valorizado en Valar.` }); recargarTodo(); }} />}
+      {marcando && <MarcarLineas contratos={listaContratos} alCerrar={() => { setMarcando(false); recargarTodo(); }} />}
+      {depreciando && tramos && <FormularioDepreciacion tramos={tramos} puedeEditar={puedeEditar} alCerrar={() => setDepreciando(false)} alGuardado={recargarTodo} />}
+      {masivo && <FormularioActivos key="masivo" filas={[...elegidos.values()]} contratos={listaContratos} tramos={tramos} alCerrar={() => setMasivo(false)} alGuardado={alGuardar} />}
     </>
   );
 }
@@ -306,9 +331,10 @@ const SIN_CAMBIO = "__igual__";
  * así se identifican decenas de golpe (todos al mismo contrato, todos en Oficina
  * Central…) sin pisar lo que ya tenían.
  */
-function FormularioActivos({ filas, contratos, alCerrar, alGuardado }: {
+function FormularioActivos({ filas, contratos, tramos, alCerrar, alGuardado }: {
   filas: ActivoFila[];
   contratos: ContratoBreve[];
+  tramos: Tramo[] | null;
   alCerrar: () => void;
   alGuardado: () => void;
 }) {
@@ -362,6 +388,7 @@ function FormularioActivos({ filas, contratos, alCerrar, alGuardado }: {
           : "Para qué contrato se compró, dónde está hoy, de quién es y cuánto costó. El valor de Pagnol se usa mientras no pongas uno.")
         : "Solo se cambia lo que elijas; lo demás queda como estaba en cada activo."}>
       <form onSubmit={guardar}>
+        {uno && <FichaDelActivo activo={uno} tramos={tramos} />}
         <Campos>
           <CampoSeleccion etiqueta="Propiedad" opciones={[...sinCambio, ...propiedades]} {...f.campo("propiedad")}
             ayuda="Solo los propios suman al valor. Un arriendo o un equipo del cliente se rastrea pero no es patrimonio." />
@@ -380,6 +407,213 @@ function FormularioActivos({ filas, contratos, alCerrar, alGuardado }: {
           </>}
         </Campos>
         <Pie error={f.error} guardando={f.guardando} alCancelar={alCerrar} textoGuardar={uno ? "Guardar" : `Aplicar a ${filas.length} activos`} />
+      </form>
+    </Dialogo>
+  );
+}
+
+/* ── La ficha: de dónde vino, dónde está y cuánto vale a una fecha ─────────── */
+
+function FichaDelActivo({ activo, tramos }: { activo: ActivoFila; tramos: Tramo[] | null }) {
+  const [corte, setCorte] = useState(hoyLocal());
+  const deprecia = activo.propiedad === "propio" && !!activo.valor && !!tramos;
+  const pct = deprecia ? porcentajeDepreciado(tramos!, activo.fecha, corte) : null;
+  const dato = (titulo: string, valor: React.ReactNode) => (
+    <div><dt className="text-xs text-ink-soft">{titulo}</dt><dd className="text-sm text-ink">{valor}</dd></div>
+  );
+  return (
+    <div className="border-b border-mist bg-mist/30 px-6 py-4">
+      <dl className="grid gap-3 sm:grid-cols-3">
+        {dato("Cómo llegó", origenesRegistro[activo.origenRegistro])}
+        {dato("Documento", activo.ordenNumero ?? (activo.documento ? `Doc. ${activo.documento}` : "—"))}
+        {dato("Dónde está (Pagnol)", [activo.ubicacionPagnol, activo.responsablePagnol && `lo tiene ${activo.responsablePagnol}`].filter(Boolean).join(" · ") || "Sin dato en Pagnol")}
+      </dl>
+      {deprecia && (
+        <div className="mt-4 flex flex-wrap items-end gap-4">
+          <label className="text-xs text-ink-soft">
+            Valor a la fecha
+            <input type="date" value={corte} onChange={(e) => setCorte(e.target.value || hoyLocal())}
+              className="mt-1 block rounded-lg border border-mist-deep px-3 py-1.5 text-sm text-ink" />
+          </label>
+          <p className="text-sm text-ink">
+            Compra {formatearPesos(activo.valor!)} · depreciado {pct} % ·{" "}
+            <strong>vale {formatearPesos(valorDepreciado(activo.valor!, tramos!, activo.fecha, corte))}</strong>
+            {!activo.fecha && <span className="block text-xs text-aviso">Sin fecha de compra no se deprecia: indícala abajo.</span>}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ── Agregar un activo a mano: se crea en Pagnol, Valar lo valoriza ───────── */
+
+function FormularioNuevoActivo({ contratos, alCerrar, alGuardado }: {
+  contratos: ContratoBreve[];
+  alCerrar: () => void;
+  alGuardado: (codigo: string) => void;
+}) {
+  const f = useFormulario({
+    nombre: "", codigo: "", valor: 0, fecha: hoyLocal(), propiedad: "propio" as Propiedad,
+    origen: "", ubicacion: "oficina_central" as Ubicacion, contratoUbicacion: "", observaciones: "",
+  });
+  const d = f.datos;
+  const contratosOpc = contratos.map((c) => ({ id: c.id as string, titulo: etiquetaContrato(c) }));
+
+  function guardar(evento: FormEvent<HTMLFormElement>) {
+    evento.preventDefault();
+    if (!d.nombre.trim()) return f.marcarCampo("nombre", "Ponle un nombre.");
+    if (!d.fecha) return f.marcarCampo("fecha", "Indica la fecha.");
+    if (d.ubicacion === "contrato" && !d.contratoUbicacion) return f.marcarCampo("contratoUbicacion", "Elige el contrato.");
+    let codigo = "";
+    void f.enviar(async () => {
+      const r = await crearActivoManual({ ...d, origen: d.origen || null, contratoUbicacion: d.contratoUbicacion || null });
+      if (!r.ok) throw new Error(r.error);
+      codigo = r.codigo;
+    }, () => { alGuardado(codigo); alCerrar(); });
+  }
+
+  return (
+    <Dialogo abierto alCerrar={alCerrar} titulo="Agregar activo"
+      descripcion="Para lo que no llegó por una compra de la plataforma (algo que ya estaba, traído de otra faena…). Se crea en Pagnol, que lleva dónde está y quién lo tiene; acá queda su valor neto y su centro de costo. Lo comprado se marca en la compra, no aquí.">
+      <form onSubmit={guardar}>
+        <Campos>
+          <Ancho><CampoTexto etiqueta="Nombre" {...f.campo("nombre")} requerido ayuda="Como se reconoce en terreno, p. ej. «Generador Honda 5 kVA»." /></Ancho>
+          <CampoDinero etiqueta="Valor de compra (neto)" {...f.campo("valor")} ayuda="Sin IVA. En 0 si no se sabe todavía." />
+          <CampoFecha etiqueta="Fecha de compra o ingreso" {...f.campo("fecha")} ayuda="Desde aquí corre la depreciación." />
+          <CampoSeleccion etiqueta="Propiedad" opciones={propiedades} {...f.campo("propiedad")} />
+          <CampoSeleccion etiqueta="Comprado para el contrato" opciones={[{ id: "", titulo: "— Ninguno —" }, ...contratosOpc]} {...f.campo("origen")} />
+          <CampoSeleccion etiqueta="Centro de costo" opciones={[{ id: "oficina_central", titulo: "Oficina Central" }, { id: "contrato", titulo: "Un contrato" }]} {...f.campo("ubicacion")} />
+          {d.ubicacion === "contrato" && <CampoSeleccion etiqueta="En el contrato" opciones={[{ id: "", titulo: "— Elige —" }, ...contratosOpc]} {...f.campo("contratoUbicacion")} />}
+          <Ancho><CampoTexto etiqueta="Observaciones" {...f.campo("observaciones")} /></Ancho>
+        </Campos>
+        <Pie error={f.error} guardando={f.guardando} alCancelar={alCerrar} textoGuardar="Crear en Pagnol y guardar" />
+      </form>
+    </Dialogo>
+  );
+}
+
+/* ── Marcar como activo lo que ya se compró (o al revés) ─────────────────── */
+
+function MarcarLineas({ contratos, alCerrar }: { contratos: ContratoBreve[]; alCerrar: () => void }) {
+  const [texto, setTexto] = useState("");
+  const [contrato, setContrato] = useState("todos");
+  const buscado = useRetardado(texto);
+  const [lineas, setLineas] = useState<LineaDeCompra[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [cambiando, setCambiando] = useState<string | null>(null);
+  const nombre = new Map(contratos.map((c) => [c.id as string, etiquetaContrato(c)]));
+
+  useEffect(() => {
+    let vigente = true;
+    buscarLineasDeCompra(buscado, contrato)
+      .then((l) => { if (vigente) { setLineas(l); setError(null); } })
+      .catch((e: unknown) => { if (vigente) setError(e instanceof Error ? e.message : "No se pudo buscar."); });
+    return () => { vigente = false; };
+  }, [buscado, contrato]);
+
+  async function alternar(l: LineaDeCompra) {
+    setCambiando(l.id);
+    setError(null);
+    try {
+      await marcarLineaActivo(l.id, !l.esActivo);
+      setLineas((ls) => ls?.map((x) => (x.id === l.id ? { ...x, esActivo: !x.esActivo } : x)) ?? null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "No se pudo cambiar la línea.");
+    } finally {
+      setCambiando(null);
+    }
+  }
+
+  return (
+    <Dialogo abierto alCerrar={alCerrar} ancho="max-w-4xl" titulo="Marcar compras como activo"
+      descripcion="Para lo que se compró antes y no se marcó (letreros, atriles, herramientas…). La línea sigue siendo gasto de su contrato; además pasa a la lista de activos, una ficha por unidad.">
+      <div className="px-6 py-4">
+        <div className="mb-3 grid gap-3 sm:grid-cols-[1fr_16rem]">
+          <Buscador valor={texto} alCambiar={setTexto} etiqueta="Buscar líneas" placeholder="Buscar por detalle o proveedor…" />
+          <Desplegable etiqueta="Contrato" valor={contrato} alCambiar={setContrato} grupos={[{ opciones: [{ id: "todos", titulo: "Todos los contratos" }, ...contratos.map((c) => ({ id: c.id as string, titulo: etiquetaContrato(c) }))] }]} />
+        </div>
+        {error && <p role="alert" className="mb-3 rounded-xl bg-peligro-suave px-4 py-3 text-sm text-peligro">{error}</p>}
+        {lineas === null ? <p className="py-8 text-center text-sm text-ink-soft">Buscando…</p> : (
+          <Tabla filas={lineas} claveDe={(l) => l.id} vacio="Ninguna línea coincide." columnas={[
+            { clave: "d", titulo: "Línea", encabezado: true, celda: (l) => <span>{l.detalle || "—"}<span className="block text-xs text-ink-soft">{l.tercero} · {nombre.get(l.contratoId) ?? l.contratoId}</span></span> },
+            { clave: "f", titulo: "Fecha", celda: (l) => (l.fecha ? formatearFecha(l.fecha) : "—") },
+            { clave: "n", titulo: "Neto", derecha: true, celda: (l) => formatearPesos(l.neto) },
+            {
+              clave: "a", titulo: "Activo",
+              celda: (l) => l.reembolsable ? <span className="text-xs text-ink-soft">Reembolsable</span> : (
+                <button type="button" disabled={cambiando !== null} onClick={() => void alternar(l)}
+                  className={`rounded-full px-3 py-1 text-xs font-semibold disabled:opacity-50 ${l.esActivo ? "bg-exito-suave text-exito" : "border border-mist-deep text-ink-soft hover:border-ink hover:text-ink"}`}>
+                  {cambiando === l.id ? "…" : l.esActivo ? "Es activo ✓" : "Marcar"}
+                </button>
+              ),
+            },
+          ]} />
+        )}
+      </div>
+      <div className="flex justify-end border-t border-mist px-6 py-4">
+        <button type="button" onClick={alCerrar} className="rounded-full bg-ink px-5 py-2 text-sm font-semibold text-white">Listo</button>
+      </div>
+    </Dialogo>
+  );
+}
+
+/* ── Los tramos de depreciación: editables ───────────────────────────────── */
+
+function FormularioDepreciacion({ tramos, puedeEditar, alCerrar, alGuardado }: {
+  tramos: Tramo[];
+  puedeEditar: boolean;
+  alCerrar: () => void;
+  alGuardado: () => void;
+}) {
+  const [lista, setLista] = useState<Tramo[]>(tramos.length ? tramos : [{ meses: 6, porcentaje: 20 }]);
+  const [error, setError] = useState<string | null>(null);
+  const [guardando, setGuardando] = useState(false);
+  const cambiar = (i: number, t: Partial<Tramo>) => setLista((l) => l.map((x, j) => (j === i ? { ...x, ...t } : x)));
+  const ejemplo = valorDepreciado(1_000_000, lista, "2026-01-01", "2026-07-01");
+
+  async function guardar(evento: FormEvent<HTMLFormElement>) {
+    evento.preventDefault();
+    setGuardando(true);
+    setError(null);
+    try {
+      await guardarTramos(lista);
+      alGuardado();
+      alCerrar();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "No se pudo guardar.");
+    } finally {
+      setGuardando(false);
+    }
+  }
+
+  return (
+    <Dialogo abierto alCerrar={alCerrar} titulo="Depreciación interna"
+      descripcion="Es de gestión, no tributaria: sirve para saber cuánto vale hoy lo que tiene la empresa. Entre un tramo y el siguiente baja en proporción; después del último queda fija. El valor de compra no cambia.">
+      <form onSubmit={guardar}>
+        <Campos>
+          {lista.map((t, i) => (
+            <Ancho key={i}>
+              <div className="grid grid-cols-[1fr_1fr_auto] items-end gap-3">
+                <CampoNumero etiqueta={`A los (meses)`} valor={t.meses} min={1} alCambiar={(v) => cambiar(i, { meses: v })} />
+                <CampoNumero etiqueta="Pierde el" sufijo="%" valor={t.porcentaje} min={0} max={100} alCambiar={(v) => cambiar(i, { porcentaje: v })} />
+                {puedeEditar && lista.length > 1 && (
+                  <button type="button" onClick={() => setLista((l) => l.filter((_, j) => j !== i))} className="pb-2 text-sm font-semibold text-peligro hover:underline">Quitar</button>
+                )}
+              </div>
+            </Ancho>
+          ))}
+          {puedeEditar && (
+            <Ancho>
+              <button type="button" onClick={() => setLista((l) => [...l, { meses: (l.at(-1)?.meses ?? 0) + 12, porcentaje: Math.min(100, (l.at(-1)?.porcentaje ?? 0) + 20) }])}
+                className="text-sm font-semibold text-cyan-deep hover:underline">+ Agregar tramo</button>
+            </Ancho>
+          )}
+          <Ancho><p className="text-sm text-ink-soft">Ejemplo: un activo de {formatearPesos(1_000_000)} comprado hace 6 meses vale hoy {formatearPesos(ejemplo)}.</p></Ancho>
+        </Campos>
+        {puedeEditar
+          ? <Pie error={error} guardando={guardando} alCancelar={alCerrar} textoGuardar="Guardar tramos" />
+          : <div className="border-t border-mist px-6 py-4 text-sm text-ink-soft">Solo Control de Gestión cambia los tramos.</div>}
       </form>
     </Dialogo>
   );

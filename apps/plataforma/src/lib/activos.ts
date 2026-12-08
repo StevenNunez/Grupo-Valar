@@ -2,6 +2,7 @@
 
 import { supabase } from "./supabase";
 import { traerTodo } from "./paginar";
+import { TRAMOS_DE_FABRICA, validarTramos, type Tramo } from "./depreciacion";
 
 /**
  * Los activos de la empresa (0096, 0109).
@@ -65,6 +66,30 @@ export type ActivoFila = {
   valorDe: "valar" | "pagnol" | "compra" | null;
   fecha: string | null;
   observaciones: string;
+  /** Cómo llegó a la lista: manual, orden de compra, contado, rendición, caja chica, tarjeta o Pagnol. */
+  origenRegistro: OrigenRegistro;
+  /** Depreciación interna (0148): solo de los propios con valor. */
+  porcentajeDepreciado: number | null;
+  valorActual: number | null;
+  /** Dónde está físicamente y quién lo tiene, según Pagnol. */
+  ubicacionPagnol: string | null;
+  responsablePagnol: string | null;
+  documento: string | null;
+  ordenNumero: string | null;
+  compraId: string | null;
+};
+
+export type OrigenRegistro = "manual" | "orden_compra" | "contado" | "rendicion" | "caja_chica" | "tarjeta" | "integracion" | "pagnol";
+
+export const origenesRegistro: Record<OrigenRegistro, string> = {
+  manual: "Ingreso manual",
+  orden_compra: "Orden de compra",
+  contado: "Compra al contado",
+  rendicion: "Rendición",
+  caja_chica: "Caja chica",
+  tarjeta: "Tarjeta de crédito",
+  integracion: "Otra integración",
+  pagnol: "Creado en Pagnol",
 };
 
 /** Una fila de `activos_vista`. */
@@ -86,6 +111,14 @@ type FilaVista = {
   valor_de: "valar" | "pagnol" | "compra" | null;
   fecha: string | null;
   observaciones: string;
+  origen_registro: OrigenRegistro;
+  porcentaje_depreciado: number | string | null;
+  valor_actual: number | string | null;
+  ubicacion_pagnol: string | null;
+  responsable_pagnol: string | null;
+  documento: string | null;
+  orden_numero: string | null;
+  compra_id: string | null;
 };
 
 const aFila = (r: FilaVista): ActivoFila => ({
@@ -106,6 +139,14 @@ const aFila = (r: FilaVista): ActivoFila => ({
   valorDe: r.valor_de,
   fecha: r.fecha,
   observaciones: r.observaciones ?? "",
+  origenRegistro: r.origen_registro ?? "pagnol",
+  porcentajeDepreciado: r.porcentaje_depreciado == null ? null : Number(r.porcentaje_depreciado),
+  valorActual: r.valor_actual == null ? null : Number(r.valor_actual),
+  ubicacionPagnol: r.ubicacion_pagnol,
+  responsablePagnol: r.responsable_pagnol,
+  documento: r.documento,
+  ordenNumero: r.orden_numero,
+  compraId: r.compra_id,
 });
 
 export const SIN_IDENTIFICAR = "sin_identificar";
@@ -117,6 +158,8 @@ export type FiltrosActivos = {
   donde: string;
   /** `todos`, `sin_identificar` (sin contrato de origen) o el id de un contrato. */
   origen: string;
+  /** `todos` o un origen de registro. */
+  registro?: string;
 };
 
 /** Saca lo que rompería la sintaxis de `.or()` de PostgREST. */
@@ -127,9 +170,10 @@ function consulta(f: FiltrosActivos) {
   if (f.propiedad !== "todos") q = q.eq("propiedad", f.propiedad);
   if (f.donde !== "todos") q = q.eq("lugar", f.donde);
   if (f.origen !== "todos") q = f.origen === SIN_IDENTIFICAR ? q.is("origen", null) : q.eq("origen", f.origen);
+  if (f.registro && f.registro !== "todos") q = q.eq("origen_registro", f.registro);
   const texto = limpiarBusqueda(f.texto);
   if (texto) {
-    q = q.or(["codigo", "nombre", "observaciones", "origen", "contrato_ubicacion"].map((c) => `${c}.ilike.*${texto}*`).join(","));
+    q = q.or(["codigo", "nombre", "observaciones", "origen", "contrato_ubicacion", "ubicacion_pagnol", "documento", "orden_numero"].map((c) => `${c}.ilike.*${texto}*`).join(","));
   }
   // Lo más reciente primero; el desempate por clave mantiene estable el orden entre páginas.
   return q.order("fecha", { ascending: false, nullsFirst: false }).order("clave");
@@ -150,7 +194,7 @@ export async function cargarTodosLosActivos(f: FiltrosActivos): Promise<ActivoFi
 
 function mensajeDeVista(mensaje: string): string {
   return /activos_vista|resumen_activos/.test(mensaje) && /exist|schema cache/i.test(mensaje)
-    ? "Falta aplicar la migración 0109 en la base."
+    ? "Falta aplicar la migración 0148 en la base."
     : mensaje;
 }
 
@@ -160,6 +204,10 @@ export type ResumenActivos = {
   arrendados: number;
   delCliente: number;
   patrimonio: number;
+  /** El valor de compra menos la depreciación interna, a hoy. */
+  valorActual: number;
+  tramos: Tramo[];
+  porRegistro: Partial<Record<OrigenRegistro, number>>;
   conValor: number;
   sinValor: number;
   costoArriendos: number;
@@ -167,8 +215,8 @@ export type ResumenActivos = {
   /** La última vez que se puso al día con Pagnol (de un aviso o de un «Actualizar»). */
   ultimaSync: string | null;
   completaSync: string | null;
-  lugares: { id: string; cantidad: number; valor: number }[];
-  origenes: { id: string; cantidad: number; valor: number; enOficina: number; enSuContrato: number; enOtro: number; sinUbicar: number }[];
+  lugares: { id: string; cantidad: number; valor: number; valorActual: number }[];
+  origenes: { id: string; cantidad: number; valor: number; valorActual: number; enOficina: number; enSuContrato: number; enOtro: number; sinUbicar: number }[];
 };
 
 type ResumenCrudo = {
@@ -177,14 +225,17 @@ type ResumenCrudo = {
   arrendados: number;
   del_cliente: number;
   patrimonio: number | string;
+  valor_actual: number | string;
+  tramos: Tramo[] | null;
+  por_registro: Partial<Record<OrigenRegistro, number>> | null;
   con_valor: number;
   sin_valor: number;
   costo_arriendos: number | string;
   por_identificar: number;
   ultima_sync: string | null;
   completa_sync: string | null;
-  lugares: { id: string; cantidad: number; valor: number | string }[];
-  origenes: { id: string; cantidad: number; valor: number | string; en_oficina: number; en_su_contrato: number; en_otro: number; sin_ubicar: number }[];
+  lugares: { id: string; cantidad: number; valor: number | string; valor_actual: number | string }[];
+  origenes: { id: string; cantidad: number; valor: number | string; valor_actual: number | string; en_oficina: number; en_su_contrato: number; en_otro: number; sin_ubicar: number }[];
 };
 
 /** Las cifras de arriba: calculadas en la base sobre todos los activos, sin traerlos. */
@@ -198,17 +249,21 @@ export async function cargarResumenActivos(): Promise<ResumenActivos> {
     arrendados: r.arrendados,
     delCliente: r.del_cliente,
     patrimonio: Number(r.patrimonio),
+    valorActual: Number(r.valor_actual ?? 0),
+    tramos: r.tramos ?? TRAMOS_DE_FABRICA,
+    porRegistro: r.por_registro ?? {},
     conValor: r.con_valor,
     sinValor: r.sin_valor,
     costoArriendos: Number(r.costo_arriendos),
     porIdentificar: r.por_identificar,
     ultimaSync: r.ultima_sync,
     completaSync: r.completa_sync,
-    lugares: r.lugares.map((l) => ({ id: l.id, cantidad: l.cantidad, valor: Number(l.valor) })),
+    lugares: r.lugares.map((l) => ({ id: l.id, cantidad: l.cantidad, valor: Number(l.valor), valorActual: Number(l.valor_actual ?? 0) })),
     origenes: r.origenes.map((o) => ({
       id: o.id,
       cantidad: o.cantidad,
       valor: Number(o.valor),
+      valorActual: Number(o.valor_actual ?? 0),
       enOficina: o.en_oficina,
       enSuContrato: o.en_su_contrato,
       enOtro: o.en_otro,
@@ -286,3 +341,86 @@ export async function guardarActivos(filas: ActivoFila[], c: CambiosDeActivo) {
 
 /** ¿Suma al patrimonio? Los propios que no están dados de baja ni extraviados. */
 export const sumaAlPatrimonio = (f: ActivoFila) => f.propiedad === "propio" && f.estado !== "de_baja" && f.estado !== "extraviado";
+
+/* ── Depreciación interna (0148) ──────────────────────────────────────────── */
+
+/** Guarda los tramos de la empresa. Valida antes: el porcentaje tiene que subir con los meses. */
+export async function guardarTramos(tramos: Tramo[]) {
+  const problema = validarTramos(tramos);
+  if (problema) throw new Error(problema);
+  const orden = [...tramos].sort((a, b) => a.meses - b.meses);
+  const { data: sesion } = await supabase.rpc("empresa_actual");
+  const { error } = await supabase.from("activos_depreciacion").upsert({ empresa_id: sesion as string, tramos: orden }, { onConflict: "empresa_id" });
+  if (error) throw new Error(error.message);
+}
+
+/* ── Marcar como activo lo que ya se compró ───────────────────────────────── */
+
+export type LineaDeCompra = {
+  id: string;
+  contratoId: string;
+  fecha: string | null;
+  tercero: string;
+  detalle: string;
+  neto: number;
+  esActivo: boolean;
+  reembolsable: boolean;
+};
+
+/** Busca líneas de costo por detalle o proveedor (las 30 más recientes que coinciden). */
+export async function buscarLineasDeCompra(texto: string, contrato: string): Promise<LineaDeCompra[]> {
+  const t = limpiarBusqueda(texto);
+  let q = supabase.from("costos_unificados").select("id, contrato_id, fecha, tercero, detalle, neto, es_activo, tipo");
+  if (t) q = q.or(`detalle.ilike.*${t}*,tercero.ilike.*${t}*`);
+  if (contrato !== "todos") q = q.eq("contrato_id", contrato);
+  const { data, error } = await q.order("fecha", { ascending: false, nullsFirst: false }).limit(30);
+  if (error) throw new Error(error.message);
+  return (data ?? []).map((r) => ({
+    id: String(r.id),
+    contratoId: r.contrato_id as string,
+    fecha: r.fecha as string | null,
+    tercero: (r.tercero as string) ?? "",
+    detalle: (r.detalle as string) ?? "",
+    neto: Number(r.neto ?? 0),
+    esActivo: Boolean(r.es_activo),
+    reembolsable: r.tipo === "reembolsable",
+  }));
+}
+
+/** Marca o desmarca una línea ya comprada como activo. El gasto del contrato no se mueve (0099). */
+export async function marcarLineaActivo(lineaId: string, activo: boolean) {
+  const { error } = await supabase.rpc("marcar_linea_activo", { p_linea: lineaId, p_activo: activo });
+  if (error) throw new Error(error.message);
+}
+
+/* ── Ingreso manual: se crea en Pagnol y Valar guarda la valorización ─────── */
+
+export type ActivoManual = {
+  nombre: string;
+  codigo: string;
+  valor: number;
+  fecha: string;
+  propiedad: Propiedad;
+  origen: string | null;
+  ubicacion: Ubicacion;
+  contratoUbicacion: string | null;
+  observaciones: string;
+};
+
+export type ResultadoActivoManual = { ok: true; codigo: string } | { ok: false; error: string };
+
+export async function crearActivoManual(a: ActivoManual): Promise<ResultadoActivoManual> {
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  if (!token) return { ok: false, error: "La sesión expiró. Vuelve a ingresar." };
+  try {
+    const r = await fetch("/api/pagnol/activos/nuevo/", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(a),
+    });
+    return (await r.json()) as ResultadoActivoManual;
+  } catch {
+    return { ok: false, error: "No se pudo conectar con la plataforma para crear el activo." };
+  }
+}

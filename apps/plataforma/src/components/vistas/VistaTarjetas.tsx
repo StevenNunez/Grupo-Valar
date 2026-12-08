@@ -1,0 +1,368 @@
+"use client";
+
+import { useEffect, useState, type FormEvent } from "react";
+import { Chip } from "../ui/Chip";
+import { Boton } from "../ui/Boton";
+import { Buscador } from "../ui/Buscador";
+import { Ancho, CampoDinero, CampoFecha, CampoMes, CampoNumero, CampoTexto, Campos, Dialogo, Pie, useFormulario } from "../ui/Formulario";
+import { Tabla } from "../ui/Tabla";
+import { Contenido, Encabezado, Resumen } from "../ui/Vista";
+import { FormularioCompra } from "../formularios/FormularioCompra";
+import { useConsulta } from "@/lib/consulta";
+import { mensajeParaPersona } from "@/lib/errores";
+import { formatearFecha, formatearMonto, formatearPesos } from "@/lib/formato";
+import { cargarProveedores, type Proveedor } from "@/lib/abastecimiento";
+import { cargarCampos, type CampoContrato } from "@/lib/campos";
+import { cargarCategorias, type Categoria } from "@/lib/categorias";
+import { cargarContratosBreve, esOficina, type ContratoBreve } from "@/lib/contratos";
+import { cargarCompras, type Compra } from "@/lib/egresos";
+import { usePuede } from "@/lib/sesion";
+import { useRetardado } from "@/lib/lista-servidor";
+import { hoyLocal } from "@/lib/depreciacion";
+import {
+  asignarTarjeta, buscarComprasSinTarjeta, cargarComprasDeTarjeta, cargarPagosTarjeta, cargarTarjetas, guardarTarjeta,
+  quitarPagoTarjeta, registrarPagoTarjeta, revisarCompra,
+  type CompraConTarjeta, type DatosTarjeta, type PagoTarjeta, type Tarjeta,
+} from "@/lib/tarjetas";
+
+/**
+ * Pagos → Tarjeta de crédito (0147).
+ *
+ * Cada compra con la tarjeta es costo de su contrato en su mes y nace pagada.
+ * Pagar el estado de cuenta no es costo: solo libera cupo. La persona encargada
+ * revisa cada compra (comprobante y centro de costo) y deja anotado el pago al banco.
+ */
+
+type Datos = { tarjetas: Tarjeta[]; contratos: ContratoBreve[] };
+
+async function cargar(): Promise<Datos> {
+  const [tarjetas, contratos] = await Promise.all([cargarTarjetas(), cargarContratosBreve({ conOficina: true })]);
+  return { tarjetas, contratos };
+}
+
+export function VistaTarjetas() {
+  const { estado, recargar } = useConsulta<Datos>(cargar);
+  const puedeMarcar = usePuede("pagos.marcar");
+  const [editando, setEditando] = useState<Tarjeta | "nueva" | null>(null);
+  const [elegida, setElegida] = useState<string | null>(null);
+
+  return (
+    <>
+      <Encabezado
+        titulo="Tarjeta de crédito"
+        descripcion="Lo que se compra con la tarjeta de la empresa es costo del contrato (u Oficina Central) en su mes y nace pagado. Pagar el estado de cuenta no es costo: solo libera cupo. La persona encargada revisa cada compra."
+        acciones={puedeMarcar && <Boton onClick={() => setEditando("nueva")}>Nueva tarjeta</Boton>}
+      />
+      <Contenido consulta={estado}>
+        {(d) => {
+          if (d.tarjetas.length === 0) {
+            return <p className="rounded-2xl border border-mist-deep bg-white px-6 py-14 text-center text-sm text-ink-soft">Todavía no hay tarjetas registradas.{puedeMarcar && " Agrega la de la empresa con «Nueva tarjeta»."}</p>;
+          }
+          const tarjeta = d.tarjetas.find((t) => t.id === elegida) ?? d.tarjetas[0];
+          return (
+            <>
+              {d.tarjetas.length > 1 && (
+                <div className="mb-4 flex flex-wrap gap-2">
+                  {d.tarjetas.map((t) => (
+                    <button key={t.id} type="button" onClick={() => setElegida(t.id)} aria-pressed={t.id === tarjeta.id}
+                      className={`rounded-full px-4 py-1.5 text-sm font-semibold ${t.id === tarjeta.id ? "bg-ink text-white" : "border border-mist-deep text-ink-soft hover:text-ink"}`}>
+                      {t.nombre}{t.ultimosDigitos ? ` ·${t.ultimosDigitos}` : ""}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <DetalleTarjeta key={tarjeta.id} tarjeta={tarjeta} contratos={d.contratos} alCambiar={recargar}
+                alEditar={puedeMarcar ? () => setEditando(tarjeta) : undefined} />
+            </>
+          );
+        }}
+      </Contenido>
+      {editando && (
+        <FormularioTarjeta tarjeta={editando === "nueva" ? null : editando} alCerrar={() => setEditando(null)} alGuardado={recargar} />
+      )}
+    </>
+  );
+}
+
+function DetalleTarjeta({ tarjeta: t, contratos, alCambiar, alEditar }: {
+  tarjeta: Tarjeta;
+  contratos: ContratoBreve[];
+  alCambiar: () => void;
+  alEditar?: () => void;
+}) {
+  const puedeMarcar = usePuede("pagos.marcar");
+  const [version, setVersion] = useState(0);
+  const [compras, setCompras] = useState<CompraConTarjeta[] | null>(null);
+  const [pagos, setPagos] = useState<PagoTarjeta[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [registrando, setRegistrando] = useState(false);
+  const [asignando, setAsignando] = useState(false);
+  const [pagando, setPagando] = useState(false);
+  const [soloPorRevisar, setSoloPorRevisar] = useState(false);
+  const nombre = new Map(contratos.map((c) => [c.id as string, esOficina(c.id) ? "Oficina Central" : c.nombreCorto || c.id]));
+
+  useEffect(() => {
+    let vigente = true;
+    Promise.all([cargarComprasDeTarjeta(t.id), cargarPagosTarjeta(t.id)])
+      .then(([c, p]) => { if (vigente) { setCompras(c); setPagos(p); } })
+      .catch((e: unknown) => { if (vigente) setError(mensajeParaPersona(e, "tarjeta de crédito")); });
+    return () => { vigente = false; };
+  }, [t.id, version]);
+
+  const refrescar = () => { setVersion((v) => v + 1); alCambiar(); };
+  async function hacer(accion: () => Promise<void>) {
+    setError(null);
+    try { await accion(); refrescar(); } catch (e) { setError(mensajeParaPersona(e, "tarjeta de crédito")); }
+  }
+
+  const usoPct = t.cupo > 0 ? Math.min(100, Math.round((t.usado / t.cupo) * 100)) : 0;
+  const lista = (compras ?? []).filter((c) => !soloPorRevisar || !c.revisadaEn);
+
+  return (
+    <>
+      <Resumen datos={[
+        { etiqueta: "Cupo disponible", valor: formatearMonto(t.disponible), nota: `de ${formatearMonto(t.cupo)} · usado ${usoPct} %`, acento: t.disponible < t.cupo * 0.1 ? "aviso" : "bueno" },
+        { etiqueta: "Usado (por pagar al banco)", valor: formatearMonto(t.usado), nota: `Comprado ${formatearMonto(t.comprado)} − pagado ${formatearMonto(t.pagado)}` },
+        { etiqueta: "Por revisar", valor: String(t.porRevisar), nota: t.porRevisar ? `Las revisa ${t.encargado}` : "Todo revisado", acento: t.porRevisar ? "aviso" : "bueno" },
+        { etiqueta: "Sin comprobante", valor: String(t.sinComprobante), nota: t.sinComprobante ? "Compras sin N° de documento" : "Todas con documento", acento: t.sinComprobante ? "aviso" : "bueno" },
+      ]} />
+
+      <div className="mb-4 flex flex-wrap items-center gap-3 text-sm text-ink-soft">
+        <span><strong className="text-ink">{t.nombre}</strong>{t.banco ? ` · ${t.banco}` : ""}{t.ultimosDigitos ? ` · termina en ${t.ultimosDigitos}` : ""} · encargado: {t.encargado}{t.diaCierre ? ` · cierra el día ${t.diaCierre}` : ""}</span>
+        {alEditar && <button type="button" onClick={alEditar} className="font-semibold text-cyan-deep hover:underline">Editar tarjeta</button>}
+      </div>
+      {error && <p role="alert" className="mb-4 rounded-xl bg-peligro-suave px-4 py-3 text-sm text-peligro">{error}</p>}
+
+      <section className="mb-6 rounded-2xl border border-mist-deep bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-mist px-6 py-4">
+          <div>
+            <h2 className="font-display text-lg font-semibold text-ink">Compras con la tarjeta</h2>
+            <p className="mt-1 text-sm text-ink-soft">Cada una es costo de su contrato en su mes. Montos con IVA (lo que cobra el banco).</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="mr-2 inline-flex items-center gap-2 text-sm text-ink-soft">
+              <input type="checkbox" checked={soloPorRevisar} onChange={() => setSoloPorRevisar((v) => !v)} className="h-4 w-4 accent-cyan" /> Solo por revisar
+            </label>
+            {puedeMarcar && <>
+              <Boton onClick={() => setRegistrando(true)}>Registrar compra</Boton>
+              <button type="button" onClick={() => setAsignando(true)} className="rounded-full border border-mist-deep px-4 py-2 text-sm font-semibold text-ink hover:border-ink">Pasar una compra ya cargada</button>
+            </>}
+          </div>
+        </div>
+        {compras === null ? <p className="px-6 py-10 text-center text-sm text-ink-soft">Cargando…</p> : (
+          <Tabla filas={lista} claveDe={(c) => c.id} vacio={soloPorRevisar ? "No queda nada por revisar." : "Todavía no hay compras con esta tarjeta."} columnas={[
+            { clave: "f", titulo: "Fecha", celda: (c) => formatearFecha(c.fecha) },
+            { clave: "d", titulo: "Compra", encabezado: true, celda: (c) => <span>{c.proveedor || "—"}<span className="block text-xs text-ink-soft">{c.detalle || c.id}{c.documento ? ` · doc. ${c.documento}` : ""}</span></span> },
+            { clave: "c", titulo: "Centro de costo", celda: (c) => nombre.get(c.contratoId) ?? c.contratoId },
+            { clave: "u", titulo: "La usó", celda: (c) => c.usadaPor ?? <span className="text-ink-soft">—</span> },
+            { clave: "t", titulo: "Total", derecha: true, celda: (c) => formatearPesos(c.total) },
+            {
+              clave: "r", titulo: "Revisión",
+              celda: (c) => (
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  {c.revisadaEn ? <Chip tono="bueno">Revisada</Chip> : <Chip tono="aviso">Por revisar</Chip>}
+                  {!c.documento && <Chip tono="critico">Sin comprobante</Chip>}
+                  {puedeMarcar && (
+                    <button type="button" onClick={() => void hacer(() => revisarCompra(c.id, !c.revisadaEn))} className="text-xs font-semibold text-cyan-deep hover:underline">
+                      {c.revisadaEn ? "Reabrir" : "Dar por revisada"}
+                    </button>
+                  )}
+                  {puedeMarcar && !c.revisadaEn && (
+                    <button type="button" onClick={() => void hacer(() => asignarTarjeta(c.id, null, ""))} className="text-xs font-semibold text-ink-soft hover:text-ink hover:underline">
+                      Sacar de la tarjeta
+                    </button>
+                  )}
+                </span>
+              ),
+            },
+          ]} />
+        )}
+      </section>
+
+      <section className="rounded-2xl border border-mist-deep bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-mist px-6 py-4">
+          <div>
+            <h2 className="font-display text-lg font-semibold text-ink">Pagos del estado de cuenta</h2>
+            <p className="mt-1 text-sm text-ink-soft">Lo que se le paga al banco cada mes. No es costo: el costo son las compras.{t.ultimoPago ? ` Último pago: ${formatearFecha(t.ultimoPago)}.` : ""}</p>
+          </div>
+          {puedeMarcar && <Boton onClick={() => setPagando(true)}>Anotar pago</Boton>}
+        </div>
+        {pagos === null ? <p className="px-6 py-10 text-center text-sm text-ink-soft">Cargando…</p> : (
+          <Tabla filas={pagos} claveDe={(p) => p.id} vacio="Todavía no se anota ningún pago." columnas={[
+            { clave: "f", titulo: "Fecha", celda: (p) => formatearFecha(p.fecha) },
+            { clave: "p", titulo: "Estado de cuenta", celda: (p) => p.periodo ?? "—" },
+            { clave: "r", titulo: "Referencia", celda: (p) => p.referencia ?? "—" },
+            { clave: "m", titulo: "Monto", derecha: true, celda: (p) => formatearPesos(p.monto) },
+            ...(puedeMarcar ? [{ clave: "x", titulo: "", celda: (p: PagoTarjeta) => <button type="button" onClick={() => void hacer(() => quitarPagoTarjeta(p.id))} className="text-xs font-semibold text-peligro hover:underline">Quitar</button> }] : []),
+          ]} />
+        )}
+      </section>
+
+      {registrando && <CompraNueva tarjeta={t} alCerrar={() => setRegistrando(false)} alGuardado={refrescar} />}
+      {asignando && <PasarCompra tarjeta={t} nombre={nombre} alCerrar={() => setAsignando(false)} alGuardado={refrescar} />}
+      {pagando && <FormularioPago tarjeta={t} alCerrar={() => setPagando(false)} alGuardado={refrescar} />}
+    </>
+  );
+}
+
+/* ── La tarjeta ───────────────────────────────────────────────────────────── */
+
+function FormularioTarjeta({ tarjeta, alCerrar, alGuardado }: { tarjeta: Tarjeta | null; alCerrar: () => void; alGuardado: () => void }) {
+  const f = useFormulario<DatosTarjeta>({
+    nombre: tarjeta?.nombre ?? "Tarjeta empresa", banco: tarjeta?.banco ?? "", ultimosDigitos: tarjeta?.ultimosDigitos ?? "",
+    encargado: tarjeta?.encargado ?? "", cupo: tarjeta?.cupo ?? 8_000_000, diaCierre: tarjeta?.diaCierre ?? 0, observaciones: tarjeta?.observaciones ?? "",
+  });
+  function guardar(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!f.datos.encargado.trim()) return f.marcarCampo("encargado", "Indica quién está a cargo.");
+    if (!(f.datos.cupo > 0)) return f.marcarCampo("cupo", "Indica el cupo.");
+    void f.enviar(() => guardarTarjeta(tarjeta?.id ?? null, f.datos), () => { alGuardado(); alCerrar(); });
+  }
+  return (
+    <Dialogo abierto alCerrar={alCerrar} titulo={tarjeta ? "Editar tarjeta" : "Nueva tarjeta"}
+      descripcion="Nunca el número completo: basta con los 4 últimos dígitos para reconocerla.">
+      <form onSubmit={guardar}>
+        <Campos>
+          <CampoTexto etiqueta="Nombre" {...f.campo("nombre")} requerido />
+          <CampoTexto etiqueta="Banco" {...f.campo("banco")} />
+          <CampoTexto etiqueta="Últimos 4 dígitos" {...f.campo("ultimosDigitos")} />
+          <CampoTexto etiqueta="Encargado" {...f.campo("encargado")} requerido ayuda="Revisa las compras de todos y paga el estado de cuenta." />
+          <CampoDinero etiqueta="Cupo" {...f.campo("cupo")} />
+          <CampoNumero etiqueta="Día de cierre" min={0} max={31} {...f.campo("diaCierre")} ayuda="El día en que el banco cierra el estado de cuenta. 0 si no se sabe." />
+          <Ancho><CampoTexto etiqueta="Observaciones" {...f.campo("observaciones")} /></Ancho>
+        </Campos>
+        <Pie error={f.error} guardando={f.guardando} alCancelar={alCerrar} />
+      </form>
+    </Dialogo>
+  );
+}
+
+/* ── Registrar una compra: el formulario de Egresos, y queda en la tarjeta ── */
+
+type Apoyo = { compras: Compra[]; contratos: ContratoBreve[]; campos: CampoContrato[]; proveedores: Proveedor[]; categorias: Categoria[] };
+
+async function cargarApoyo(): Promise<Apoyo> {
+  const [compras, contratos, campos, proveedores, categorias] = await Promise.all([
+    cargarCompras(), cargarContratosBreve(), cargarCampos(), cargarProveedores(), cargarCategorias(),
+  ]);
+  return { compras: compras.filter((c) => !esOficina(c.contratoId)), contratos, campos, proveedores, categorias };
+}
+
+function CompraNueva({ tarjeta, alCerrar, alGuardado }: { tarjeta: Tarjeta; alCerrar: () => void; alGuardado: () => void }) {
+  const { estado } = useConsulta<Apoyo>(cargarApoyo);
+  const [quien, setQuien] = useState<string | null>(null);
+  const [nombreQuien, setNombreQuien] = useState(tarjeta.encargado);
+  const [error, setError] = useState<string | null>(null);
+
+  if (quien === null) {
+    return (
+      <Dialogo abierto alCerrar={alCerrar} titulo="Compra con la tarjeta" descripcion="Primero, quién usó la tarjeta. Después se llena la compra como cualquier gasto: contrato, categoría, documento y líneas (una línea puede ser «Activo»).">
+        <form onSubmit={(e) => { e.preventDefault(); if (nombreQuien.trim()) setQuien(nombreQuien.trim()); }}>
+          <Campos><Ancho><CampoTexto etiqueta="La usó" valor={nombreQuien} alCambiar={setNombreQuien} requerido /></Ancho></Campos>
+          <Pie error={null} guardando={false} alCancelar={alCerrar} textoGuardar="Seguir" />
+        </form>
+      </Dialogo>
+    );
+  }
+  if (estado.estado !== "listo" || error) {
+    return (
+      <Dialogo abierto alCerrar={alCerrar} titulo="Compra con la tarjeta">
+        <p className={`px-6 py-8 text-sm ${error ? "text-peligro" : "text-ink-soft"}`}>{error ?? (estado.estado === "error" ? estado.mensaje : "Cargando…")}</p>
+      </Dialogo>
+    );
+  }
+  const d = estado.datos;
+  return (
+    <FormularioCompra compra={null} compras={d.compras} contratos={d.contratos} campos={d.campos}
+      proveedores={d.proveedores} categorias={d.categorias} alCerrar={() => { if (!error) alCerrar(); }}
+      alGuardado={(codigo) => {
+        if (!codigo) return alGuardado();
+        asignarTarjeta(codigo, tarjeta.id, quien)
+          .then(alGuardado)
+          .catch((e: unknown) => setError(`La compra ${codigo} quedó guardada, pero no en la tarjeta: ${mensajeParaPersona(e, "tarjeta")} Pásala con «Pasar una compra ya cargada».`));
+      }} />
+  );
+}
+
+/* ── Pasar a la tarjeta una compra ya cargada en Egresos ──────────────────── */
+
+function PasarCompra({ tarjeta, nombre, alCerrar, alGuardado }: { tarjeta: Tarjeta; nombre: Map<string, string>; alCerrar: () => void; alGuardado: () => void }) {
+  const [texto, setTexto] = useState("");
+  const buscado = useRetardado(texto);
+  const [lista, setLista] = useState<CompraConTarjeta[] | null>(null);
+  const [quien, setQuien] = useState(tarjeta.encargado);
+  const [error, setError] = useState<string | null>(null);
+  const [pasadas, setPasadas] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    let vigente = true;
+    buscarComprasSinTarjeta(buscado)
+      .then((l) => { if (vigente) { setLista(l); setError(null); } })
+      .catch((e: unknown) => { if (vigente) setError(mensajeParaPersona(e, "tarjeta")); });
+    return () => { vigente = false; };
+  }, [buscado]);
+
+  async function pasar(c: CompraConTarjeta) {
+    setError(null);
+    try {
+      await asignarTarjeta(c.id, tarjeta.id, quien);
+      setPasadas((s) => new Set(s).add(c.id));
+      alGuardado();
+    } catch (e) {
+      setError(mensajeParaPersona(e, "tarjeta"));
+    }
+  }
+
+  return (
+    <Dialogo abierto alCerrar={alCerrar} ancho="max-w-4xl" titulo="Pasar una compra a la tarjeta"
+      descripcion="Compras al contado ya cargadas (sin orden de compra y sin pagos anotados). Al pasarlas quedan pagadas con la tarjeta el día de la compra.">
+      <div className="px-6 py-4">
+        <div className="mb-3 grid gap-3 sm:grid-cols-[1fr_16rem]">
+          <Buscador valor={texto} alCambiar={setTexto} etiqueta="Buscar compras" placeholder="Buscar por proveedor, detalle o documento…" />
+          <label className="text-xs text-ink-soft">La usó
+            <input value={quien} onChange={(e) => setQuien(e.target.value)} className="mt-1 block w-full rounded-lg border border-mist-deep px-3 py-2 text-sm text-ink" />
+          </label>
+        </div>
+        {error && <p role="alert" className="mb-3 rounded-xl bg-peligro-suave px-4 py-3 text-sm text-peligro">{error}</p>}
+        {lista === null ? <p className="py-8 text-center text-sm text-ink-soft">Buscando…</p> : (
+          <Tabla filas={lista} claveDe={(c) => c.id} vacio="Ninguna compra coincide." columnas={[
+            { clave: "f", titulo: "Fecha", celda: (c) => formatearFecha(c.fecha) },
+            { clave: "d", titulo: "Compra", encabezado: true, celda: (c) => <span>{c.proveedor || "—"}<span className="block text-xs text-ink-soft">{c.id}{c.documento ? ` · doc. ${c.documento}` : ""}</span></span> },
+            { clave: "c", titulo: "Centro de costo", celda: (c) => nombre.get(c.contratoId) ?? c.contratoId },
+            { clave: "t", titulo: "Total", derecha: true, celda: (c) => formatearPesos(c.total) },
+            { clave: "a", titulo: "", celda: (c) => pasadas.has(c.id) ? <Chip tono="bueno">En la tarjeta</Chip> : <button type="button" onClick={() => void pasar(c)} className="rounded-full border border-mist-deep px-3 py-1 text-xs font-semibold text-ink hover:border-ink">Pasar</button> },
+          ]} />
+        )}
+      </div>
+      <div className="flex justify-end border-t border-mist px-6 py-4">
+        <button type="button" onClick={alCerrar} className="rounded-full bg-ink px-5 py-2 text-sm font-semibold text-white">Listo</button>
+      </div>
+    </Dialogo>
+  );
+}
+
+/* ── Pago del estado de cuenta ────────────────────────────────────────────── */
+
+function FormularioPago({ tarjeta, alCerrar, alGuardado }: { tarjeta: Tarjeta; alCerrar: () => void; alGuardado: () => void }) {
+  const hoy = hoyLocal();
+  const f = useFormulario({ fecha: hoy, monto: tarjeta.usado, periodo: `${hoy.slice(0, 7)}-01`, referencia: "" });
+  function guardar(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!(f.datos.monto > 0)) return f.marcarCampo("monto", "Indica el monto.");
+    void f.enviar(() => registrarPagoTarjeta(tarjeta.id, { ...f.datos, periodo: f.datos.periodo.slice(0, 7) }), () => { alGuardado(); alCerrar(); });
+  }
+  return (
+    <Dialogo abierto alCerrar={alCerrar} titulo="Pago del estado de cuenta"
+      descripcion={`Lo que se le pagó al banco. Libera cupo; no es costo. Hoy se deben ${formatearPesos(tarjeta.usado)}.`}>
+      <form onSubmit={guardar}>
+        <Campos>
+          <CampoFecha etiqueta="Fecha del pago" {...f.campo("fecha")} />
+          <CampoDinero etiqueta="Monto pagado" {...f.campo("monto")} />
+          <CampoMes etiqueta="Estado de cuenta de" {...f.campo("periodo")} />
+          <CampoTexto etiqueta="Referencia" {...f.campo("referencia")} ayuda="N° de operación o comprobante del banco." />
+        </Campos>
+        <Pie error={f.error} guardando={f.guardando} alCancelar={alCerrar} textoGuardar="Anotar pago" />
+      </form>
+    </Dialogo>
+  );
+}

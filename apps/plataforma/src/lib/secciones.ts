@@ -196,6 +196,7 @@ export const seccionesAbastecimiento: Seccion[] = [
       { titulo: "Nóminas", href: `${RAIZ_ABASTECIMIENTO}/pagos/nominas/`, permiso: "pagos.ver" },
       { titulo: "Cuentas bancarias", href: `${RAIZ_ABASTECIMIENTO}/pagos/cuentas-bancarias/`, permiso: "pagos.ver" },
       { titulo: "Fondos por rendir", href: `${RAIZ_ABASTECIMIENTO}/pagos/fondos/`, permiso: "pagos.ver" },
+      { titulo: "Tarjeta de crédito", href: `${RAIZ_ABASTECIMIENTO}/pagos/tarjeta/`, permiso: "pagos.ver" },
     ],
   },
   /* Qué está arrendado, dónde y hasta cuándo (0135). Lo edita quien emite OC. */

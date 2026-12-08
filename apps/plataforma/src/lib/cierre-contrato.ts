@@ -12,6 +12,7 @@ import { cargarEgresosTerceros, cargarPersonal, cargarServicios, type CostoPerso
 import { boletasDeHonorarios, cuenta, filaInformeEgreso } from "./egresos-estado";
 import type { FilaInforme } from "@/components/InformeEgresosImprimible";
 import type { FiniquitoInforme, RegistroInforme } from "@/components/InformePersonalImprimible";
+import { cargarTodosLosActivos, type ActivoFila } from "./activos";
 
 /**
  * Cierre económico de un contrato.
@@ -109,12 +110,13 @@ export function reabrirContrato(id: string) {
 /* ── El informe de cierre: el detalle de cada parte ──────────────────────── */
 
 /** Las partes que se pueden sumar al informe; el resumen general va siempre. */
-export type ParteInforme = "edp" | "gastos" | "sueldos";
+export type ParteInforme = "edp" | "gastos" | "sueldos" | "activos";
 
 export const partesInforme: { id: ParteInforme; titulo: string; descripcion: string }[] = [
   { id: "edp", titulo: "Estados de pago", descripcion: "Cada EDP con su orden del mandante, su factura y si ya se cobró." },
   { id: "gastos", titulo: "Pago Proveedores", descripcion: "Compras, órdenes y servicios por tipo, categoría, proveedor y mes, con cada documento." },
   { id: "sueldos", titulo: "Sueldos", descripcion: "Costo de personal mes a mes, horas extra, otros haberes y finiquitos." },
+  { id: "activos", titulo: "Activos", descripcion: "Lo que se compró para el contrato: invertido, cuánto vale hoy y qué sigue en el contrato." },
 ];
 
 export type DetalleCierre = {
@@ -126,7 +128,20 @@ export type DetalleCierre = {
   gastosAnulados: number;
   personal: RegistroInforme[];
   finiquitos: FiniquitoInforme[];
+  /** Comprados para el contrato o que están en él (0148). */
+  activos: ActivoFila[];
 };
+
+/** Los activos del contrato: los comprados para él y los que están hoy en él, sin repetir. */
+async function activosDelContrato(contratoId: string): Promise<ActivoFila[]> {
+  const base = { texto: "", propiedad: "todos" as const, donde: "todos", origen: "todos" };
+  const [comprados, estan] = await Promise.all([
+    cargarTodosLosActivos({ ...base, origen: contratoId }),
+    cargarTodosLosActivos({ ...base, donde: contratoId }),
+  ]);
+  const unicos = new Map([...comprados, ...estan].map((a) => [a.clave, a]));
+  return [...unicos.values()].sort((a, b) => (a.fecha ?? "").localeCompare(b.fecha ?? ""));
+}
 
 /** Trae solo lo que piden las partes elegidas. Los finiquitos vienen con la ficha. */
 export async function cargarDetalleCierre(
@@ -135,12 +150,14 @@ export async function cargarDetalleCierre(
   finiquitos: Finiquito[],
 ): Promise<DetalleCierre> {
   const quiere = (p: ParteInforme) => partes.includes(p);
-  const [anexos, ciclos, egresos, servicios, personal] = await Promise.all([
+  const [anexos, ciclos, egresos, servicios, personal, activos] = await Promise.all([
     cargarAnexos().catch(() => [] as Anexo[]),
     quiere("edp") ? cargarCiclo() : Promise.resolve([] as Ciclo[]),
     quiere("gastos") ? cargarEgresosTerceros() : Promise.resolve([] as EgresoTercero[]),
     quiere("gastos") ? cargarServicios() : Promise.resolve([] as Servicio[]),
     quiere("sueldos") ? cargarPersonal() : Promise.resolve([] as CostoPersonal[]),
+    // Sin acceso a Activos (oficina_central.ver), la parte sale vacía en vez de romper el informe.
+    quiere("activos") ? activosDelContrato(contratoId).catch(() => [] as ActivoFila[]) : Promise.resolve([] as ActivoFila[]),
   ]);
 
   const delContrato = anexos.filter((a) => a.contratoId === contratoId);
@@ -167,5 +184,6 @@ export async function cargarDetalleCierre(
     finiquitos: finiquitos
       .filter((f) => f.contratoId === contratoId)
       .map((f) => ({ ...f, unidad: nombreUnidad(f.anexoId) })),
+    activos,
   };
 }

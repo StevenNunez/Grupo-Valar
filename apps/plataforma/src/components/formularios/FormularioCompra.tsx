@@ -147,7 +147,8 @@ export function FormularioCompra({
   /** Las categorías de costo, propias de cada contrato. */
   categorias: Categoria[];
   alCerrar: () => void;
-  alGuardado: () => void;
+  /** Recibe el código de la compra guardada. */
+  alGuardado: (codigo?: string) => void;
 }) {
   const f = useFormulario<Cabecera>(cabeceraDe(compra, contratos));
   const editando = compra !== null;
@@ -292,7 +293,7 @@ export function FormularioCompra({
       },
       () => {
         if (!editando) void respaldos.subirA(codigo);
-        alGuardado();
+        alGuardado(codigo);
         alCerrar();
       },
     );
