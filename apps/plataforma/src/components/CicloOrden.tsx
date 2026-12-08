@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useAvisoParecidos } from "./ui/AvisoParecidos";
 import { Chip } from "./ui/Chip";
 import { DialogoAdjuntos } from "./ui/Adjuntos";
 import { Ancho, CampoDinero, CampoFecha, CampoTexto, Campos, Confirmacion, Dialogo, Pie, ResumenIva, ivaDe, useFormulario } from "./ui/Formulario";
@@ -711,6 +712,8 @@ function FormFactura({ orden, ciclo, factura, sugerida, alVolver, alHecho }: { o
   // Una orden sin IVA (exámenes médicos, capacitación) llega facturada exenta.
   const [exento, setExento] = useState(factura ? factura.neto > 0 && factura.iva === 0 : sugerida ? sugerida.neto > 0 && sugerida.iva === 0 : orden.neto > 0 && orden.total === orden.neto);
   const netoLineas = netoDe(ciclo.lineas, cantidades);
+  /* Antes de guardar, si esta factura ya está cargada en otro lado (0151): solo avisa. */
+  const parecidos = useAvisoParecidos();
   const noLlegado = ciclo.lineas.reduce((t, l) => t + Math.max(0, (cantidades[l.id] ?? 0) - l.recibidaSinFacturar) * l.precioUnitario, 0);
 
   function cambiarCantidades(c: Record<string, number>) {
@@ -723,22 +726,27 @@ function FormFactura({ orden, ciclo, factura, sugerida, alVolver, alHecho }: { o
   }
 
   return (
+    <>
     <form onSubmit={(e) => {
       e.preventDefault();
       const r = lineasAEnviar(ciclo.lineas, cantidades, maximo);
       if (r.error) return f.setError(r.error);
+      const documento = [{
+        clave: "factura", proveedorId: orden.proveedorId, nombre: orden.proveedor, documento: f.datos.documento,
+        total: f.datos.neto + ivaDe(f.datos.neto, !exento), fecha: f.datos.fechaFactura,
+      }];
       if (factura) {
-        return f.enviar(() => corregirFacturaOC({
+        return void parecidos.revisarYGuardar(documento, factura.id, () => f.enviar(() => corregirFacturaOC({
           compraId: factura.id, documento: f.datos.documento,
           fechaFactura: f.datos.fechaFactura, vencimiento: f.datos.vencimiento || null,
           neto: f.datos.neto, iva: ivaDe(f.datos.neto, !exento), lineas: r.filas!,
-        }).then(() => undefined), alHecho);
+        }).then(() => undefined), alHecho));
       }
-      f.enviar(() => registrarFacturaOC({
+      void parecidos.revisarYGuardar(documento, null, () => f.enviar(() => registrarFacturaOC({
         ordenId: orden.id, contratoId: orden.contratoId, documento: f.datos.documento,
         fechaFactura: f.datos.fechaFactura, vencimiento: f.datos.vencimiento || null,
         neto: f.datos.neto, iva: ivaDe(f.datos.neto, !exento), lineas: r.filas!,
-      }).then(() => undefined), alHecho);
+      }).then(() => undefined), alHecho));
     }}>
       <Campos>
         <CampoTexto etiqueta="N° de factura" requerido {...f.campo("documento")} />
@@ -760,8 +768,10 @@ function FormFactura({ orden, ciclo, factura, sugerida, alVolver, alHecho }: { o
           valor={f.datos.neto} alCambiar={(v) => { setNetoTocado(true); f.setDatos((d) => ({ ...d, neto: v, iva: ivaDe(v) })); }} />
         <ResumenIva neto={f.datos.neto} afecto={!exento} alCambiarAfecto={(v) => setExento(!v)} />
       </Campos>
-      <Pie error={f.error} guardando={f.guardando} alCancelar={alVolver} textoGuardar={factura ? "Guardar cambios" : "Registrar factura"} />
+      <Pie error={f.error} guardando={f.guardando || parecidos.revisando} alCancelar={alVolver} textoGuardar={factura ? "Guardar cambios" : "Registrar factura"} />
     </form>
+    {parecidos.aviso}
+    </>
   );
 }
 

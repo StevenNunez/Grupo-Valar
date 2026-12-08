@@ -4,6 +4,7 @@ import { mensajeParaPersona } from "@/lib/errores";
 
 import { useFiltro } from "@/lib/vista-guardada";
 import { useMemo, useState } from "react";
+import { useAvisoParecidos } from "../ui/AvisoParecidos";
 import { Chip, type Tono } from "../ui/Chip";
 import { Boton as BotonBase } from "../ui/Boton";
 import {
@@ -1012,8 +1013,11 @@ function DialogoFactura({
     fechaFactura: hoy,
     vencimiento: sumarDias(hoy, plazo),
   });
+  /* Antes de guardar, si esta factura ya está cargada en otro lado (0151): solo avisa. */
+  const parecidos = useAvisoParecidos();
 
   return (
+    <>
     <Dialogo
       titulo="Registrar factura del proveedor"
       descripcion={`${linea.proveedor} · ${linea.ordenNumero ?? linea.contrato}. Con el número registrado, la línea pasa a ser pagable.`}
@@ -1023,7 +1027,11 @@ function DialogoFactura({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          f.enviar(async () => {
+          const documento = [{
+            clave: "factura", proveedorId: linea.proveedorId, nombre: linea.proveedor, documento: f.datos.documento,
+            total: linea.total, fecha: f.datos.fechaFactura,
+          }];
+          void parecidos.revisarYGuardar(documento, linea.compraId, () => f.enviar(async () => {
             await registrarFactura(linea.compraId!, {
               documento: f.datos.documento,
               fechaFactura: f.datos.fechaFactura,
@@ -1032,7 +1040,7 @@ function DialogoFactura({
           }, () => {
             alGuardado();
             alCerrar();
-          });
+          }));
         }}
       >
         <Campos>
@@ -1061,12 +1069,14 @@ function DialogoFactura({
 
         <Pie
           error={f.error}
-          guardando={f.guardando}
+          guardando={f.guardando || parecidos.revisando}
           alCancelar={alCerrar}
           textoGuardar="Registrar factura"
         />
       </form>
     </Dialogo>
+    {parecidos.aviso}
+    </>
   );
 }
 

@@ -37,6 +37,7 @@ import { retencionDe } from "@/lib/honorarios";
 import { CasillaHonorarios, ResumenHonorarios } from "../ui/Honorarios";
 import { agregarCuotas } from "@/lib/pagos";
 import { PagosHechos, type PagoHecho } from "./PagosHechos";
+import { useAvisoParecidos } from "../ui/AvisoParecidos";
 
 /**
  * Las categorías que puede llevar un gasto al contado: las de compras y,
@@ -178,6 +179,8 @@ export function FormularioCompra({
   const [errorPaso, setErrorPaso] = useState<string | null>(null);
   /* Repartir el costo entre contratos (0150): cada línea elige el suyo. */
   const [repartir, setRepartir] = useState(false);
+  /* Antes de guardar, si ya hay un gasto parecido (0151): solo avisa. */
+  const parecidos = useAvisoParecidos();
 
   /* Al editar se traen sus líneas. Una compra anterior a las líneas no tiene:
      se muestra como una sola, con su detalle, categoría, tipo y neto; al
@@ -279,7 +282,11 @@ export function FormularioCompra({
       return f.setError(`Los pagos hechos suman más que el total de la compra (${formatearPesos(neto + iva)}).`);
     }
 
-    f.enviar(
+    const documento = [{
+      clave: "documento", proveedorId: f.datos.proveedor_id, nombre: f.datos.proveedor, documento: f.datos.documento,
+      total: neto + iva, fecha: f.datos.fecha,
+    }];
+    void parecidos.revisarYGuardar(documento, compra?.id ?? null, () => f.enviar(
       async () => {
         await guardarCompraDirecta({
           id: codigo,
@@ -320,7 +327,7 @@ export function FormularioCompra({
         alGuardado(codigo);
         alCerrar();
       },
-    );
+    ));
   }
 
   /* Oficina Central no es un contrato: sus egresos viven en otra tabla. Pasar una
@@ -646,13 +653,15 @@ export function FormularioCompra({
           <Pie
             extra={<SeccionRespaldos respaldos={respaldos} />}
             error={f.error}
-            guardando={f.guardando}
+            guardando={f.guardando || parecidos.revisando}
             alCancelar={alCerrar}
             textoGuardar={editando ? "Guardar cambios" : "Crear compra"}
             alEliminar={editando ? () => setConfirmando(true) : undefined}
           />
         </form>
       </Dialogo>
+
+      {parecidos.aviso}
 
       {/* Dar de alta un proveedor sin salir de la compra. El id del nuevo se
           conoce de antemano porque el maestro lo arma con el mismo correlativo,

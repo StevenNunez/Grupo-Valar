@@ -34,6 +34,7 @@ import { diasHastaFecha, formatearFecha, formatearMonto, mesLargo, enPeriodo, gr
 import { BotonExcel, BotonImprimir, Impresion } from "../ui/Impresion";
 import { InformeEgresosImprimible, type FilaInforme } from "../InformeEgresosImprimible";
 import { descargarCsv, nombreDeArchivo } from "@/lib/csv";
+import { cargarPosiblesRepetidos, tituloOrigen, type Repetido } from "@/lib/duplicados";
 import {
   boletasDeHonorarios,
   cuenta,
@@ -60,7 +61,7 @@ import {
  * apagados según lo que se elija arriba, que es peor que tener dos botones.
  */
 
-type Filtrado = "todos" | "compras" | "ordenes" | "servicios" | "reembolsos" | "recurrentes" | "sinFactura" | "porPagar" | "vencidos" | "pagados" | "activos" | "arriendos";
+type Filtrado = "todos" | "compras" | "ordenes" | "servicios" | "reembolsos" | "recurrentes" | "sinFactura" | "porPagar" | "vencidos" | "pagados" | "activos" | "arriendos" | "repetidos";
 
 /* Filtros secundarios; los primarios son el contrato y el mes. */
 const opciones: { id: Filtrado; titulo: string }[] = [
@@ -76,6 +77,7 @@ const opciones: { id: Filtrado; titulo: string }[] = [
   { id: "pagados", titulo: "Pagados" },
   { id: "activos", titulo: "Activos" },
   { id: "arriendos", titulo: "Arriendos" },
+  { id: "repetidos", titulo: "Posibles repetidos" },
 ];
 
 /** Un arriendo: un servicio de arriendo de equipos, o lo que está en una categoría o línea que se llama así. */
@@ -95,6 +97,8 @@ type Lista = {
   egresos: EgresoTercero[];
   ordenes: Orden[];
   anexos: Anexo[];
+  /** Gastos ya cargados que se parecen a otro (0151), por id de la fila. */
+  repetidos: Map<string, Repetido[]>;
 };
 
 type Apoyo = {
@@ -107,12 +111,15 @@ type Apoyo = {
 };
 
 async function cargarLista(): Promise<Lista> {
-  const [egresos, ordenes, anexos] = await Promise.all([cargarEgresosTerceros(), cargarOrdenes(), cargarAnexos().catch(() => [] as Anexo[])]);
+  const [egresos, ordenes, anexos, repetidos] = await Promise.all([
+    cargarEgresosTerceros(), cargarOrdenes(), cargarAnexos().catch(() => [] as Anexo[]), cargarPosiblesRepetidos(),
+  ]);
   // Lo de Oficina Central (0122) no es egreso de un contrato: se ve en su pantalla.
   return {
     egresos: egresos.filter((e) => !esOficina(e.contratoId)),
     ordenes: ordenes.filter((o) => !esOficina(o.contratoId)),
     anexos,
+    repetidos,
   };
 }
 
@@ -182,7 +189,7 @@ export function VistaEgresosTerceros() {
       />
 
       <Contenido consulta={lista.estado}>
-        {({ egresos, ordenes, anexos }) => {
+        {({ egresos, ordenes, anexos, repetidos }) => {
           const mes = mesElegido ?? mesInicial(egresos);
           return (
             <>
@@ -192,6 +199,7 @@ export function VistaEgresosTerceros() {
                 edicion={edicion}
                 contratos={apoyo.estado.estado === "listo" ? apoyo.estado.datos.contratos : []}
                 boletas={boletas}
+                repetidos={repetidos}
                 mes={mes}
                 alCambiarMes={setMes}
                 actualizando={lista.actualizando}
@@ -372,6 +380,7 @@ function Contenidos({
   anexos,
   contratos,
   boletas,
+  repetidos,
   edicion,
   mes,
   alCambiarMes,
@@ -383,6 +392,7 @@ function Contenidos({
   contratos: ContratoBreve[];
   /** Retención de cada servicio con boleta de honorarios, por id. */
   boletas: Map<string, number>;
+  repetidos: Map<string, Repetido[]>;
   edicion: ReturnType<typeof useEdicion<EgresoTercero>>;
   mes: Mes;
   alCambiarMes: (m: Mes) => void;
@@ -435,12 +445,13 @@ function Contenidos({
       : filtro === "pagados" ? filas.filter((e) => !e.rendidoPor && e.estadoPago === "pagada")
       : filtro === "activos" ? filas.filter((e) => e.tipo === "activo")
       : filtro === "arriendos" ? filas.filter(esArriendo)
+      : filtro === "repetidos" ? filas.filter((e) => repetidos.has(e.id))
       : filas;
     /* Buscar recorta la lista, las tarjetas y el total: se ve cuánto suma lo buscado. */
     return delEstatus.filter((e) =>
       coincide(texto, [e.tercero, e.documento, e.detalle, e.categoria, e.contratoId, e.ordenId, e.rendidoPor]),
     );
-  }, [filas, filtro, texto, boletas]);
+  }, [filas, filtro, texto, boletas, repetidos]);
 
   // Lo anulado se ve en la lista pero no suma en ninguna tarjeta ni en el total.
   const contables = visibles.filter(cuenta);
@@ -569,7 +580,7 @@ function Contenidos({
       >
         <Buscador valor={texto} alCambiar={setTexto} etiqueta="Buscar egresos" placeholder="Buscar por proveedor, N° de OC, factura, detalle, categoría o contrato…" />
         <Tabla
-          columnas={columnas(edicion, abrirOrden, boletas)}
+          columnas={columnas(edicion, abrirOrden, boletas, repetidos)}
           filas={visibles}
           claveDe={(e) => `${e.id}|${e.periodo}|${e.contratoId}`}
           vacio={texto.trim() ? "Ningún movimiento coincide con la búsqueda." : mes === "todos" || mes === "cerrados" ? "Ningún movimiento en este filtro." : "Ningún movimiento en este mes con este filtro."}
@@ -615,6 +626,7 @@ const columnas = (
   edicion: ReturnType<typeof useEdicion<EgresoTercero>>,
   abrirOrden: (id: string) => void,
   boletas: Map<string, number>,
+  repetidos: Map<string, Repetido[]>,
 ): Columna<EgresoTercero>[] => [
   {
     clave: "detalle",
@@ -627,6 +639,15 @@ const columnas = (
           {e.id}
           {e.documento ? ` · ${e.documento}` : ""}
         </span>
+        {/* Se parece a otro gasto ya cargado (0151): solo avisa. */}
+        {(repetidos.get(e.id) ?? []).slice(0, 3).map((r) => (
+          <span key={`${r.otroCompraId}-${r.otroDocumento}`} className="mt-1 block text-xs">
+            <Chip tono={r.nivel === "seguro" ? "critico" : "aviso"}>{r.nivel === "seguro" ? "Mismo N° que" : "Parecido a"}</Chip>{" "}
+            <span className="text-ink-soft">
+              {r.otraOrdenId ?? r.otroCompraId} · {tituloOrigen[r.otroOrigen]}{r.otroDocumento ? ` · ${r.otroDocumento}` : ""} · {formatearMonto(r.otroTotal)} · {formatearFecha(r.otraFecha)}
+            </span>
+          </span>
+        ))}
       </>
     ),
   },

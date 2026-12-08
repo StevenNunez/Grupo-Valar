@@ -33,6 +33,7 @@ import {
   type TipoDocumentoRendicion,
 } from "@/lib/egresos";
 import { formatearPesos } from "@/lib/formato";
+import { useAvisoParecidos } from "../ui/AvisoParecidos";
 
 /**
  * Un reembolso de gastos: alguien pagó algo del contrato con su plata —una
@@ -161,6 +162,11 @@ export function FormularioReembolso({
   const [borrando, setBorrando] = useState(false);
   /* Repartir los gastos entre contratos (0150): cada uno elige el suyo. */
   const [repartir, setRepartir] = useState(false);
+  /* Antes de guardar, si alguna boleta ya está cargada (0151): solo avisa. */
+  const parecidos = useAvisoParecidos((clave) => {
+    const l = lineas.find((x) => x.clave === clave);
+    return l ? `${l.descripcion || "gasto"}${l.documento ? ` (N° ${l.documento})` : ""}` : "un gasto";
+  });
 
   // Al editar se traen sus líneas. Lo pagado es el neto más el IVA que tenía.
   useEffect(() => {
@@ -245,7 +251,10 @@ export function FormularioReembolso({
     if (conAlgo.some((l) => !l.descripcion.trim())) return f.setError("Cada gasto necesita un detalle (qué se compró o pagó).");
     if (conAlgo.some((l) => l.pagado <= 0)) return f.setError("Cada gasto necesita el monto pagado.");
 
-    f.enviar(
+    const boletas = conAlgo.map((l) => ({
+      clave: l.clave, nombre: l.comercio || l.descripcion, documento: l.documento, total: l.pagado, fecha: l.fecha || f.datos.fecha,
+    }));
+    void parecidos.revisarYGuardar(boletas, compra?.id ?? null, () => f.enviar(
       () =>
         guardarCompraDirecta({
           id: codigo,
@@ -280,7 +289,7 @@ export function FormularioReembolso({
         alGuardado(codigo);
         alCerrar();
       },
-    );
+    ));
   }
 
   async function borrar() {
@@ -510,13 +519,15 @@ export function FormularioReembolso({
           <Pie
             extra={<SeccionRespaldos respaldos={respaldos} />}
             error={f.error}
-            guardando={f.guardando}
+            guardando={f.guardando || parecidos.revisando}
             alCancelar={alCerrar}
             textoGuardar={editando ? "Guardar cambios" : "Registrar reembolso"}
             alEliminar={editando ? () => setConfirmando(true) : undefined}
           />
         </form>
       </Dialogo>
+
+      {parecidos.aviso}
 
       <Confirmacion
         abierto={confirmando}
