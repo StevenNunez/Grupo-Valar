@@ -15,7 +15,8 @@ import {
 } from "../ui/Formulario";
 import { Tabla, type Columna } from "../ui/Tabla";
 import { Contenido, Encabezado, Filtro, Panel, Resumen } from "../ui/Vista";
-import { ActivosDePagnol, MaterialesDePagnol } from "./CatalogoPagnol";
+import { MaterialesDePagnol } from "./CatalogoPagnol";
+import Link from "next/link";
 import { BotonNuevo, DialogoHistorial, useEdicion } from "../ui/Historial";
 import { useConsulta } from "@/lib/consulta";
 import { formatearFecha, formatearNumero, formatearPesos } from "@/lib/formato";
@@ -48,7 +49,7 @@ import {
 
 type Filtrado = "todos" | Familia | "sin_tecnico" | "bajo_minimo";
 
-type Pestana = "materiales" | "activos" | "tecnicos";
+type Pestana = "materiales" | "tecnicos";
 
 /**
  * Artículos tiene dos fuentes. Lo que Valar tiene (materiales y activos, con su
@@ -59,7 +60,9 @@ type Pestana = "materiales" | "activos" | "tecnicos";
 export function VistaArticulos() {
   const { estado, recargar } = useConsulta<Articulo[]>(cargarArticulos);
   const edicion = useEdicion<Articulo>("articulos");
-  const [pestana, setPestana] = useFiltro<Pestana>("articulos:pestana", "materiales");
+  const [guardada, setPestana] = useFiltro<Pestana>("articulos:pestana", "materiales");
+  // Quien dejó guardada la pestaña de activos (ya no existe) vuelve a materiales.
+  const pestana: Pestana = guardada === "tecnicos" ? "tecnicos" : "materiales";
 
   return (
     <>
@@ -68,7 +71,7 @@ export function VistaArticulos() {
         descripcion={
           pestana === "tecnicos"
             ? "Cómo se llama cada cosa para el proveedor. El nombre técnico es el que sale impreso en la solicitud de cotización."
-            : "Lo que Valar tiene, tal como está en Pagnol: materiales con su stock y activos con su contrato y su pañol. Se actualiza solo cuando algo se agrega o se gasta."
+            : "Los materiales de Valar tal como están en Pagnol, con su stock por pañol. Se actualiza solo cuando algo se agrega o se gasta."
         }
         acciones={
           pestana === "tecnicos" ? <BotonNuevo permiso="articulos.editar" onClick={edicion.abrirNuevo}>Nuevo artículo</BotonNuevo> : undefined
@@ -80,7 +83,6 @@ export function VistaArticulos() {
           etiqueta="Qué ver"
           opciones={[
             { id: "materiales" as Pestana, titulo: "Materiales (Pagnol)" },
-            { id: "activos" as Pestana, titulo: "Activos (Pagnol)" },
             { id: "tecnicos" as Pestana, titulo: "Nombres técnicos" },
           ]}
           valor={pestana}
@@ -89,7 +91,15 @@ export function VistaArticulos() {
       </div>
 
       {pestana === "materiales" && <MaterialesDePagnol />}
-      {pestana === "activos" && <ActivosDePagnol />}
+      {pestana === "materiales" && (
+        <p className="mt-4 text-sm text-ink-soft">
+          Los equipos y herramientas (activos), con su valor y dónde están, se ven en{" "}
+          <Link href="/control-de-gestion/activos/" className="font-semibold text-cyan-deep hover:underline">
+            Control de Gestión › Activos
+          </Link>
+          .
+        </p>
+      )}
       {pestana === "tecnicos" && (
         <Contenido consulta={estado}>
           {(datos) => (

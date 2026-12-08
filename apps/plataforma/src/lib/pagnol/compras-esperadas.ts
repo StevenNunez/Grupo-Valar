@@ -3,6 +3,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { PagnolNoConfigurado } from "./client";
 import { mensajeEscritura } from "./recepcion";
+import { esCentral, panolDelContrato, type PanolDePagnol } from "./panoles";
 
 /**
  * Fase 5 · B del contrato con Pagnol (docs/integracion-pagnol-valar.md):
@@ -212,40 +213,36 @@ async function panolHabitual(sb: SupabaseClient, contratoId: string) {
   return (data?.panol_id as string | null) ?? null;
 }
 
-type PanolDePagnol = { id: string; nombre: string; activo: boolean; contratos?: { id: string; nombre: string }[] };
-
 /**
- * A qué pañol llega la OC cuando nadie lo eligió. En orden:
- *   1. el último que se usó en este contrato;
- *   2. Oficina Central: en Valar todo lo comprado lo recibe logística ahí (lo
- *      retira o se lo entrega el proveedor) y de ahí sale a las faenas, aunque
- *      la faena ya tenga pañol (confirmado 18-11-2026);
- *   3. si la empresa no tiene pañol de Oficina Central, el pañol que atiende
- *      el contrato de Pagnol asociado a este (`pagnol_contratos`).
- * Sin esto, un contrato nuevo nunca tenía "pañol habitual" y el anuncio
- * automático al enviar la OC fallaba siempre.
+ * A qué pañol va la OC cuando nadie lo eligió. El pañol de una compra en Pagnol
+ * es su DESTINO: logística la recibe igual en Oficina Central (pañol de paso) y
+ * desde ahí la entrega al pañol de la faena, que acusa recibo. En orden:
+ *   1. el pañol de Pagnol que atiende este contrato, buscado por su código
+ *      (la llave común de los dos sistemas); si hay más de uno, el de faena;
+ *   2. el último que se usó en este contrato;
+ *   3. Oficina Central, avisando que el contrato no tiene pañol: lo recibido se
+ *      quedaría ahí sin destino (pasó con Lince y Finning, 08-12-2026).
  */
 async function panolPropuesto(sb: SupabaseClient, contratoId: string): Promise<{ id: string; aviso: string | null } | null> {
-  const habitual = await panolHabitual(sb, contratoId);
-  if (habitual) return { id: habitual, aviso: null };
-
   let panoles: PanolDePagnol[] = [];
   try {
     const r = await llamarPagnol("GET", "/panoles?limit=100", undefined);
     if (r.estado === 200) panoles = ((r.json as { data?: PanolDePagnol[] } | undefined)?.data ?? []).filter((p) => p.activo);
   } catch {
-    return null;
+    panoles = [];
   }
 
-  const central = panoles.find((p) => /oficina central/i.test(p.nombre));
-  if (central) {
-    return { id: central.id, aviso: `Se anunció a ${central.nombre}, donde logística recibe. Si esta compra llega directo a faena, cámbialo en «Recepción en Pagnol».` };
-  }
+  const delContrato = panolDelContrato(panoles, contratoId);
+  if (delContrato) return { id: delContrato.id, aviso: null };
 
-  const { data: asociados } = await sb.from("pagnol_contratos").select("pagnol_contrato_id").eq("contrato_id", contratoId);
-  const idsPagnol = new Set((asociados ?? []).map((a) => a.pagnol_contrato_id as string));
-  const delContrato = panoles.find((p) => (p.contratos ?? []).some((c) => idsPagnol.has(c.id)));
-  if (delContrato) return { id: delContrato.id, aviso: `Se anunció al pañol ${delContrato.nombre}, el que atiende este contrato en Pagnol.` };
+  const habitual = await panolHabitual(sb, contratoId);
+  const central = panoles.find(esCentral);
+  const sinPanol =
+    contratoId === "OFICINA"
+      ? null
+      : `El contrato ${contratoId} no tiene pañol en Pagnol: lo que se reciba se queda en Oficina Central. Créale su pañol en Pagnol y esta orden se puede redirigir.`;
+  if (habitual) return { id: habitual, aviso: habitual === central?.id ? sinPanol : null };
+  if (central) return { id: central.id, aviso: sinPanol };
   return null;
 }
 

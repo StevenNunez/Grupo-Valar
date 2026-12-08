@@ -6,14 +6,15 @@ import { Dialogo } from "../ui/Formulario";
 import { Tabla, type Columna } from "../ui/Tabla";
 import { CampoFiltro, Contenido, Desplegable, Filtro, Panel, Resumen } from "../ui/Vista";
 import { useConsulta } from "@/lib/consulta";
-import { formatearFecha, formatearNumero, formatearPesos } from "@/lib/formato";
+import { formatearNumero } from "@/lib/formato";
 import { catalogoDePagnol, existenciasDeMaterial } from "@/lib/pagnol/navegador";
-import type { ActivoPagnol, ExistenciasPagnol, MaterialPagnol, Resultado } from "@/lib/pagnol/tipos";
+import type { ExistenciasPagnol, MaterialPagnol, Resultado } from "@/lib/pagnol/tipos";
 import { useFiltro } from "@/lib/vista-guardada";
 
 /**
- * El catálogo de Valar tal como está en Pagnol: materiales (con su stock) y
- * activos (con su contrato y su pañol). Es solo lectura: Pagnol es la fuente
+ * El catálogo de materiales de Valar tal como está en Pagnol, con su stock. Los
+ * activos (equipos con su valor) viven en Control de Gestión › Activos: una
+ * sola pantalla para cada cosa (08-12-2026). Es solo lectura: Pagnol es la fuente
  * de verdad, aquí no se copia nada; cuando algo cambia allá, el aviso limpia
  * la caché y la próxima carga ya trae el dato nuevo.
  */
@@ -161,7 +162,7 @@ function TablaMateriales({ filas, verPanoles }: { filas: MaterialPagnol[]; verPa
     <>
       <Resumen
         datos={[
-          { etiqueta: "Materiales", valor: String(filas.length), nota: `${filas.filter((m) => m.activo).length} activos en Pagnol` },
+          { etiqueta: "Materiales", valor: String(filas.length), nota: `${filas.filter((m) => m.activo).length} vigentes en Pagnol` },
           {
             etiqueta: "Bajo el mínimo",
             valor: String(bajos),
@@ -261,166 +262,5 @@ function DialogoExistencias({ material, alCerrar }: { material: MaterialPagnol; 
         </ul>
       )}
     </Dialogo>
-  );
-}
-
-/* ── Activos ──────────────────────────────────────────────────────────────── */
-
-type FiltroEstado = "todos" | ActivoPagnol["estado"];
-
-const nombreEstado: Record<ActivoPagnol["estado"], string> = {
-  operativo: "Operativo",
-  en_mantencion: "En mantención",
-  de_baja: "De baja",
-  extraviado: "Extraviado",
-};
-const tonoEstado = { operativo: "bueno", en_mantencion: "aviso", de_baja: "neutro", extraviado: "critico" } as const;
-
-/**
- * En Pagnol un activo llega a un contrato solo por una solicitud de material, y
- * mientras está entregado. Al devolverse vuelve a su pañol (o a la Oficina
- * Central) y el contrato queda en null: «sin contrato» no es un faltante, es
- * un activo disponible. Entregado: panol null y responsable con quien lo tiene.
- */
-const entregado = (a: ActivoPagnol) => !!a.contrato || (!a.panol && !!a.responsable);
-
-const SIN_CONTRATO = "__sin_contrato";
-const SIN_PANOL = "__sin_panol";
-
-export function ActivosDePagnol() {
-  const { estado } = useConsulta<ActivoPagnol[]>(() => traer(catalogoDePagnol.activos));
-  return <Contenido consulta={estado}>{(datos) => <TablaActivos filas={datos} />}</Contenido>;
-}
-
-function TablaActivos({ filas }: { filas: ActivoPagnol[] }) {
-  const [estadoF, setEstadoF] = useFiltro<FiltroEstado>("articulos:pagnol:estado", "todos");
-  const [contrato, setContrato] = useFiltro<string>("articulos:pagnol:contrato", "todos");
-  const [panol, setPanol] = useFiltro<string>("articulos:pagnol:panol", "todos");
-  const [busqueda, setBusqueda] = useState("");
-
-  const contratos = useMemo(() => [...new Set(filas.map((a) => a.contrato?.nombre).filter((c): c is string => !!c))].sort(), [filas]);
-  const panoles = useMemo(() => [...new Set(filas.map((a) => a.panol?.nombre).filter((c): c is string => !!c))].sort(), [filas]);
-  const enContratos = filas.filter((a) => !!a.contrato).length;
-  const disponibles = filas.filter((a) => !entregado(a)).length;
-
-  const visibles = useMemo(() => {
-    const q = norm(busqueda.trim());
-    return filas.filter((a) => {
-      if (estadoF !== "todos" && a.estado !== estadoF) return false;
-      if (contrato === SIN_CONTRATO ? !!a.contrato : contrato !== "todos" && a.contrato?.nombre !== contrato) return false;
-      if (panol === SIN_PANOL ? !!a.panol : panol !== "todos" && a.panol?.nombre !== panol) return false;
-      return !q || norm(`${a.codigo} ${a.nombre} ${a.responsable ?? ""} ${a.contrato?.nombre ?? ""} ${a.panol?.nombre ?? ""}`).includes(q);
-    });
-  }, [filas, estadoF, contrato, panol, busqueda]);
-
-  const valorTotal = visibles.reduce((t, a) => t + Number(a.valor_compra ?? 0), 0);
-
-  const columnas: Columna<ActivoPagnol>[] = [
-    {
-      clave: "activo",
-      titulo: "Activo",
-      encabezado: true,
-      celda: (a) => (
-        <>
-          <span className="block font-semibold text-ink">{a.nombre}</span>
-          <span className="mt-0.5 block text-xs text-ink-soft">{a.codigo}</span>
-        </>
-      ),
-    },
-    { clave: "estado", titulo: "Estado", celda: (a) => <Chip tono={tonoEstado[a.estado]}>{nombreEstado[a.estado]}</Chip> },
-    {
-      clave: "contrato",
-      titulo: "Contrato",
-      celda: (a) =>
-        a.contrato ? (
-          <>
-            <span className="text-ink">{a.contrato.nombre}</span>
-            <span className="mt-0.5 block text-xs text-ink-soft">Entregado por solicitud</span>
-          </>
-        ) : (
-          <span className="text-ink-soft">Sin contrato</span>
-        ),
-    },
-    {
-      clave: "panol",
-      titulo: "Dónde está",
-      celda: (a) => <span className="text-ink-soft">{a.panol?.nombre ?? (entregado(a) ? "Entregado" : (a.ubicacion ?? "—"))}</span>,
-    },
-    {
-      clave: "responsable",
-      titulo: "Lo tiene",
-      celda: (a) => <span className="text-ink-soft">{a.responsable ?? "—"}</span>,
-    },
-    {
-      clave: "valor",
-      titulo: "Compra",
-      derecha: true,
-      celda: (a) =>
-        a.valor_compra == null ? (
-          <span className="text-ink-soft">—</span>
-        ) : (
-          <>
-            <span className="text-ink">{formatearPesos(a.valor_compra)}</span>
-            {a.fecha_compra && <span className="mt-0.5 block text-xs text-ink-soft">{formatearFecha(a.fecha_compra.slice(0, 10))}</span>}
-          </>
-        ),
-    },
-  ];
-
-  return (
-    <>
-      <Resumen
-        datos={[
-          { etiqueta: "Activos", valor: String(filas.length), nota: "Registrados en Pagnol" },
-          { etiqueta: "Operativos", valor: String(filas.filter((a) => a.estado === "operativo").length), nota: `${filas.filter((a) => a.estado === "en_mantencion").length} en mantención`, acento: "bueno" },
-          { etiqueta: "En un contrato", valor: String(enContratos), nota: "Entregados por solicitud de material" },
-          { etiqueta: "En pañol u oficina", valor: String(disponibles), nota: "Disponibles, sin contrato" },
-          { etiqueta: "Valor de compra", valor: formatearPesos(valorTotal), nota: `${visibles.length} activos en el filtro` },
-        ]}
-      />
-      <Panel
-        titulo="Activos"
-        nota={`${visibles.length} de ${filas.length} · datos de Pagnol, solo lectura`}
-        filtrosAbajo
-        filtros={
-          <>
-            <CampoFiltro etiqueta="Buscar">
-              <Buscador valor={busqueda} alCambiar={setBusqueda} texto="Código, nombre, responsable…" />
-            </CampoFiltro>
-            <CampoFiltro etiqueta="Contrato">
-              <Desplegable
-                etiqueta="Contrato"
-                grupos={[{ opciones: [{ id: "todos", titulo: "Todos los contratos" }, { id: SIN_CONTRATO, titulo: "Sin contrato (disponibles)" }, ...contratos.map((c) => ({ id: c, titulo: c }))] }]}
-                valor={contrato}
-                alCambiar={setContrato}
-              />
-            </CampoFiltro>
-            <CampoFiltro etiqueta="Pañol">
-              <Desplegable
-                etiqueta="Pañol"
-                grupos={[{ opciones: [{ id: "todos", titulo: "Todos los pañoles" }, { id: SIN_PANOL, titulo: "Sin pañol" }, ...panoles.map((p) => ({ id: p, titulo: p }))] }]}
-                valor={panol}
-                alCambiar={setPanol}
-              />
-            </CampoFiltro>
-            <CampoFiltro etiqueta="Estado">
-              <Filtro
-                etiqueta="Estado"
-                opciones={[
-                  { id: "todos" as FiltroEstado, titulo: "Todos" },
-                  { id: "operativo" as FiltroEstado, titulo: "Operativos" },
-                  { id: "en_mantencion" as FiltroEstado, titulo: "En mantención" },
-                  { id: "de_baja" as FiltroEstado, titulo: "De baja" },
-                ]}
-                valor={estadoF}
-                alCambiar={setEstadoF}
-              />
-            </CampoFiltro>
-          </>
-        }
-      >
-        <Paginado filas={visibles} columnas={columnas} claveDe={(a) => a.id} vacio="Ningún activo con este filtro." />
-      </Panel>
-    </>
   );
 }

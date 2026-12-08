@@ -1,13 +1,13 @@
 import { puedeConsultarPagnol, SIN_ACCESO } from "@/lib/pagnol/acceso";
-import { todosLosActivos, todosLosMateriales } from "@/lib/pagnol/queries";
+import { todosLosMateriales } from "@/lib/pagnol/queries";
 
-/** El catálogo completo de Pagnol (materiales o activos) para la página Artículos. */
+/** El catálogo completo de materiales de Pagnol para la página Artículos. */
 export async function GET(pedido: Request) {
   if (!(await puedeConsultarPagnol(pedido))) return Response.json(SIN_ACCESO, { status: 401 });
   const recurso = new URL(pedido.url).searchParams.get("recurso");
-  if (recurso !== "materiales" && recurso !== "activos") {
+  if (recurso !== "materiales") {
     return Response.json({ ok: false, error: "Recurso no válido." }, { status: 400 });
   }
-  const resultado = recurso === "materiales" ? await todosLosMateriales() : await todosLosActivos();
+  const resultado = await todosLosMateriales();
   return Response.json(resultado, { status: resultado.ok ? 200 : 502 });
 }

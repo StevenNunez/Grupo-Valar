@@ -1,7 +1,7 @@
 "use client";
 
 import { supabase } from "../supabase";
-import type { ActivoPagnol, EnvioDeCompra, ExistenciasPagnol, MaterialPagnol, PanolPagnol, ProveedorPagnol, Resultado, ResumenEnvio } from "./tipos";
+import type { EnvioDeCompra, ExistenciasPagnol, MaterialPagnol, PanolPagnol, ProveedorPagnol, Resultado, ResumenEnvio } from "./tipos";
 
 /**
  * El lado del navegador de la búsqueda en Pagnol. No habla con Pagnol: habla
@@ -76,7 +76,6 @@ export async function resolverSolicitudDePagnol(webhookId?: string, contratoId?:
 
 export const catalogoDePagnol = {
   materiales: () => llamar<Resultado<MaterialPagnol>>("/api/pagnol/catalogo/?recurso=materiales", "GET"),
-  activos: () => llamar<Resultado<ActivoPagnol>>("/api/pagnol/catalogo/?recurso=activos", "GET"),
 };
 
 export const existenciasDeMaterial = (id: string) =>

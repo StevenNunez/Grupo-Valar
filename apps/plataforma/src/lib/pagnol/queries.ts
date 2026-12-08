@@ -1,7 +1,7 @@
 import "server-only";
 
 import { clientePagnol, PagnolNoConfigurado } from "./client";
-import type { ActivoPagnol, ExistenciasPagnol, MaterialPagnol, ProveedorPagnol, Resultado } from "./tipos";
+import type { ExistenciasPagnol, MaterialPagnol, ProveedorPagnol, Resultado } from "./tipos";
 
 /**
  * Lo que la plataforma le pregunta a Pagnol. Cada función devuelve el
@@ -86,12 +86,6 @@ async function todasLasPaginas<T>(
 export const todosLosMateriales = () =>
   todasLasPaginas<MaterialPagnol>("pagnol:materiales", async (cursor) => {
     const { data, response } = await clientePagnol("pagnol:materiales", 120).GET("/materiales", { params: { query: { limit: 100, cursor } } });
-    return { data, estado: response.status };
-  });
-
-export const todosLosActivos = () =>
-  todasLasPaginas<ActivoPagnol>("pagnol:activos", async (cursor) => {
-    const { data, response } = await clientePagnol("pagnol:activos", 120).GET("/activos", { params: { query: { limit: 100, cursor } } });
     return { data, estado: response.status };
   });
 
