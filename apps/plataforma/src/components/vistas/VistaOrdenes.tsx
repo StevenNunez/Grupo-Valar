@@ -36,6 +36,8 @@ import {
   type OrdenDeLista,
   type ResumenOrdenes,
   SOLO_CONTRATO_BASE,
+  detalleEstimado,
+  situacionesEstimada,
 } from "@/lib/ordenes";
 import { useListaServidor, useRetardado } from "@/lib/lista-servidor";
 import { usePuede, useUsuario } from "@/lib/sesion";
@@ -91,7 +93,7 @@ async function cargar(): Promise<Datos> {
   };
 }
 
-type Filtrado = "todas" | "abiertas" | "recibidas" | "borrador" | "cerradas";
+type Filtrado = "todas" | "abiertas" | "recibidas" | "borrador" | "cerradas" | "porLiquidar";
 
 const opciones: { id: Filtrado; titulo: string }[] = [
   { id: "todas", titulo: "Todas" },
@@ -99,6 +101,7 @@ const opciones: { id: Filtrado; titulo: string }[] = [
   { id: "recibidas", titulo: "Recibidas" },
   { id: "borrador", titulo: "Borradores" },
   { id: "cerradas", titulo: "Cerradas" },
+  { id: "porLiquidar", titulo: "Estimadas por liquidar" },
 ];
 
 type FiltradoPago = "todas" | "pagadas" | "por-pagar";
@@ -171,6 +174,7 @@ export function VistaOrdenes() {
       mes,
       texto: buscado,
       orden,
+      soloPorLiquidar: filtro === "porLiquidar",
     }),
     [filtro, contrato, anexo, mes, buscado, orden],
   );
@@ -296,7 +300,8 @@ export function VistaOrdenes() {
         <CicloOrden
           key={`${recepcion.id}:${recibirDirecto}`}
           orden={recepcion}
-          modoInicial={recibirDirecto ? modoRecibir : "ver"}
+          /* Una OC de valor estimado no se recibe a mano: se liquida con el EDP (0153). */
+          modoInicial={!recibirDirecto ? "ver" : recepcion.estimado && !recepcion.estimado.liquidadaEn && modoRecibir === "recibir" ? "liquidar" : modoRecibir}
           alCerrar={() => setRecepcion(null)}
           alCambiar={recargar}
         />
@@ -634,10 +639,10 @@ const columnas = (
           <button
             type="button"
             onClick={() => alRecibir(o)}
-            title="Anotar lo que ya llegó a faena o se retiró del proveedor"
+            title={o.estimado && !o.estimado.liquidadaEn ? "Anotar lo que cobró el proveedor en su estado de pago final" : "Anotar lo que ya llegó a faena o se retiró del proveedor"}
             className="mt-1.5 rounded-full border border-cyan px-3 py-1 text-xs font-semibold text-cyan-deep transition-colors hover:bg-cyan/5"
           >
-            {o.estado === "parcial" ? "Recibir el resto" : "Registrar recepción"}
+            {o.estimado && !o.estimado.liquidadaEn ? "Liquidar con el EDP" : o.estado === "parcial" ? "Recibir el resto" : "Registrar recepción"}
           </button>
         )}
         </>
@@ -653,6 +658,13 @@ const columnas = (
       <div className="flex flex-col items-start gap-1">
         <Chip tono={estados[o.estado].tono}>{estados[o.estado].titulo}</Chip>
         <ChipAutorizacion estado={autorizaciones[o.id]} alAbrir={() => alAutorizar(o)} />
+        {/* OC de valor estimado (0153): su período y si ya se liquidó con el EDP. */}
+        {o.estimado && (
+          <span className="flex max-w-56 flex-col items-start gap-0.5">
+            <Chip tono={situacionesEstimada[o.estimado.situacion].tono}>{situacionesEstimada[o.estimado.situacion].titulo}</Chip>
+            <span className="text-xs text-ink-soft">{detalleEstimado(o.estimado, formatearFecha, formatearMonto)}</span>
+          </span>
+        )}
         {pago?.tipo === "total" && <Chip tono="bueno">Pagada</Chip>}
         {pago?.tipo === "parcial" && <Chip tono="info">Pagada {pago.pct} %</Chip>}
         {/* Lo último que pasó con el envío al proveedor. */}

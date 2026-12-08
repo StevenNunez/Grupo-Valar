@@ -526,6 +526,13 @@ export type FondoPorRendir = {
   saldo: number;
   rendiciones: number;
   estado: EstadoFondo;
+  /** Avisa cuando el saldo baja de este % de lo entregado (0152; 15 por defecto). */
+  avisoPct: number;
+  /** El fondo que este repone, y el que repuso a este (0152). */
+  reponeA: string | null;
+  repuestoPor: string | null;
+  /** Abierto, sin reponer y con menos del avisoPct por gastar (0152). */
+  porAgotarse: boolean;
 };
 
 export async function cargarFondos(): Promise<FondoPorRendir[]> {
@@ -553,6 +560,11 @@ export async function cargarFondos(): Promise<FondoPorRendir[]> {
       saldo: Number(f.saldo),
       rendiciones: Number(f.rendiciones),
       estado: f.estado,
+      // Sin la 0152 estas columnas no vienen: no avisa nada.
+      avisoPct: f.aviso_pct == null ? 15 : Number(f.aviso_pct),
+      reponeA: f.repone_a ?? null,
+      repuestoPor: f.repuesto_por ?? null,
+      porAgotarse: Boolean(f.por_agotarse),
     };
   });
 }
@@ -563,6 +575,10 @@ export async function crearFondo(f: {
   personaNombre: string;
   concepto: string;
   monto: number;
+  /** % de aviso por agotarse (0152). Sin indicar, el de la base (15). */
+  avisoPct?: number;
+  /** Al reponer: el fondo que se repone (0152). */
+  reponeA?: string | null;
 }) {
   return crearConId("fondos_por_rendir", {
     contrato_id: f.contratoId,
@@ -570,6 +586,8 @@ export async function crearFondo(f: {
     persona_nombre: f.personaNombre,
     concepto: f.concepto,
     monto: f.monto,
+    ...(f.avisoPct != null ? { aviso_pct: f.avisoPct } : {}),
+    ...(f.reponeA ? { repone_a: f.reponeA } : {}),
   });
 }
 

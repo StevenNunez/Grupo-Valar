@@ -30,6 +30,7 @@ import {
   cargarDescuentoDeOrden,
   cargarOrdenEnUf,
   cargarOficinaDeOrden,
+  cargarEstimadoDeOrden,
   ufAPrecio,
   eliminarOrdenConItems,
   estadosOrden,
@@ -106,6 +107,11 @@ export function FormularioOrden({
   /** Número de la cotización del proveedor (0104), opcional. Aparte de `f.datos` para que guardar siga andando sin la migración. */
   const [cotizacion, setCotizacion] = useState("");
   const [cotizacionInicial, setCotizacionInicial] = useState("");
+  /* OC de valor estimado (0153): arriendo o servicio por unidad; el monto real lo
+     fija el estado de pago final. Aparte de `f.datos`: si no es ni era estimada no
+     se manda, así guardar sigue andando sin la migración. */
+  const [estimada, setEstimada] = useState({ estimado: false, desde: "", hasta: "" });
+  const [estimadaInicial, setEstimadaInicial] = useState(false);
   /* Orden cotizada en UF (0114). Los precios se escriben en UF y se guardan en pesos
      con la UF de acá, que queda fija en la orden. Aparte de `f.datos` para que
      guardar siga andando sin la migración. */
@@ -197,8 +203,11 @@ export function FormularioOrden({
         cargarDescuentoDeOrden(orden.id),
         cargarOrdenEnUf(orden.id),
         eraOficina ? cargarOficinaDeOrden(orden.id) : null,
-      ]).then(([items, desc, uf, deOficina]) => {
+        cargarEstimadoDeOrden(orden.id),
+      ]).then(([items, desc, uf, deOficina, est]) => {
         if (!vigente) return;
+        setEstimada(est);
+        setEstimadaInicial(est.estimado);
         if (deOficina) setCentro(deOficina.centro);
         setEnUf(uf.moneda === "UF");
         setEnUfInicial(uf.moneda === "UF");
@@ -387,6 +396,14 @@ export function FormularioOrden({
       f.setError("Falta el valor de la UF: sin él no se pueden pasar los precios a pesos.");
       return;
     }
+    if (estimada.estimado && !estimada.hasta) {
+      f.setError("Una OC de valor estimado necesita hasta cuándo corre el período: ahí se avisa que falta liquidarla.");
+      return;
+    }
+    if (estimada.estimado && estimada.desde && estimada.desde > estimada.hasta) {
+      f.setError("El período no puede terminar antes de empezar.");
+      return;
+    }
 
     // Los campos de fecha vacíos van nulos: una cadena vacía no es una fecha.
     // El proyecto vacío también: significa "contrato base", y lo que se imprime
@@ -411,6 +428,14 @@ export function FormularioOrden({
       ...(enUf || enUfInicial ? { moneda: enUf ? "UF" : "CLP", valor_uf: enUf ? valorUf : null } : {}),
       // Igual: sin número antes ni ahora no se manda (y se puede borrar uno ya puesto).
       ...(cotizacion.trim() || cotizacionInicial ? { numero_cotizacion: cotizacion.trim() || null } : {}),
+      // OC de valor estimado (0153): igual, solo si es o era estimada.
+      ...(estimada.estimado || estimadaInicial
+        ? {
+            valor_estimado: estimada.estimado,
+            periodo_desde: estimada.estimado ? estimada.desde || null : null,
+            periodo_hasta: estimada.estimado ? estimada.hasta || null : null,
+          }
+        : {}),
     };
 
     f.enviar(
@@ -570,6 +595,31 @@ export function FormularioOrden({
             <Ancho>
               <CampoTexto etiqueta="Observaciones" {...f.campo("observaciones")} />
             </Ancho>
+          </Seccion>
+
+          {/* ── OC de valor estimado (0153) ───────────────────────────────── */}
+          <Seccion titulo="Valor de la orden">
+            <Ancho>
+              <label className="flex items-start gap-3 text-sm text-ink">
+                <input type="checkbox" className="mt-1" checked={estimada.estimado}
+                  onChange={(e) => setEstimada((x) => ({ ...x, estimado: e.target.checked }))} />
+                <span>
+                  <span className="font-semibold">Valor estimado: se liquida con el estado de pago final</span>
+                  <span className="mt-0.5 block text-xs text-ink-soft">
+                    Para arriendos y servicios cobrados por unidad (días, horas, meses). Si se devuelve antes se paga menos y si se devuelve
+                    después, más: al llegar el EDP del proveedor se liquida con lo usado de verdad. Hasta entonces, el costo es lo estimado.
+                  </span>
+                </span>
+              </label>
+            </Ancho>
+            {estimada.estimado && (
+              <>
+                <CampoFecha etiqueta="Período desde" valor={estimada.desde} alCambiar={(v) => setEstimada((x) => ({ ...x, desde: v }))} />
+                <CampoFecha etiqueta="Período hasta" requerido valor={estimada.hasta}
+                  ayuda="Al pasar esta fecha sin liquidar, avisa por correo que falta el estado de pago."
+                  alCambiar={(v) => setEstimada((x) => ({ ...x, hasta: v }))} />
+              </>
+            )}
           </Seccion>
 
           {/* ── Ítems ──────────────────────────────────────────────────────── */}

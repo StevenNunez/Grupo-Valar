@@ -6,7 +6,7 @@ function arriendo(a: Partial<Arriendo>): Arriendo {
     id: "AR-1", tipo: "vehiculo", descripcion: "Camioneta", identificador: null, cantidad: 1, proveedorId: null,
     proveedor: "Rent a Car", referencia: null, contratoId: "C-1", anexoId: null, faena: null, modalidad: "mes",
     moneda: "CLP", tarifa: 1_000_000, unidadesMes: null, conOperador: false, conCombustible: false, inicio: "2026-01-01",
-    termino: null, devueltoEl: null, observaciones: null, respaldos: [], ...a,
+    termino: null, devueltoEl: null, observaciones: null, estadoOperacion: null, respaldos: [], ...a,
   };
 }
 const respaldo = (desde: string, hasta: string) => ({ id: desde, tipo: "oc" as const, documentoId: "OC", etiqueta: "OC", desde, hasta, observaciones: null });

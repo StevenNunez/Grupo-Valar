@@ -4,6 +4,7 @@ import { mensajeParaPersona } from "@/lib/errores";
 
 import { useEffect, useState } from "react";
 import { avisar } from "@/lib/avisos";
+import { AlertasPorCorreo } from "../AlertasPorCorreo";
 import { useEmpresa, useRecargarEmpresa } from "@/lib/empresa-cliente";
 import { puede, useUsuario } from "@/lib/sesion";
 import { supabase } from "@/lib/supabase";
@@ -202,6 +203,9 @@ export function VistaEmpresa() {
           )}
         </form>
       )}
+
+      {/* El registro de alertas por correo (0154): solo administradores generales. */}
+      {usuario.general && <AlertasPorCorreo />}
     </div>
   );
 }

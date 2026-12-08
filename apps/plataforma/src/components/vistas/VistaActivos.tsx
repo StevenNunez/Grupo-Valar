@@ -8,9 +8,9 @@ import { Tabla, Total, type Columna } from "../ui/Tabla";
 import { CampoFiltro, Contenido, Desplegable, Encabezado, Filtro, Panel, Resumen } from "../ui/Vista";
 import {
   actualizarDesdePagnol, buscarLineasDeCompra, cargarPaginaActivos, cargarResumenActivos, cargarTodosLosActivos, crearActivoManual,
-  estadosActivo, guardarActivos, guardarTramos, marcarLineaActivo, origenesRegistro,
+  clasesActivo, estadosActivo, estadosOperacion, guardarActivos, guardarTramos, marcarLineaActivo, origenesRegistro, tituloClase,
   propiedades, SIN_IDENTIFICAR, sumaAlPatrimonio,
-  type ActivoFila, type CambiosDeActivo, type FiltrosActivos, type LineaDeCompra, type OrigenRegistro, type Propiedad, type Ubicacion,
+  type ActivoFila, type CambiosDeActivo, type ClaseActivo, type EstadoOperacion, type FiltrosActivos, type LineaDeCompra, type OrigenRegistro, type Propiedad, type Ubicacion,
 } from "@/lib/activos";
 import { hoyLocal, porcentajeDepreciado, valorDepreciado, type Tramo } from "@/lib/depreciacion";
 
@@ -20,6 +20,12 @@ import { formatearFecha, formatearMonto, formatearPesos } from "@/lib/formato";
 import { useListaServidor, useRetardado } from "@/lib/lista-servidor";
 import { usePuede } from "@/lib/sesion";
 import { useFiltro } from "@/lib/vista-guardada";
+import Link from "next/link";
+import { useUsuario } from "@/lib/sesion";
+import { BotonExcel, BotonImprimir, Impresion } from "../ui/Impresion";
+import { descargarCsv, nombreDeArchivo } from "@/lib/csv";
+import { filasInformeActivos, residualDe, type FilaInformeActivo } from "@/lib/informe-activos";
+import { InformeActivosImprimible } from "../InformeActivosImprimible";
 
 /**
  * Los activos de la empresa: qué hay, para qué contrato se compró cada uno,
@@ -58,6 +64,11 @@ export function VistaActivos() {
   const [donde, setDonde] = useFiltro<string>("activos:donde", "todos");
   const [origen, setOrigen] = useFiltro<string>("activos:origen", "todos");
   const [registro, setRegistro] = useFiltro<string>("activos:registro", "todos");
+  /* Tipo de activo y fecha de compra (0155). */
+  const [clase, setClase] = useFiltro<string>("activos:clase", "todos");
+  const [compradoDesde, setCompradoDesde] = useState("");
+  const [compradoHasta, setCompradoHasta] = useState("");
+  const [informe, setInforme] = useState(false);
   const [nuevo, setNuevo] = useState(false);
   const [marcando, setMarcando] = useState(false);
   const [depreciando, setDepreciando] = useState(false);
@@ -71,7 +82,10 @@ export function VistaActivos() {
   const [aviso, setAviso] = useState<{ tono: "ok" | "error"; texto: string } | null>(null);
   const puedeEditar = usePuede("gestion.editar");
 
-  const filtros = useMemo<FiltrosActivos>(() => ({ texto: textoBuscado, propiedad, donde, origen, registro }), [textoBuscado, propiedad, donde, origen, registro]);
+  const filtros = useMemo<FiltrosActivos>(
+    () => ({ texto: textoBuscado, propiedad, donde, origen, registro, clase, compradoDesde, compradoHasta }),
+    [textoBuscado, propiedad, donde, origen, registro, clase, compradoDesde, compradoHasta],
+  );
   const lista = useListaServidor<ActivoFila, FiltrosActivos>({ traer: cargarPaginaActivos, filtros });
 
   const listaContratos = useMemo(() => (contratos.estado.estado === "listo" ? contratos.estado.datos : []), [contratos.estado]);
@@ -145,6 +159,10 @@ export function VistaActivos() {
                 <button type="button" onClick={() => setDepreciando(true)} className="rounded-full border border-mist-deep px-4 py-2 text-sm font-semibold text-ink hover:border-ink">Depreciación</button>
               </div>
             )}
+            <div className="flex flex-wrap justify-end gap-2">
+              <Link href="/control-de-gestion/activos/vehiculos/" className="rounded-full border border-mist-deep px-4 py-2 text-sm font-semibold text-ink hover:border-ink">Vehículos</Link>
+              <button type="button" onClick={() => setInforme(true)} className="rounded-full border border-mist-deep px-4 py-2 text-sm font-semibold text-ink hover:border-ink">Informe a una fecha</button>
+            </div>
             <button
               type="button"
               disabled={sincronizando !== null}
@@ -178,7 +196,7 @@ export function VistaActivos() {
               clave: "sel", titulo: "", ancho: "w-10",
               celda: (f: ActivoFila) => <input type="checkbox" aria-label={`Elegir ${f.codigo}`} checked={elegidos.has(f.clave)} onChange={() => alternar(f)} className="h-4 w-4 accent-cyan" />,
             }] : []),
-            { clave: "codigo", titulo: "Activo", encabezado: true, celda: (f) => <div><span className={`text-xs text-ink-soft ${f.pagnolId ? "font-mono" : ""}`}>{f.codigo}</span><span className="block text-ink">{f.nombre}</span><span className="block text-xs text-ink-soft">{origenesRegistro[f.origenRegistro]}{f.ordenNumero ? ` · ${f.ordenNumero}` : f.documento ? ` · doc. ${f.documento}` : ""}</span></div> },
+            { clave: "codigo", titulo: "Activo", encabezado: true, celda: (f) => <div><span className={`text-xs text-ink-soft ${f.pagnolId ? "font-mono" : ""}`}>{f.codigo}</span><span className="block text-ink">{f.nombre}</span><span className="block text-xs text-ink-soft">{f.clase ? `${tituloClase(f.clase)}${f.patente ? ` · ${f.patente}` : ""} · ` : ""}{origenesRegistro[f.origenRegistro]}{f.ordenNumero ? ` · ${f.ordenNumero}` : f.documento ? ` · doc. ${f.documento}` : ""}</span></div> },
             { clave: "propiedad", titulo: "Propiedad", celda: (f) => <Chip tono={f.propiedad === "propio" ? "bueno" : "neutro"}>{propiedades.find((p) => p.id === f.propiedad)?.titulo}</Chip> },
             { clave: "origen", titulo: "Comprado para", celda: (f) => f.origen ? <span>{nombre(f.origen)}{f.origenDeLaOrden && <span className="block text-xs text-ink-soft">{f.pagnolId ? "de su orden de compra" : "de la compra"}</span>}</span> : <span className="text-ink-soft">—</span> },
             { clave: "donde", titulo: "Centro de costo", celda: (f) => <span>{f.ubicacion === null ? <Chip tono="aviso">Por identificar</Chip> : tituloLugar(dondeDe(f))}{(f.ubicacionPagnol || f.responsablePagnol) && <span className="block text-xs text-ink-soft">{[f.ubicacionPagnol, f.responsablePagnol && `lo tiene ${f.responsablePagnol}`].filter(Boolean).join(" · ")}</span>}</span> },
@@ -205,7 +223,7 @@ export function VistaActivos() {
             <>
               <Resumen datos={[
                 { etiqueta: "Valor de compra de los propios", valor: formatearMonto(r.patrimonio), nota: `${r.conValor} de ${r.propios} propios con valor · neto` },
-                { etiqueta: "Valor hoy", valor: formatearMonto(r.valorActual), nota: `Con la depreciación interna: ${r.tramos.map((t) => `${t.porcentaje} % a los ${t.meses} meses`).join(", ")}` },
+                { etiqueta: "Valor hoy", valor: formatearMonto(r.valorActual), nota: `Con la depreciación interna: ${r.tramos.map((t) => `${t.porcentaje} % a los ${t.meses} meses`).join(", ")}${residualDe(r.tramos) ? ` · valor residual ${residualDe(r.tramos)!.porcentaje} % desde los ${residualDe(r.tramos)!.desdeMeses} meses` : ""}` },
                 { etiqueta: "Activos", valor: String(r.total), nota: `${r.propios} propios · ${r.arrendados} arrendados · ${r.delCliente} del cliente` },
                 { etiqueta: "Arriendos", valor: formatearMonto(r.costoArriendos), nota: `${r.arrendados} ${r.arrendados === 1 ? "activo arrendado" : "activos arrendados"} · costo neto, no suma al valor` },
                 { etiqueta: "Por identificar", valor: String(r.porIdentificar), nota: r.porIdentificar ? "Sin contrato de origen ni ubicación confirmados" : "Todos identificados", acento: r.porIdentificar ? "aviso" : "bueno" },
@@ -257,6 +275,18 @@ export function VistaActivos() {
                   </CampoFiltro>
                   <CampoFiltro etiqueta="Comprado para">
                     <Desplegable etiqueta="Comprado para" valor={origen} alCambiar={setOrigen} grupos={[{ opciones: [{ id: "todos", titulo: "Todos los contratos" }, ...origenes.map((id) => ({ id, titulo: nombre(id) })), { id: SIN_IDENTIFICAR, titulo: "Sin contrato de origen" }] }]} />
+                  </CampoFiltro>
+                  <CampoFiltro etiqueta="Tipo">
+                    <Desplegable etiqueta="Tipo" valor={clase} alCambiar={setClase} grupos={[{ opciones: [{ id: "todos", titulo: "Todos los tipos" }, ...clasesActivo, { id: "sin_tipo", titulo: "Sin tipo" }] }]} />
+                  </CampoFiltro>
+                  <CampoFiltro etiqueta="Comprado">
+                    <span className="flex items-center gap-1.5 text-xs text-ink-soft">
+                      <input type="date" aria-label="Comprado desde" value={compradoDesde} onChange={(e) => setCompradoDesde(e.target.value)}
+                        className="rounded-lg border border-mist-deep px-2 py-1.5 text-sm text-ink" />
+                      a
+                      <input type="date" aria-label="Comprado hasta" value={compradoHasta} onChange={(e) => setCompradoHasta(e.target.value)}
+                        className="rounded-lg border border-mist-deep px-2 py-1.5 text-sm text-ink" />
+                    </span>
                   </CampoFiltro>
                   <CampoFiltro etiqueta="Cómo llegó">
                     <Desplegable etiqueta="Cómo llegó" valor={registro} alCambiar={setRegistro} grupos={[{ opciones: [{ id: "todos", titulo: "De cualquier forma" }, ...(Object.keys(origenesRegistro) as OrigenRegistro[]).filter((k) => r.porRegistro[k]).map((k) => ({ id: k, titulo: `${origenesRegistro[k]} (${r.porRegistro[k]})` }))] }]} />
@@ -316,6 +346,15 @@ export function VistaActivos() {
       {nuevo && <FormularioNuevoActivo contratos={listaContratos} alCerrar={() => setNuevo(false)} alGuardado={(codigo) => { setAviso({ tono: "ok", texto: `Listo: ${codigo} quedó creado en Pagnol y valorizado en Valar.` }); recargarTodo(); }} />}
       {marcando && <MarcarLineas contratos={listaContratos} alCerrar={() => { setMarcando(false); recargarTodo(); }} />}
       {depreciando && tramos && <FormularioDepreciacion tramos={tramos} puedeEditar={puedeEditar} alCerrar={() => setDepreciando(false)} alGuardado={recargarTodo} />}
+      {informe && tramos && <DialogoInforme filtros={filtros} tramos={tramos} alCerrar={() => setInforme(false)}
+        descripcionFiltros={[
+          propiedad !== "todos" ? propiedades.find((x) => x.id === propiedad)?.titulo : null,
+          clase !== "todos" ? (clase === "sin_tipo" ? "Sin tipo" : tituloClase(clase as ClaseActivo)) : null,
+          donde !== "todos" ? `en ${donde === OFICINA ? "Oficina Central" : nombre(donde)}` : null,
+          origen !== "todos" ? `comprado para ${nombre(origen)}` : null,
+          compradoDesde || compradoHasta ? `comprados ${compradoDesde ? `desde ${formatearFecha(compradoDesde)}` : ""} ${compradoHasta ? `hasta ${formatearFecha(compradoHasta)}` : ""}`.trim() : null,
+          texto.trim() ? `«${texto.trim()}»` : null,
+        ].filter(Boolean).join(" · ") || "Todos los activos"} />}
       {masivo && <FormularioActivos key="masivo" filas={[...elegidos.values()]} contratos={listaContratos} tramos={tramos} alCerrar={() => setMasivo(false)} alGuardado={alGuardar} />}
     </>
   );
@@ -347,6 +386,9 @@ function FormularioActivos({ filas, contratos, tramos, alCerrar, alGuardado }: {
     valor: uno?.valorDe === "valar" ? uno.valor ?? 0 : 0,
     fecha: uno?.fecha ?? "",
     observaciones: uno?.observaciones ?? "",
+    clase: uno ? uno.clase ?? "" : SIN_CAMBIO,
+    patente: uno?.patente ?? "",
+    estadoOperacion: uno?.estadoOperacion ?? "operativo",
   });
   const d = f.datos;
   const contratosOpc = contratos.map((c) => ({ id: c.id as string, titulo: etiquetaContrato(c) }));
@@ -368,6 +410,11 @@ function FormularioActivos({ filas, contratos, tramos, alCerrar, alGuardado }: {
       }
     } else if (d.contratoUbicacion) {
       c.contratoUbicacion = d.contratoUbicacion;
+    }
+    if (!noCambia(d.clase)) c.clase = (d.clase || null) as ClaseActivo | null;
+    if (uno && d.clase === "vehiculo") {
+      c.patente = d.patente;
+      c.estadoOperacion = d.estadoOperacion as EstadoOperacion;
     }
     if (uno) {
       c.valor = d.valor > 0 ? d.valor : null;
@@ -392,6 +439,12 @@ function FormularioActivos({ filas, contratos, tramos, alCerrar, alGuardado }: {
         <Campos>
           <CampoSeleccion etiqueta="Propiedad" opciones={[...sinCambio, ...propiedades]} {...f.campo("propiedad")}
             ayuda="Solo los propios suman al valor. Un arriendo o un equipo del cliente se rastrea pero no es patrimonio." />
+          <CampoSeleccion etiqueta="Tipo de activo" opciones={[...sinCambio, { id: "", titulo: "— Sin tipo —" }, ...clasesActivo]} {...f.campo("clase")}
+            ayuda="Para filtrar la lista. Los vehículos aparecen además en «Vehículos», con su patente y estado." />
+          {uno && d.clase === "vehiculo" && <>
+            <CampoTexto etiqueta="Patente" marcador="ABCD-12" {...f.campo("patente")} />
+            <CampoSeleccion etiqueta="Estado de operación" opciones={estadosOperacion.map((e) => ({ id: e.id, titulo: e.titulo }))} {...f.campo("estadoOperacion")} />
+          </>}
           <CampoSeleccion etiqueta={arriendo ? "Arrendado para el contrato" : "Comprado para el contrato"} opciones={[...sinCambio, { id: "", titulo: "— Ninguno —" }, ...contratosOpc]} {...f.campo("origen")}
             ayuda={arriendo ? "Para qué contrato se arrienda." : "Para qué contrato se compró. No cambia aunque el activo se mueva."} />
           <CampoSeleccion etiqueta={arriendo ? "Se usa hoy en" : "Está hoy en"} opciones={[...sinCambio, ...(uno && !uno.identificado ? [{ id: "", titulo: "— Elige —" }] : []), { id: "oficina_central", titulo: "Oficina Central" }, { id: "contrato", titulo: "Un contrato" }]} {...f.campo("ubicacion")} />
@@ -408,6 +461,69 @@ function FormularioActivos({ filas, contratos, tramos, alCerrar, alGuardado }: {
         </Campos>
         <Pie error={f.error} guardando={f.guardando} alCancelar={alCerrar} textoGuardar={uno ? "Guardar" : `Aplicar a ${filas.length} activos`} />
       </form>
+    </Dialogo>
+  );
+}
+
+/* ── Informe a una fecha de corte (PDF y Excel) ──────────────────────────── */
+
+function DialogoInforme({ filtros, tramos, descripcionFiltros, alCerrar }: {
+  filtros: FiltrosActivos; tramos: Tramo[]; descripcionFiltros: string; alCerrar: () => void;
+}) {
+  const usuario = useUsuario();
+  const hoy = hoyLocal();
+  const [corte, setCorte] = useState(hoy);
+  const [desde, setDesde] = useState(`${hoy.slice(0, 4)}-01-01`);
+  const [filas, setFilas] = useState<FilaInformeActivo[] | null>(null);
+  const [cargando, setCargando] = useState<"pdf" | "excel" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [imprimiendo, setImprimiendo] = useState(false);
+
+  async function armar(): Promise<FilaInformeActivo[] | null> {
+    if (!corte || !desde || desde > corte) { setError("La fecha «desde» tiene que ser anterior al corte."); return null; }
+    setError(null);
+    try {
+      const todos = await cargarTodosLosActivos(filtros);
+      const r = filasInformeActivos(todos, tramos, desde, corte);
+      setFilas(r);
+      return r;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "No se pudieron leer los activos.");
+      return null;
+    }
+  }
+
+  async function pdf() { setCargando("pdf"); const r = await armar(); setCargando(null); if (r) setImprimiendo(true); }
+  async function excel() {
+    setCargando("excel");
+    const r = await armar();
+    setCargando(null);
+    if (!r) return;
+    descargarCsv(nombreDeArchivo(`activos al ${corte}`),
+      ["Código", "Activo", "Tipo", "Propiedad", "Fecha de compra", "Valor de compra", "% depreciado al inicio", "Valor al inicio", "% depreciado al corte", "Valor al corte", "Depreciación del período"],
+      r.map((f) => [f.codigo, f.nombre, f.tipo, f.propiedad, f.fecha, f.valorCompra, f.pctDesde == null ? null : String(f.pctDesde).replace(".", ","), f.valorDesde,
+        f.pctCorte == null ? null : String(f.pctCorte).replace(".", ","), f.valorCorte, f.depreciacionPeriodo]));
+  }
+
+  if (imprimiendo && filas) {
+    return (
+      <Impresion titulo="Vista previa del informe de activos" alCerrar={() => setImprimiendo(false)}>
+        <InformeActivosImprimible filas={filas} desde={desde} corte={corte} filtros={descripcionFiltros} tramos={tramos} emitidoPor={usuario.nombre} />
+      </Impresion>
+    );
+  }
+  return (
+    <Dialogo abierto alCerrar={alCerrar} titulo="Informe de activos a una fecha"
+      descripcion={`Lo que vale cada activo propio al corte y cuánto se depreció en el período. Sale con los filtros de la lista: ${descripcionFiltros}.`}>
+      <Campos>
+        <CampoFecha etiqueta="Depreciación desde" valor={desde} alCambiar={setDesde} />
+        <CampoFecha etiqueta="Valor a la fecha (corte)" valor={corte} alCambiar={setCorte} />
+      </Campos>
+      {error && <p role="alert" className="mx-6 mb-4 rounded-xl bg-peligro-suave px-4 py-3 text-sm text-peligro">{error}</p>}
+      <div className="flex flex-wrap justify-end gap-3 border-t border-mist px-6 py-5">
+        <BotonExcel onClick={() => void excel()} disabled={cargando !== null} />
+        <BotonImprimir onClick={() => { if (cargando === null) void pdf(); }}>{cargando === "pdf" ? "Armando…" : "Informe PDF"}</BotonImprimir>
+      </div>
     </Dialogo>
   );
 }

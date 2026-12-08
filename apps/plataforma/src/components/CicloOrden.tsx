@@ -23,7 +23,8 @@ import {
 } from "@/lib/ciclo-oc";
 import { useConsulta } from "@/lib/consulta";
 import { formatearFecha, formatearNumero, formatearPesos, formatearPesosUnitario } from "@/lib/formato";
-import type { Orden } from "@/lib/ordenes";
+import { liquidarOrdenEstimada, type Orden } from "@/lib/ordenes";
+import { supabase } from "@/lib/supabase";
 import { usePuede, useUsuario } from "@/lib/sesion";
 
 /**
@@ -40,7 +41,7 @@ import { usePuede, useUsuario } from "@/lib/sesion";
  * corresponden en cada caso para que casi nunca haya que teclearlas.
  */
 
-type Modo = "ver" | "recibir" | "directa" | "facturar" | "corregir" | "nc" | "cerrar";
+type Modo = "ver" | "recibir" | "directa" | "facturar" | "corregir" | "nc" | "cerrar" | "liquidar";
 
 const hoy = () => new Date().toISOString().slice(0, 10);
 const sumarDias = (fecha: string, dias: number) => {
@@ -134,6 +135,7 @@ export function CicloOrden({
     corregir: `Corregir factura ${facturaCorregida?.documento ?? ""} · ${orden.numero}`,
     nc: `Nota de crédito · ${orden.numero}`,
     cerrar: `Cerrar saldo · ${orden.numero}`,
+    liquidar: `Liquidar con el estado de pago · ${orden.numero}`,
   };
 
   return (
@@ -161,6 +163,8 @@ export function CicloOrden({
         <FormFactura orden={orden} ciclo={estado.datos} factura={facturaCorregida} alVolver={() => setModo("ver")} alHecho={hecho} />
       ) : modo === "nc" ? (
         <FormNotaCredito ciclo={estado.datos} alVolver={() => setModo("ver")} alHecho={hecho} />
+      ) : modo === "liquidar" ? (
+        <FormLiquidar orden={orden} ciclo={estado.datos} alVolver={() => setModo("ver")} alHecho={() => { hecho(); alCambiar(); }} />
       ) : (
         <FormCierre ciclo={estado.datos} alVolver={() => setModo("ver")} alHecho={hecho} />
       )}
@@ -400,7 +404,13 @@ function Resumen({ orden, ciclo, alModo, alCorregir, alAdjuntos, puedeRecibir, r
           )}
           {puedeFacturar && hayFacturable && <Accion onClick={() => alModo("facturar")}>Agregar factura</Accion>}
           {puedeFacturar && hayNc && <Accion onClick={() => alModo("nc")}>Registrar nota de crédito</Accion>}
-          {puedeFacturar && hayCerrable && <Accion onClick={() => alModo("cerrar")}>Cerrar saldo</Accion>}
+          {puedeFacturar && hayCerrable && !orden.estimado && <Accion onClick={() => alModo("cerrar")}>Cerrar saldo</Accion>}
+          {/* OC de valor estimado (0153): el monto real lo fija el EDP final del proveedor. */}
+          {puedeRecibir && orden.estimado && orden.estado !== "borrador" && orden.estado !== "anulada" && (
+            <Accion destacada={orden.estimado.situacion === "por_liquidar"} onClick={() => alModo("liquidar")}>
+              {orden.estimado.liquidadaEn ? "Corregir liquidación" : "Liquidar con el EDP"}
+            </Accion>
+          )}
         </div>
         <button type="button" onClick={alCerrar}
           className="rounded-full border border-mist-deep px-5 py-2.5 text-sm font-semibold text-ink-soft hover:border-ink hover:text-ink">
@@ -412,6 +422,106 @@ function Resumen({ orden, ciclo, alModo, alCorregir, alAdjuntos, puedeRecibir, r
         detalle="Lo recibido deja de contar como llegado en esta orden. Si se informó a Pagnol, primero se revierte allá (el stock que entró y los activos que se crearon). Si Pagnol ya los entregó o movió, no se anula y hay que ajustarlo en Pagnol."
         error={errorAnular} procesando={trabajando !== null} alCancelar={() => setAnulando(null)} alConfirmar={anular} />
     </>
+  );
+}
+
+/* ── Liquidar una OC de valor estimado con el EDP final (0153) ───────────── */
+
+function FormLiquidar({ orden, ciclo, alVolver, alHecho }: { orden: Orden; ciclo: Ciclo; alVolver: () => void; alHecho: () => void }) {
+  /* Qué línea es «mayor uso» de cuál: se pregunta aparte para no depender de la 0153 en el ciclo. */
+  const [ajusteDe, setAjusteDe] = useState<Map<string, string> | null>(null);
+  useEffect(() => {
+    let vigente = true;
+    void supabase.from("items_compra").select("id, ajuste_de").eq("orden_id", orden.id).then(({ data, error }) => {
+      if (!vigente) return;
+      const m = new Map<string, string>();
+      if (!error) for (const r of (data ?? []) as { id: string; ajuste_de: string | null }[]) if (r.ajuste_de) m.set(r.id, r.ajuste_de);
+      setAjusteDe(m);
+    });
+    return () => { vigente = false; };
+  }, [orden.id]);
+
+  if (!ajusteDe) return <p className="px-6 py-10 text-center text-sm text-ink-soft">Cargando…</p>;
+  return <FormLiquidarListo orden={orden} ciclo={ciclo} ajusteDe={ajusteDe} alVolver={alVolver} alHecho={alHecho} />;
+}
+
+function FormLiquidarListo({ orden, ciclo, ajusteDe, alVolver, alHecho }: {
+  orden: Orden; ciclo: Ciclo; ajusteDe: Map<string, string>; alVolver: () => void; alHecho: () => void;
+}) {
+  const originales = ciclo.lineas.filter((l) => !ajusteDe.has(l.id));
+  const ajusteDeLinea = (id: string) => ciclo.lineas.find((l) => ajusteDe.get(l.id) === id);
+  /** Lo pedido de verdad (sin lo acreditado) y lo que quedó si ya se liquidó. */
+  const pedido = (l: LineaCiclo) => l.pedida - l.acreditada;
+  const actual = (l: LineaCiclo) => (orden.estimado?.liquidadaEn ? l.vigente + (ajusteDeLinea(l.id)?.pedida ?? 0) : pedido(l));
+  const [cantidades, setCantidades] = useState<Record<string, number>>(() => Object.fromEntries(originales.map((l) => [l.id, actual(l)])));
+  const f = useFormulario({ fecha: new Date().toISOString().slice(0, 10), referencia: orden.estimado?.edpReferencia ?? "" });
+
+  const estimado = Math.round(originales.reduce((t, l) => t + pedido(l) * l.precioUnitario, 0));
+  const liquidado = Math.round(originales.reduce((t, l) => t + (cantidades[l.id] ?? 0) * l.precioUnitario, 0));
+  const dif = liquidado - estimado;
+
+  return (
+    <form onSubmit={(e) => {
+      e.preventDefault();
+      if (originales.some((l) => !(cantidades[l.id] >= 0))) return f.setError("Anota lo que cobró el proveedor en cada línea (0 si no se usó).");
+      f.enviar(() => liquidarOrdenEstimada(orden.id, originales.map((l) => ({ itemId: l.id, cantidad: cantidades[l.id] ?? 0 })), f.datos.fecha, f.datos.referencia), alHecho);
+    }}>
+      <Campos>
+        <Ancho>
+          <p className="text-sm leading-relaxed text-ink-soft">
+            Anota, por línea, lo que cobró el proveedor en su <strong className="text-ink">estado de pago final</strong> (días, horas o unidades usadas de verdad).
+            Si es menos de lo pedido, lo que sobra se cierra y deja de ser costo; si es más, la orden suma una línea «Mayor uso según EDP» al
+            mismo precio, que es costo del mismo mes de la orden y se puede facturar. Lo liquidado queda recibido.
+          </p>
+        </Ancho>
+        <CampoTexto etiqueta="N.º del estado de pago" marcador="EDP 12 / noviembre" {...f.campo("referencia")} />
+        <CampoFecha etiqueta="Fecha del estado de pago" requerido {...f.campo("fecha")} />
+        <Ancho>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[34rem] border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-mist text-left text-xs font-semibold uppercase tracking-[0.1em] text-ink-soft">
+                  <th className="py-2 pr-3">Línea</th>
+                  <th className="py-2 pr-3 text-right">En la OC</th>
+                  <th className="w-32 py-2 pr-3 text-right">Cobrado en el EDP</th>
+                  <th className="w-28 py-2 text-right">Neto</th>
+                </tr>
+              </thead>
+              <tbody>
+                {originales.map((l) => {
+                  const c = cantidades[l.id] ?? 0;
+                  const d = c - pedido(l);
+                  return (
+                    <tr key={l.id} className="border-b border-mist last:border-0">
+                      <td className="py-2 pr-3 text-ink">
+                        {l.descripcion}
+                        {d !== 0 && (
+                          <span className={`block text-xs ${d > 0 ? "text-alerta" : "text-exito"}`}>
+                            {d > 0 ? `Mayor uso: +${formatearNumero(d)} ${l.unidad}` : `Se cierra: ${formatearNumero(-d)} ${l.unidad}`}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2 pr-3 text-right tabular-nums text-ink-soft">{formatearNumero(pedido(l))} {l.unidad}</td>
+                      <td className="py-2 pr-3">
+                        <input type="number" min={0} step="any" aria-label={`Cobrado en el EDP: ${l.descripcion}`}
+                          value={c} onChange={(e) => setCantidades({ ...cantidades, [l.id]: Math.max(0, Number(e.target.value) || 0) })}
+                          className="w-full rounded-lg border border-mist-deep px-2.5 py-1.5 text-right text-sm tabular-nums text-ink focus:border-cyan focus:outline-none focus:ring-2 focus:ring-cyan/20" />
+                      </td>
+                      <td className="py-2 text-right tabular-nums text-ink">{formatearPesos(Math.round(c * l.precioUnitario))}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-3 text-right text-sm text-ink-soft">
+            Estimado en la OC {formatearPesos(estimado)} · liquidado <strong className="tabular-nums text-ink">{formatearPesos(liquidado)}</strong>
+            {dif !== 0 && <span className={dif > 0 ? "text-alerta" : "text-exito"}> ({dif > 0 ? "+" : "−"}{formatearPesos(Math.abs(dif))})</span>} neto
+          </p>
+        </Ancho>
+      </Campos>
+      <Pie error={f.error} guardando={f.guardando} alCancelar={alVolver} textoGuardar={orden.estimado?.liquidadaEn ? "Guardar la corrección" : "Liquidar"} />
+    </form>
   );
 }
 

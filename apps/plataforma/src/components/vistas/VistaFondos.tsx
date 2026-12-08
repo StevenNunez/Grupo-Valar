@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { Chip, type Tono } from "../ui/Chip";
 import { Boton } from "../ui/Boton";
-import { CampoDinero, CampoSeleccion, CampoTexto, Campos, Dialogo, Pie, useFormulario } from "../ui/Formulario";
+import { CampoDinero, CampoNumero, CampoSeleccion, CampoTexto, Campos, Dialogo, Pie, useFormulario } from "../ui/Formulario";
 import { Contenido, Encabezado } from "../ui/Vista";
 import { FormularioReembolso } from "../formularios/FormularioReembolso";
 import { useConsulta } from "@/lib/consulta";
@@ -52,6 +52,8 @@ export function VistaFondos() {
   const { estado, recargar } = useConsulta<Datos>(cargar);
   const puedeProgramar = usePuede("pagos.programar");
   const [creando, setCreando] = useState(false);
+  /* «Reponer»: el formulario de siempre, prellenado con el fondo que se agota (0152). */
+  const [reponiendo, setReponiendo] = useState<FondoPorRendir | null>(null);
 
   return (
     <>
@@ -63,10 +65,11 @@ export function VistaFondos() {
       <Contenido consulta={estado}>
         {(datos) => (
           <>
-            <Lista datos={datos} recargar={recargar} />
-            {creando && (
-              <FormularioFondo contratos={datos.contratos} alCerrar={() => setCreando(false)}
-                alGuardado={() => { setCreando(false); recargar(); }} />
+            <Lista datos={datos} recargar={recargar} alReponer={setReponiendo} />
+            {(creando || reponiendo) && (
+              <FormularioFondo contratos={datos.contratos} repone={reponiendo}
+                alCerrar={() => { setCreando(false); setReponiendo(null); }}
+                alGuardado={() => { setCreando(false); setReponiendo(null); recargar(); }} />
             )}
           </>
         )}
@@ -75,7 +78,7 @@ export function VistaFondos() {
   );
 }
 
-function Lista({ datos, recargar }: { datos: Datos; recargar: () => void }) {
+function Lista({ datos, recargar, alReponer }: { datos: Datos; recargar: () => void; alReponer: (f: FondoPorRendir) => void }) {
   const puedeProgramar = usePuede("pagos.programar");
   const puedeMarcar = usePuede("pagos.marcar");
   const [rindiendo, setRindiendo] = useState<FondoPorRendir | null>(null);
@@ -104,9 +107,18 @@ function Lista({ datos, recargar }: { datos: Datos; recargar: () => void }) {
     );
   }
 
+  const agotandose = datos.fondos.filter((f) => f.porAgotarse);
+
   return (
     <>
       {error && <p role="alert" className="mb-4 rounded-xl bg-peligro-suave px-4 py-3 text-sm font-medium text-peligro">{error}</p>}
+      {agotandose.length > 0 && (
+        <p role="status" className="mb-4 rounded-xl border border-alerta-borde bg-alerta-suave px-4 py-3 text-sm text-ink">
+          <strong>{agotandose.length === 1 ? "Un fondo se está agotando" : `${agotandose.length} fondos se están agotando`}:</strong>{" "}
+          {agotandose.map((f) => `${f.concepto} de ${f.personaNombre} (queda ${formatearPesos(Math.max(f.saldo, 0))})`).join(" · ")}.
+          {" "}Repónlo con «Reponer»: crea el fondo nuevo para agregarlo a una nómina.
+        </p>
+      )}
       <ul className="divide-y divide-mist rounded-2xl border border-mist-deep bg-white">
         {datos.fondos.map((f) => (
           <li key={f.id} className="flex flex-wrap items-center gap-4 px-5 py-4">
@@ -119,6 +131,8 @@ function Lista({ datos, recargar }: { datos: Datos; recargar: () => void }) {
                 {f.entregadoEn ? ` · entregado el ${formatearFecha(f.entregadoEn)}` : ""}
                 {f.rendiciones ? ` · ${f.rendiciones} rendición(es) por ${formatearPesos(f.rendido)}` : ""}
                 {f.cerradoEn ? ` · cerrado el ${formatearFecha(f.cerradoEn)}${f.notaCierre ? `: ${f.notaCierre}` : ""}` : ""}
+                {f.reponeA ? ` · repone ${f.reponeA}` : ""}
+                {f.repuestoPor ? ` · repuesto con ${f.repuestoPor}` : ""}
               </p>
             </div>
             <div className="text-right">
@@ -129,7 +143,9 @@ function Lista({ datos, recargar }: { datos: Datos; recargar: () => void }) {
                 </p>
               )}
             </div>
-            <Chip tono={estados[f.estado].tono}>{estados[f.estado].titulo}</Chip>
+            {f.porAgotarse
+              ? <Chip tono="critico">{f.saldo <= 0 ? "Agotado" : `Queda ${Math.round((f.saldo / f.monto) * 100)} %`}</Chip>
+              : <Chip tono={estados[f.estado].tono}>{estados[f.estado].titulo}</Chip>}
             <div className="flex flex-wrap gap-2">
               {f.estado === "por_entregar" && puedeMarcar && (
                 <Boton tamano="chico" variante="secundario" onClick={() => void hacer(() => marcarFondoEntregado(f.id, enChile().hoy))}>
@@ -141,7 +157,8 @@ function Lista({ datos, recargar }: { datos: Datos; recargar: () => void }) {
               )}
               {f.entregadoEn && !f.cerradoEn && puedeProgramar && (
                 <>
-                  <Boton tamano="chico" onClick={() => setRindiendo(f)}>Rendir boletas</Boton>
+                  {f.porAgotarse && <Boton tamano="chico" onClick={() => alReponer(f)}>Reponer</Boton>}
+                  <Boton tamano="chico" variante={f.porAgotarse ? "secundario" : "primario"} onClick={() => setRindiendo(f)}>Rendir boletas</Boton>
                   <Boton tamano="chico" variante="secundario" onClick={() => setCerrando(f)}>Cerrar</Boton>
                 </>
               )}
@@ -215,13 +232,20 @@ function DialogoCerrar({ fondo, alCerrar, alConfirmar }: { fondo: FondoPorRendir
   );
 }
 
-function FormularioFondo({ contratos, alCerrar, alGuardado }: { contratos: ContratoBreve[]; alCerrar: () => void; alGuardado: () => void }) {
+function FormularioFondo({ contratos, repone, alCerrar, alGuardado }: {
+  contratos: ContratoBreve[];
+  /** Al reponer: el fondo que se agota; el nuevo parte con sus datos. */
+  repone?: FondoPorRendir | null;
+  alCerrar: () => void;
+  alGuardado: () => void;
+}) {
   const f = useFormulario({
-    contratoId: contratos[0]?.id ?? "",
-    personaRut: "",
-    personaNombre: "",
-    concepto: "Caja chica",
-    monto: 0,
+    contratoId: repone?.contratoId ?? contratos[0]?.id ?? "",
+    personaRut: repone ? formatearRut(repone.personaRut) : "",
+    personaNombre: repone?.personaNombre ?? "",
+    concepto: repone?.concepto ?? "Caja chica",
+    monto: repone?.monto ?? 0,
+    avisoPct: repone?.avisoPct ?? 15,
   });
   const d = f.datos;
 
@@ -230,6 +254,7 @@ function FormularioFondo({ contratos, alCerrar, alGuardado }: { contratos: Contr
     if (!rutValido(d.personaRut)) return f.marcarCampo("personaRut", "El RUT no es válido.");
     if (!limpiarTexto(d.personaNombre)) return f.marcarCampo("personaNombre", "¿A quién se le entrega?");
     if (!(d.monto > 0) || !Number.isInteger(d.monto)) return f.marcarCampo("monto", "Un monto en pesos, sin decimales.");
+    if (!(d.avisoPct >= 0 && d.avisoPct <= 90)) return f.marcarCampo("avisoPct", "Entre 0 y 90 %.");
     const { numero, dv } = partirRutBch(d.personaRut);
     void f.enviar(async () => {
       await crearFondo({
@@ -238,13 +263,17 @@ function FormularioFondo({ contratos, alCerrar, alGuardado }: { contratos: Contr
         personaNombre: limpiarTexto(d.personaNombre),
         concepto: limpiarTexto(d.concepto) || "Caja chica",
         monto: d.monto,
+        avisoPct: Math.round(d.avisoPct),
+        reponeA: repone?.id ?? null,
       });
     }, alGuardado);
   }
 
   return (
-    <Dialogo abierto alCerrar={alCerrar} titulo="Nuevo fondo por rendir"
-      descripcion="Después agrégalo a una nómina para transferirlo. La persona necesita su cuenta bancaria confirmada (sin proveedor).">
+    <Dialogo abierto alCerrar={alCerrar} titulo={repone ? `Reponer ${repone.concepto.toLowerCase()} de ${repone.personaNombre}` : "Nuevo fondo por rendir"}
+      descripcion={repone
+        ? `Un fondo nuevo que repone ${repone.id} (le queda ${formatearPesos(Math.max(repone.saldo, 0))}). Al crearlo, ${repone.id} deja de avisar; ciérralo cuando la persona rinda lo que le queda. Después agrégalo a una nómina.`
+        : "Después agrégalo a una nómina para transferirlo. La persona necesita su cuenta bancaria confirmada (sin proveedor)."}>
       <form onSubmit={guardar}>
         <Campos>
           <CampoSeleccion etiqueta="Contrato" requerido {...f.campo("contratoId")}
@@ -253,8 +282,10 @@ function FormularioFondo({ contratos, alCerrar, alGuardado }: { contratos: Contr
           <CampoTexto etiqueta="Nombre" requerido {...f.campo("personaNombre")} />
           <CampoTexto etiqueta="Concepto" requerido {...f.campo("concepto")} />
           <CampoDinero etiqueta="Monto" requerido {...f.campo("monto")} />
+          <CampoNumero etiqueta="Avisar cuando quede menos de" sufijo="%" min={0} max={90} {...f.campo("avisoPct")}
+            ayuda="Del monto entregado. Al bajar de ahí, el fondo avisa que hay que reponerlo." />
         </Campos>
-        <Pie error={f.error} guardando={f.guardando} alCancelar={alCerrar} textoGuardar="Crear fondo" />
+        <Pie error={f.error} guardando={f.guardando} alCancelar={alCerrar} textoGuardar={repone ? "Crear reposición" : "Crear fondo"} />
       </form>
     </Dialogo>
   );

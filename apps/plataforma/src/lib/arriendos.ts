@@ -89,6 +89,8 @@ export type Arriendo = {
   termino: string | null;
   devueltoEl: string | null;
   observaciones: string | null;
+  /** Vehículos (0155): operativo, en mantención o fuera de servicio. Nulo = operativo (o sin la migración). */
+  estadoOperacion: "operativo" | "mantencion" | "fuera_servicio" | null;
   /** Del más reciente al más antiguo. */
   respaldos: Respaldo[];
 };
@@ -221,6 +223,7 @@ export async function cargarArriendos(): Promise<Arriendo[]> {
     inicio: f.inicio as string,
     termino: (f.termino as string | null) ?? null,
     devueltoEl: (f.devuelto_el as string | null) ?? null,
+    estadoOperacion: (f.estado_operacion as Arriendo["estadoOperacion"] | undefined) ?? null,
     observaciones: (f.observaciones as string | null) ?? null,
     respaldos: ((f.respaldos as FilaRespaldo[] | null) ?? [])
       .map(respaldoDe)
@@ -334,4 +337,10 @@ export async function guardarRespaldos(arriendoId: string, antes: Respaldo[], li
     const { error } = await supabase.from("arriendo_respaldos").insert(nuevos);
     if (error) throw new Error(/arriendo_respaldos_unico|duplicate/i.test(error.message) ? "Ese documento ya está enlazado a este arriendo." : error.message);
   }
+}
+
+/** Cambia el estado de operación de un vehículo arrendado (0155). */
+export async function cambiarEstadoOperacionArriendo(id: string, estado: NonNullable<Arriendo["estadoOperacion"]>) {
+  const { error } = await supabase.from("arriendos").update({ estado_operacion: estado }).eq("id", id);
+  if (error) throw new Error(error.message);
 }

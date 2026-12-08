@@ -86,7 +86,87 @@ export type Orden = {
   pagadoReal: number;
   /** N.º de la cotización del proveedor en que se basa la OC (0104). */
   numeroCotizacion: string | null;
+  /** Si es una OC de valor estimado, su período y si ya se liquidó con el EDP (0153). */
+  estimado: EstimadoDeOrden | null;
 };
+
+/* ── OC de valor estimado: se liquida con el EDP final (0153) ─────────────── */
+
+export type SituacionEstimada = "en_curso" | "por_liquidar" | "liquidada" | "borrador" | "anulada";
+
+export type EstimadoDeOrden = {
+  desde: string | null;
+  hasta: string | null;
+  liquidadaEn: string | null;
+  edpReferencia: string | null;
+  /** Neto de las líneas originales: lo que se pidió. */
+  estimado: number;
+  /** Neto vigente con los cierres y el mayor uso: lo que quedó al liquidar. */
+  liquidado: number;
+  situacion: SituacionEstimada;
+  /** Días al fin del período (negativo = ya terminó). */
+  dias: number | null;
+};
+
+export const situacionesEstimada: Record<SituacionEstimada, { titulo: string; tono: "neutro" | "info" | "aviso" | "critico" | "bueno" }> = {
+  en_curso: { titulo: "Estimada · en curso", tono: "info" },
+  por_liquidar: { titulo: "Estimada · por liquidar", tono: "critico" },
+  liquidada: { titulo: "Liquidada con EDP", tono: "bueno" },
+  borrador: { titulo: "Estimada (borrador)", tono: "neutro" },
+  anulada: { titulo: "Estimada · anulada", tono: "neutro" },
+};
+
+/** Lo que va bajo el chip: «hasta el 31 dic · quedan 5 días» o «$X (−$Y frente a la OC)». */
+export function detalleEstimado(e: EstimadoDeOrden, formatearFecha: (f: string) => string, pesos: (n: number) => string): string {
+  if (e.situacion === "liquidada") {
+    const dif = e.liquidado - e.estimado;
+    return `${pesos(e.liquidado)} neto${dif === 0 ? " (igual a la OC)" : ` (${dif > 0 ? "+" : "−"}${pesos(Math.abs(dif))} frente a la OC)`}${e.edpReferencia ? ` · EDP ${e.edpReferencia}` : ""}`;
+  }
+  const periodo = `${e.desde ? `del ${formatearFecha(e.desde)} ` : ""}hasta el ${e.hasta ? formatearFecha(e.hasta) : "—"}`;
+  if (e.dias == null || (e.situacion !== "en_curso" && e.situacion !== "por_liquidar")) return periodo;
+  return `${periodo} · ${e.dias < 0 ? `terminó hace ${-e.dias} ${e.dias === -1 ? "día" : "días"}` : e.dias === 0 ? "termina hoy" : `quedan ${e.dias} ${e.dias === 1 ? "día" : "días"}`}`;
+}
+
+type FilaEstimada = { id: string; desde: string | null; hasta: string | null; liquidada_en: string | null; edp_referencia: string | null; estimado: number; liquidado: number; situacion: SituacionEstimada; dias: number | null };
+
+/** Las OC de valor estimado entre estas (o todas). Sin la 0153, ninguna: nada se rompe. */
+export async function estimadasPorOrden(ids?: string[], soloPorLiquidar = false): Promise<Map<string, EstimadoDeOrden>> {
+  const mapa = new Map<string, EstimadoDeOrden>();
+  let q = supabase.from("ordenes_estimadas").select("id, desde, hasta, liquidada_en, edp_referencia, estimado, liquidado, situacion, dias");
+  if (ids) q = q.in("id", ids);
+  if (soloPorLiquidar) q = q.in("situacion", ["por_liquidar", "en_curso"]);
+  const { data, error } = await q.limit(2000);
+  if (error) return mapa;
+  for (const r of (data ?? []) as FilaEstimada[]) {
+    mapa.set(r.id, {
+      desde: r.desde, hasta: r.hasta, liquidadaEn: r.liquidada_en, edpReferencia: r.edp_referencia,
+      estimado: Number(r.estimado), liquidado: Number(r.liquidado), situacion: r.situacion, dias: r.dias == null ? null : Number(r.dias),
+    });
+  }
+  return mapa;
+}
+
+/** Valor estimado y período de una orden, para editarla. Sin la 0153, no es estimada. */
+export async function cargarEstimadoDeOrden(ordenId: string): Promise<{ estimado: boolean; desde: string; hasta: string }> {
+  const { data, error } = await supabase
+    .from("ordenes_compra_proveedor")
+    .select("valor_estimado, periodo_desde, periodo_hasta")
+    .eq("id", ordenId)
+    .maybeSingle();
+  const d = (error ? null : data) as { valor_estimado: boolean | null; periodo_desde: string | null; periodo_hasta: string | null } | null;
+  return { estimado: Boolean(d?.valor_estimado), desde: d?.periodo_desde ?? "", hasta: d?.periodo_hasta ?? "" };
+}
+
+/** Liquida (o vuelve a liquidar) una OC estimada con lo que cobró el proveedor en su EDP final. */
+export async function liquidarOrdenEstimada(ordenId: string, lineas: { itemId: string; cantidad: number }[], fecha: string, referencia: string) {
+  const { error } = await supabase.rpc("liquidar_orden_estimada", {
+    p_orden: ordenId,
+    p_lineas: lineas.map((l) => ({ item_id: l.itemId, cantidad: l.cantidad })),
+    p_fecha: fecha,
+    p_referencia: referencia.trim() || null,
+  });
+  if (error) throw new Error(error.message);
+}
 
 type FilaOrden = {
   anexo_id?: string | null;
@@ -178,6 +258,7 @@ function mapear(f: FilaOrden): Orden {
     facturadoReal: 0,
     pagadoReal: 0,
     numeroCotizacion: null,
+    estimado: null,
   };
 }
 
@@ -275,7 +356,7 @@ export async function cargarOrdenes(): Promise<Orden[]> {
         .range(desde, hasta) as unknown as PromiseLike<{ data: FilaOrden[] | null; error: { message: string } | null }>,
   );
   const ordenes = data.map(mapear);
-  const [pagos, cotizaciones] = await Promise.all([pagosPorOrden(), cotizacionesPorOrden()]);
+  const [pagos, cotizaciones, estimadas] = await Promise.all([pagosPorOrden(), cotizacionesPorOrden(), estimadasPorOrden()]);
   for (const o of ordenes) {
     const p = pagos.get(o.id);
     if (p) {
@@ -283,6 +364,7 @@ export async function cargarOrdenes(): Promise<Orden[]> {
       o.pagadoReal = p.pagado;
     }
     o.numeroCotizacion = cotizaciones.get(o.id) ?? null;
+    o.estimado = estimadas.get(o.id) ?? null;
   }
   return ordenes;
 }
@@ -307,6 +389,8 @@ export type FiltrosOrdenes = {
   anexo: string;
   texto: string;
   orden: OrdenDeLista;
+  /** Solo las OC de valor estimado aún sin liquidar (0153). */
+  soloPorLiquidar?: boolean;
 };
 
 /** Saca lo que rompería la sintaxis de `.or()` de PostgREST. */
@@ -326,6 +410,11 @@ export async function cargarPaginaOrdenes(f: FiltrosOrdenes, desde: number, cuan
   if (f.anexo === SOLO_CONTRATO_BASE) q = q.is("anexo_id", null);
   else if (f.anexo) q = q.eq("anexo_id", f.anexo);
   if (f.mes) q = q.gte("fecha_emision", `${f.mes}-01`).lt("fecha_emision", mesSiguiente(f.mes));
+  if (f.soloPorLiquidar) {
+    const ids = [...(await estimadasPorOrden(undefined, true)).keys()];
+    if (ids.length === 0) return [];
+    q = q.in("id", ids);
+  }
 
   const texto = limpiarBusqueda(f.texto);
   if (texto) {
@@ -356,7 +445,7 @@ export async function cargarPaginaOrdenes(f: FiltrosOrdenes, desde: number, cuan
   const ordenes = ((data ?? []) as FilaOrden[]).map(mapear);
   if (ordenes.length > 0) {
     const ids = ordenes.map((o) => o.id);
-    const [pagos, cotizaciones] = await Promise.all([pagosPorOrden(ids), cotizacionesPorOrden(ids)]);
+    const [pagos, cotizaciones, estimadas] = await Promise.all([pagosPorOrden(ids), cotizacionesPorOrden(ids), estimadasPorOrden(ids)]);
     for (const o of ordenes) {
       const p = pagos.get(o.id);
       if (p) {
@@ -364,6 +453,7 @@ export async function cargarPaginaOrdenes(f: FiltrosOrdenes, desde: number, cuan
         o.pagadoReal = p.pagado;
       }
       o.numeroCotizacion = cotizaciones.get(o.id) ?? null;
+      o.estimado = estimadas.get(o.id) ?? null;
     }
   }
   return ordenes;
@@ -423,13 +513,14 @@ export async function cargarOrden(id: string): Promise<Orden> {
   const { data, error } = await supabase.from("ordenes_proveedor_resumen").select("*").eq("id", id).single();
   if (error) throw new Error(error.message);
   const orden = mapear(data as FilaOrden);
-  const [pagos, cotizaciones] = await Promise.all([pagosPorOrden([id]), cotizacionesPorOrden([id])]);
+  const [pagos, cotizaciones, estimadas] = await Promise.all([pagosPorOrden([id]), cotizacionesPorOrden([id]), estimadasPorOrden([id])]);
   const p = pagos.get(id);
   if (p) {
     orden.facturadoReal = p.facturado;
     orden.pagadoReal = p.pagado;
   }
   orden.numeroCotizacion = cotizaciones.get(id) ?? null;
+  orden.estimado = estimadas.get(id) ?? null;
   return orden;
 }
 

@@ -33,6 +33,30 @@ export const propiedades: { id: Propiedad; titulo: string }[] = [
   { id: "del_cliente", titulo: "Del cliente" },
 ];
 
+/* ── Tipo de activo y vehículos (0155) ────────────────────────────────────── */
+
+export type ClaseActivo = "vehiculo" | "herramienta_electrica" | "herramienta" | "equipo" | "maquinaria" | "instrumento" | "computacion" | "mobiliario" | "otro";
+export const clasesActivo: { id: ClaseActivo; titulo: string }[] = [
+  { id: "vehiculo", titulo: "Vehículo" },
+  { id: "maquinaria", titulo: "Maquinaria" },
+  { id: "equipo", titulo: "Equipo" },
+  { id: "herramienta_electrica", titulo: "Herramienta eléctrica" },
+  { id: "herramienta", titulo: "Herramienta" },
+  { id: "instrumento", titulo: "Instrumento de medición" },
+  { id: "computacion", titulo: "Computación" },
+  { id: "mobiliario", titulo: "Mobiliario" },
+  { id: "otro", titulo: "Otro" },
+];
+export const tituloClase = (c: ClaseActivo | null) => clasesActivo.find((x) => x.id === c)?.titulo ?? "Sin tipo";
+
+export type EstadoOperacion = "operativo" | "mantencion" | "fuera_servicio";
+export const estadosOperacion: { id: EstadoOperacion; titulo: string; tono: "bueno" | "aviso" | "critico" }[] = [
+  { id: "operativo", titulo: "Operativo", tono: "bueno" },
+  { id: "mantencion", titulo: "En mantención", tono: "aviso" },
+  { id: "fuera_servicio", titulo: "Fuera de servicio", tono: "critico" },
+];
+export const estadoOperacionDe = (e: EstadoOperacion | null | undefined) => estadosOperacion.find((x) => x.id === (e ?? "operativo"))!;
+
 export const estadosActivo: Record<string, string> = {
   operativo: "Operativo",
   en_mantencion: "En mantención",
@@ -68,6 +92,10 @@ export type ActivoFila = {
   observaciones: string;
   /** Cómo llegó a la lista: manual, orden de compra, contado, rendición, caja chica, tarjeta o Pagnol. */
   origenRegistro: OrigenRegistro;
+  /** Tipo de activo, patente y estado de operación (0155). Nulos sin la migración. */
+  clase: ClaseActivo | null;
+  patente: string | null;
+  estadoOperacion: EstadoOperacion | null;
   /** Depreciación interna (0148): solo de los propios con valor. */
   porcentajeDepreciado: number | null;
   valorActual: number | null;
@@ -119,6 +147,9 @@ type FilaVista = {
   documento: string | null;
   orden_numero: string | null;
   compra_id: string | null;
+  clase?: ClaseActivo | null;
+  patente?: string | null;
+  estado_operacion?: EstadoOperacion | null;
 };
 
 const aFila = (r: FilaVista): ActivoFila => ({
@@ -147,6 +178,9 @@ const aFila = (r: FilaVista): ActivoFila => ({
   documento: r.documento,
   ordenNumero: r.orden_numero,
   compraId: r.compra_id,
+  clase: r.clase ?? null,
+  patente: r.patente ?? null,
+  estadoOperacion: r.estado_operacion ?? null,
 });
 
 export const SIN_IDENTIFICAR = "sin_identificar";
@@ -160,6 +194,11 @@ export type FiltrosActivos = {
   origen: string;
   /** `todos` o un origen de registro. */
   registro?: string;
+  /** `todos`, `sin_tipo` o una clase (0155). */
+  clase?: string;
+  /** Fecha de compra desde / hasta (YYYY-MM-DD), o vacío. */
+  compradoDesde?: string;
+  compradoHasta?: string;
 };
 
 /** Saca lo que rompería la sintaxis de `.or()` de PostgREST. */
@@ -171,6 +210,9 @@ function consulta(f: FiltrosActivos) {
   if (f.donde !== "todos") q = q.eq("lugar", f.donde);
   if (f.origen !== "todos") q = f.origen === SIN_IDENTIFICAR ? q.is("origen", null) : q.eq("origen", f.origen);
   if (f.registro && f.registro !== "todos") q = q.eq("origen_registro", f.registro);
+  if (f.clase && f.clase !== "todos") q = f.clase === "sin_tipo" ? q.is("clase", null) : q.eq("clase", f.clase);
+  if (f.compradoDesde) q = q.gte("fecha", f.compradoDesde);
+  if (f.compradoHasta) q = q.lte("fecha", f.compradoHasta);
   const texto = limpiarBusqueda(f.texto);
   if (texto) {
     q = q.or(["codigo", "nombre", "observaciones", "origen", "contrato_ubicacion", "ubicacion_pagnol", "documento", "orden_numero"].map((c) => `${c}.ilike.*${texto}*`).join(","));
@@ -300,6 +342,9 @@ export type CambiosDeActivo = Partial<{
   valor: number | null;
   fecha: string | null;
   observaciones: string;
+  clase: ClaseActivo | null;
+  patente: string | null;
+  estadoOperacion: EstadoOperacion | null;
 }>;
 
 /** Guarda lo identificado de uno o varios activos (crea la fila de Valar si no existía). */
@@ -323,6 +368,10 @@ export async function guardarActivos(filas: ActivoFila[], c: CambiosDeActivo) {
       valor: c.valor !== undefined ? c.valor : f.valorDe === "valar" ? f.valor : null,
       fecha_compra: c.fecha !== undefined ? c.fecha : f.fecha,
       observaciones: (c.observaciones !== undefined ? c.observaciones : f.observaciones).trim() || null,
+      // 0155: solo si se tocaron, así guardar sigue andando sin la migración.
+      ...(c.clase !== undefined ? { clase: c.clase } : {}),
+      ...(c.patente !== undefined ? { patente: c.patente?.trim().toUpperCase() || null } : {}),
+      ...(c.estadoOperacion !== undefined ? { estado_operacion: c.estadoOperacion } : {}),
       identificado: true,
     };
   });
