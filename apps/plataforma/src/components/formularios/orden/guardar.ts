@@ -1,4 +1,4 @@
-import { actualizar, crear, eliminar } from "@/lib/crud";
+import { actualizar, crear, crearConId, eliminar } from "@/lib/crud";
 import { ivaDe } from "@/lib/iva";
 import { precioConDescuento, type EstadoOrden, type Orden } from "@/lib/ordenes";
 import { cancelarOrdenEnPagnol } from "@/lib/pagnol/navegador";
@@ -11,10 +11,13 @@ import type { Linea } from "./borrador";
  *
  * `orden` es la que se está editando, o `null` si es nueva. `alCrear` se llama
  * apenas existe la cabecera de una orden nueva (ahí suben sus respaldos).
+ *
+ * En una orden nueva el número y el código los pone la base (0157): lo que se
+ * manda se ignora, y se sigue con el código que devuelve. Devuelve ese código.
  */
 export async function guardarOrden({
   orden,
-  ordenId,
+  ordenId: idPropuesto,
   cabecera,
   lineas,
   eliminadas,
@@ -44,7 +47,8 @@ export async function guardarOrden({
   eraOficina: boolean;
   listaEnPesos: (l: Linea) => number;
   alCrear: (id: string) => void;
-}) {
+}): Promise<string> {
+  let ordenId = idPropuesto;
   /* Sacarla de borrador va al final, con los ítems ya guardados: la base revisa
      ahí que la compra tenga sus firmas (0127) y tiene que ver el monto nuevo,
      no el de antes. Si falta una firma, la orden queda en borrador con todo lo
@@ -57,8 +61,8 @@ export async function guardarOrden({
     // Fase 5: una orden anulada deja de esperarse en Pagnol (sin efecto si nunca se anunció).
     if (cabecera.estado === "anulada" && orden.estado !== "anulada") void cancelarOrdenEnPagnol(orden.id);
   } else {
-    await crear("ordenes_compra_proveedor", primero);
-    alCrear(cabecera.id);
+    ordenId = await crearConId("ordenes_compra_proveedor", primero);
+    alCrear(ordenId);
   }
 
   for (const borrada of eliminadas) await eliminar("items_compra", borrada);
@@ -110,4 +114,5 @@ export async function guardarOrden({
   }
 
   if (emite) await actualizar("ordenes_compra_proveedor", ordenId, { estado: cabecera.estado });
+  return ordenId;
 }

@@ -728,7 +728,7 @@ function GastoAlContado({ alCerrar, alGuardado }: { alCerrar: () => void; alGuar
   return (
     <FormularioCompra compra={null} compras={d.compras} contratos={d.contratos} campos={d.campos}
       proveedores={d.proveedores} categorias={d.categorias} alCerrar={alCerrar} alGuardado={alGuardado}
-      alElegirOficina={veOficina ? () => setOficina(true) : undefined} />
+      alElegirOficina={veOficina ? () => setOficina(true) : undefined} paraNomina />
   );
 }
 
@@ -762,7 +762,7 @@ function ReembolsoNuevo({ alCerrar, alGuardado }: { alCerrar: () => void; alGuar
   /* Sin marcar «ya devuelto», el reembolso queda por pagar: al guardarlo se abre
      «Agregar pagos» para sumarlo a esta nómina con la cuenta de la persona. */
   return (
-    <FormularioReembolso compra={null} compras={d.compras} contratos={d.contratos} categorias={d.categorias}
+    <FormularioReembolso compra={null} compras={d.compras} contratos={d.contratos} categorias={d.categorias} paraNomina
       alCerrar={alCerrar} alGuardado={() => alGuardado()} />
   );
 }

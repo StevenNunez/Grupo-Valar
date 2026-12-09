@@ -39,6 +39,13 @@ export type ResultadoRevision = {
 const env = (n: string) => process.env[n]?.trim() || "";
 const esProduccion = () => env("VERCEL_ENV") === "production";
 const destinoDemo = () => env("ALERTAS_DEMO_A") || env("ADMIN_EMAIL") || "hola@teolabs.app";
+/**
+ * Alertas en revisión (09-12-2026): mientras exista ALERTAS_SOLO_A, las alertas
+ * reales le llegan SOLO a esa casilla, con una línea que dice a quién irían.
+ * Así se revisan antes de que les lleguen a los responsables. Al quitarla, van
+ * a sus destinatarios de verdad.
+ */
+const soloA = () => env("ALERTAS_SOLO_A");
 
 /** Revisa y manda. `empresa` limita a una (la de quien aprieta el botón); sin ella, todas. */
 export async function revisarAlertas(
@@ -48,9 +55,11 @@ export async function revisarAlertas(
     urlBase: string;
     /** Probar de verdad fuera de producción: solo la empresa demo (que escribe a ALERTAS_DEMO_A). */
     probarDemo?: boolean;
+    /** Mandar de verdad fuera de producción mientras están en revisión (todo va a ALERTAS_SOLO_A). */
+    enviarRevision?: boolean;
   },
 ): Promise<ResultadoRevision> {
-  const probando = opciones.probarDemo === true && opciones.empresa === "demo";
+  const probando = (opciones.probarDemo === true && opciones.empresa === "demo") || (opciones.enviarRevision === true && !!soloA());
   const simulado = !(esProduccion() || probando) || !smtpConfigurado();
   const { data: vig, error: e1 } = await sb.rpc("alertas_vigentes");
   if (e1) throw new Error(`No se pudieron calcular las alertas: ${e1.message}`);
@@ -76,7 +85,9 @@ export async function revisarAlertas(
 
     const recordatorio = abierta && (previa?.envios ?? 0) > 0;
     const numero = recordatorio ? (previa!.envios ?? 0) + 1 : 1;
-    const para = v.empresa_id === "demo" ? [destinoDemo()] : v.para;
+    const para = v.empresa_id === "demo" ? [destinoDemo()] : soloA() ? [soloA()] : v.para;
+    // En revisión, el correo dice a quién iría de verdad.
+    const iriaA = v.empresa_id !== "demo" && soloA() ? v.para : null;
     const asunto = recordatorio
       ? `Sigue sin resolverse (aviso ${numero}): ${v.titulo}`
       : `Alerta: ${v.titulo}`;
@@ -88,7 +99,7 @@ export async function revisarAlertas(
     let error: string | undefined;
     if (!simulado && para.length > 0) {
       try {
-        const { texto, html } = cuerpoAlerta(v, { recordatorio: !!recordatorio, numero, desde: previa && abierta ? previa : null }, empresa, opciones.urlBase);
+        const { texto, html } = cuerpoAlerta(v, { recordatorio: !!recordatorio, numero, desde: previa && abierta ? previa : null, iriaA }, empresa, opciones.urlBase);
         await enviarCorreoDeOrden({ nombreRemitente: "Plataforma Valar", responderA: null, para: para[0], cc: para.slice(1), asunto, texto, html });
         enviado = true;
       } catch (x) {
@@ -127,7 +138,13 @@ const fecha = (iso: string) => iso.slice(0, 10).split("-").reverse().join("-");
 /** El correo de una alerta, con la cara de Valar y la firma de Teo Labs. */
 export function cuerpoAlerta(
   v: Pick<Vigente, "tipo" | "titulo" | "detalle" | "url">,
-  c: { recordatorio: boolean; numero: number; desde: { ultimo_envio: string | null } | null },
+  c: {
+    recordatorio: boolean;
+    numero: number;
+    desde: { ultimo_envio: string | null } | null;
+    /** En revisión: a quién le llegaría este aviso cuando se active de verdad. */
+    iriaA?: string[] | null;
+  },
   empresa: Pick<DatosEmpresa, "razonSocial" | "rut" | "direccion">,
   urlBase: string,
 ) {
@@ -136,7 +153,11 @@ export function cuerpoAlerta(
   const aviso = c.recordatorio
     ? `Este es el aviso n.º ${c.numero}: el caso sigue sin resolverse. Te volveremos a escribir cada ${DIAS_ENTRE_RECORDATORIOS} días hasta que cambie.`
     : `Te volveremos a avisar cada ${DIAS_ENTRE_RECORDATORIOS} días mientras siga igual. Al resolverlo, dejamos de escribir.`;
+  const revision = c.iriaA
+    ? `En revisión: este aviso todavía no se manda a los responsables. Cuando se active, le llegaría a ${c.iriaA.length ? c.iriaA.join(", ") : "nadie (no hay responsable ni administrador con correo)"}.`
+    : null;
   const texto = [
+    ...(revision ? [revision, ""] : []),
     c.recordatorio ? `Sigue sin resolverse (aviso ${c.numero})` : "Alerta",
     "",
     v.titulo,
@@ -173,6 +194,7 @@ export function cuerpoAlerta(
       </td></tr>
       <tr><td style="background:${color};height:4px;line-height:4px;font-size:0">&nbsp;</td></tr>
       <tr><td style="background:#ffffff;padding:28px">
+        ${revision ? `<div style="margin-bottom:18px;padding:12px 14px;border-radius:10px;background:#eef4f8;border:1px solid #c9dbe6;font-size:13px;line-height:1.5;color:${MARCA.tinta}">${escapar(revision)}</div>` : ""}
         <div style="font-size:11px;font-weight:bold;letter-spacing:1.6px;text-transform:uppercase;color:${color}">${c.recordatorio ? `Sigue sin resolverse · aviso ${c.numero}` : "Alerta"}</div>
         <div style="margin-top:6px;font-size:22px;font-weight:bold;line-height:1.3;color:${MARCA.tinta}">${escapar(v.titulo)}</div>
         <div style="margin-top:14px;font-size:14px;line-height:1.6;color:${MARCA.tinta}">${escapar(v.detalle)}</div>

@@ -83,7 +83,6 @@ export async function generarOrdenDesdeCotizacion({
   solped,
   cotizacion,
   proveedor,
-  numero,
   emisor,
   soloItems,
   cantidades,
@@ -94,7 +93,6 @@ export async function generarOrdenDesdeCotizacion({
   solped: Solped;
   cotizacion: Cotizacion;
   proveedor: Proveedor;
-  numero: string;
   emisor: { nombre: string; correo: string };
   /**
    * Qué ítems de la solicitud entran en ESTA orden, por `solped_item_id`.
@@ -148,17 +146,11 @@ export async function generarOrdenDesdeCotizacion({
   const oficina = esOficina(solped.contratoId);
   const centroCosto = oficina ? await cargarCentroDeSolped(solped.id) : null;
 
-  /* El código interno sale del contrato y de los últimos 6 dígitos del número,
-     así que dos números distintos pueden dar el mismo código ("OC22-001128" y
-     "OC23-001128"). Si el código ya está ocupado por OTRO número se le agrega un
-     sufijo; si está ocupado por el MISMO número, es una OC repetida y se avisa.
-     Desde la 0120 eso lo decide la base, dentro de la misma transacción. */
-  const baseId = `OCP-${solped.contratoId.replace(/^C-/, "")}-${numero.replace(/\D/g, "").slice(-6)}`;
-
+  /* El número (el siguiente de toda la empresa) y el código interno los pone la
+     base al crear la orden (0157); este código es solo provisorio. */
   const cabecera = {
-    id: baseId,
+    id: `OCP-NUEVA-${Date.now()}`,
     contrato_id: solped.contratoId,
-    numero,
     solped_id: solped.id,
     cotizacion_id: cotizacion.id,
     proveedor_id: proveedor.id,
@@ -237,6 +229,8 @@ export async function generarOrdenDesdeCotizacion({
     p_items: lineas,
     p_solped: solped.id,
   });
-  if (!error) return data as string;
-  throw new Error(error.message);
+  if (error) throw new Error(error.message);
+  const id = data as string;
+  const { data: creada } = await supabase.from("ordenes_compra_proveedor").select("numero").eq("id", id).maybeSingle();
+  return { id, numero: (creada as { numero: string } | null)?.numero ?? id };
 }

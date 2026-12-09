@@ -9,10 +9,8 @@ import {
   CampoSeleccion,
   CampoTexto,
   Campos,
-  Confirmacion,
   Dialogo,
   Pie,
-  useBorrado,
   useFormulario,
 } from "../ui/Formulario";
 import { Etiqueta } from "../ui/Chip";
@@ -26,16 +24,13 @@ import { formatearPesosUnitario } from "@/lib/formato";
 import { useUfHoy } from "@/lib/uf";
 import {
   cargarLineasDeOrden,
-  eliminarOrdenCompleta,
   cargarDescuentoDeOrden,
   cargarOrdenEnUf,
   cargarOficinaDeOrden,
   cargarEstimadoDeOrden,
   ufAPrecio,
-  eliminarOrdenConItems,
   estadosOrden,
   precioConDescuento,
-  siguienteNumero,
   ultimoTelefonoDeEmisor,
   type Orden,
 } from "@/lib/ordenes";
@@ -89,8 +84,6 @@ export function FormularioOrden({
 }) {
   const f = useFormulario<BorradorOrden>(borradorDe(orden, contratos, usuario));
   const editando = orden !== null;
-  // Solo Soporte borra una orden con recepciones o facturas (lo vuelve a exigir la base).
-  const esSoporte = usuario.general === "soporte";
   // Una orden nueva arranca con una línea en blanco. Se hace en el
   // inicializador y no en el efecto: llamar a setState en el cuerpo de un
   // efecto provoca un render en cascada.
@@ -187,10 +180,8 @@ export function FormularioOrden({
     olvidarGuardado(claveGuardado);
     setPendiente(null);
   }
-  const borrado = useBorrado("ordenes_compra_proveedor", orden?.id, () => {
-    alGuardado();
-    alCerrar();
-  }, esSoporte ? eliminarOrdenCompleta : eliminarOrdenConItems);
+  /* Una OC no se borra (09-12-2026): se anula o se modifica. Borrarla dejaba un
+     hueco en el correlativo de la empresa (0157). */
 
   // Al abrir: si es nueva, se propone el número siguiente y una línea en
   // blanco. Si es existente, se traen sus ítems.
@@ -235,9 +226,6 @@ export function FormularioOrden({
         );
       });
     } else {
-      siguienteNumero().then((n) => {
-        if (vigente && n) f.setDatos((d) => (d.numero ? d : { ...d, numero: n }));
-      });
       ultimoTelefonoDeEmisor(usuario.correo).then((t) => {
         if (vigente && t) f.setDatos((d) => (d.emisor_telefono ? d : { ...d, emisor_telefono: t }));
       });
@@ -272,13 +260,10 @@ export function FormularioOrden({
   }, [f.datos.contrato_id]);
 
 
-  /* El código interno no se teclea: es el contrato y el correlativo del número.
-     Escribirlo a mano es la forma más común de terminar con dos órdenes con el
-     mismo código, o con uno que no calza con ningún contrato. Es la misma regla
-     con que se arma la orden que nace de una cotización. */
-  const codigoInterno = f.datos.numero
-    ? `OCP-${f.datos.contrato_id.replace(/^C-/, "")}-${f.datos.numero.replace(/\D/g, "").slice(-6)}`
-    : "";
+  /* El número y el código interno no se teclean (0157): al crear la orden la base
+     le pone el siguiente número de toda la empresa, y el código sale de él. Con
+     el número propuesto por la pantalla y editable, dos personas terminaron con
+     la misma OC22-001250 en contratos distintos. */
 
   /* Elegir proveedor copia su ficha adentro de la orden, incluida la forma de
      pago: es lo que hace que no haya que teclear ocho campos que la plataforma
@@ -391,7 +376,11 @@ export function FormularioOrden({
   const respaldos = useRespaldos("ordenes_compra_proveedor", editando ? orden.id : null);
   function onSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const ordenId = editando ? orden.id : codigoInterno;
+    // En una nueva, un código provisorio: la base pone el definitivo (0157).
+    const ordenId = editando ? orden.id : `OCP-NUEVA-${Date.now()}`;
+    // El número no se manda: en una nueva lo pone la base y después no cambia.
+    const { numero, ...sinNumero } = f.datos;
+    void numero;
     if (enUf && !(valorUf > 0)) {
       f.setError("Falta el valor de la UF: sin él no se pueden pasar los precios a pesos.");
       return;
@@ -409,7 +398,7 @@ export function FormularioOrden({
     // El proyecto vacío también: significa "contrato base", y lo que se imprime
     // en ese caso lo resuelve la orden con el nombre del contrato.
     const cabecera = {
-      ...f.datos,
+      ...sinNumero,
       id: ordenId,
       fecha_requerida: f.datos.fecha_requerida || null,
       // Lo impreso en «Proyecto» sale del anexo elegido; sin anexo, la base.
@@ -438,9 +427,10 @@ export function FormularioOrden({
         : {}),
     };
 
+    let guardada = ordenId;
     f.enviar(
-      () =>
-        guardarOrden({
+      async () => {
+        guardada = await guardarOrden({
           orden,
           ordenId,
           cabecera,
@@ -455,10 +445,11 @@ export function FormularioOrden({
           eraOficina,
           listaEnPesos,
           alCrear: (id) => void respaldos.subirA(id),
-        }),
+        });
+      },
       () => {
         olvidarGuardado(claveGuardado);
-        alGuardado(ordenId);
+        alGuardado(guardada);
         alCerrar();
       },
     );
@@ -471,7 +462,7 @@ export function FormularioOrden({
         descripcion={
           editando
             ? "El estado se actualiza solo según lo que se vaya recibiendo y facturando."
-            : "El número viene propuesto con el siguiente de la serie. Puedes cambiarlo."
+            : "El número se asigna al guardar: el siguiente de la serie de toda la empresa."
         }
         abierto
         alCerrar={alCerrar}
@@ -484,12 +475,12 @@ export function FormularioOrden({
           <Campos>
             <CampoTexto
               etiqueta="N° de orden"
-              requerido
-              marcador="OC22-001129"
+              deshabilitado
+              marcador="Se asigna al guardar"
               ayuda={
                 editando
-                  ? "El número que ve el proveedor."
-                  : `El número que ve el proveedor. El código interno se arma solo: ${codigoInterno || "…"}`
+                  ? "El número que ve el proveedor. Lo asignó la plataforma y no se cambia."
+                  : "El que sigue en la serie de toda la empresa. Lo pone la plataforma al guardar."
               }
               {...f.campo("numero")}
             />
@@ -768,24 +759,9 @@ export function FormularioOrden({
             guardando={f.guardando}
             alCancelar={alCerrar}
             textoGuardar={editando ? "Guardar cambios" : "Crear orden"}
-            alEliminar={editando ? borrado.abrir : undefined}
           />
         </form>
       </Dialogo>
-
-      <Confirmacion
-        abierto={borrado.confirmando}
-        titulo="Eliminar orden de compra"
-        detalle={
-          esSoporte
-            ? `Se va a eliminar ${orden?.numero ?? ""} con TODO lo que cuelga de ella: sus ítems, las recepciones, las facturas de esta orden y sus notas de crédito. El gasto desaparece del mes y del Dashboard. No se puede deshacer.`
-            : `Se va a eliminar ${orden?.numero ?? ""}. Se borran también sus ítems, y con ellos el gasto que representaba en el mes. Si ya hay ítems recibidos o facturados, no se podrá borrar: se anula, o se lo pides a Soporte.`
-        }
-        error={borrado.error}
-        procesando={borrado.borrando}
-        alCancelar={borrado.cerrar}
-        alConfirmar={borrado.confirmar}
-      />
     </>
   );
 }

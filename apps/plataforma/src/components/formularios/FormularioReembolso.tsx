@@ -139,7 +139,10 @@ export function FormularioReembolso({
   sugeridos,
   alCerrar,
   alGuardado,
+  paraNomina = false,
 }: {
+  /** Abierto desde la nómina: queda por devolver ahí (sin «Ya se le devolvió»). */
+  paraNomina?: boolean;
   compra: Compra | null;
   /** Gastos ya escritos para una rendición nueva (los documentos del SII elegidos). */
   sugeridos?: GastoSugerido[];
@@ -282,7 +285,7 @@ export function FormularioReembolso({
             comercio: l.comercio.trim(),
             fecha_documento: l.fecha || null,
           })),
-          reembolso: { rendidoPor: persona, devuelto: f.datos.devuelto, fechaDevolucion: f.datos.fecha_devolucion },
+          reembolso: { rendidoPor: persona, devuelto: !paraNomina && f.datos.devuelto, fechaDevolucion: f.datos.fecha_devolucion },
         }),
       () => {
         if (!editando) void respaldos.subirA(codigo);
@@ -356,6 +359,14 @@ export function FormularioReembolso({
               {...f.campo("periodo_control")}
             />
 
+            {paraNomina ? (
+              <Ancho>
+                <p className="rounded-xl border border-mist-deep bg-mist/30 px-4 py-3 text-xs leading-relaxed text-ink-soft">
+                  <span className="font-semibold text-ink">Queda por devolver en esta nómina.</span> Al guardarlo se abre «Agregar pagos»
+                  para sumarlo. Si ya se le devolvió por fuera, ingrésalo en Egresos, no acá.
+                </p>
+              </Ancho>
+            ) : (
             <Ancho>
               <div className="flex flex-col gap-3 rounded-xl border border-mist-deep bg-mist/30 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
                 <label className="flex items-start gap-3">
@@ -379,6 +390,7 @@ export function FormularioReembolso({
                 )}
               </div>
             </Ancho>
+            )}
 
             <Ancho>
               <p className="text-xs text-ink-soft">

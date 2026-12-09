@@ -1,7 +1,5 @@
 "use client";
 
-import { eliminar } from "./crud";
-import { emisorOC } from "./empresa";
 import { traerTodo } from "./paginar";
 import { supabase } from "./supabase";
 
@@ -552,49 +550,6 @@ export async function cargarOrdenesPorRecibirDeSolped(solpedId: string, solpedIt
 }
 
 /**
- * El siguiente número de la serie. Es una sugerencia: el campo se edita.
- *
- * Se calcula acá y no con la función `siguiente_numero_oc()` de la base porque
- * PostgREST solo expone las funciones que tiene en su caché de esquema, y una
- * recién creada puede tardar en aparecer. Proponer un número no vale una
- * dependencia que puede fallar en silencio.
- */
-export async function siguienteNumero(): Promise<string> {
-  const { data, error } = await supabase
-    .from("ordenes_compra_proveedor")
-    .select("numero");
-
-  const porDefecto = `${emisorOC.serieOC}-${String(emisorOC.siguienteCorrelativo).padStart(emisorOC.digitosCorrelativo, "0")}`;
-
-  if (error) {
-    // Que falle la sugerencia no puede impedir emitir una orden.
-    console.warn("No se pudo proponer el número de OC:", error.message);
-    return porDefecto;
-  }
-
-  const numeros = (data ?? []) as { numero: string }[];
-  let mayor = 0;
-  let prefijo = emisorOC.serieOC + "-";
-  let digitos: number = emisorOC.digitosCorrelativo;
-
-  for (const { numero } of numeros) {
-    // Se compara la parte NUMÉRICA, no el texto: como texto, "OC22-9" le
-    // ganaría a "OC22-001128" y propondríamos un número ya usado.
-    const partes = /^(.*-)(\d+)$/.exec(numero ?? "");
-    if (!partes) continue;
-    const valor = Number(partes[2]);
-    if (valor > mayor) {
-      mayor = valor;
-      prefijo = partes[1];
-      digitos = partes[2].length;
-    }
-  }
-
-  if (mayor === 0) return porDefecto;
-  return prefijo + String(mayor + 1).padStart(digitos, "0");
-}
-
-/**
  * El teléfono con que esta persona firmó su última orden. El perfil no guarda
  * teléfono, y teclearlo en cada OC es la forma de terminar con uno distinto en
  * cada una; se propone el último y se corrige si cambió.
@@ -978,48 +933,4 @@ export async function abrirPdfDeOrden(ordenId: string): Promise<string | null> {
   }
 }
 
-/**
- * Borra la orden con todos sus ítems: una OC es un gasto, y sin ella sus líneas
- * no tienen mes ni sentido (quedaban sueltas, contando costo sin período).
- *
- * Se niega si algo ya se recibió o se facturó: ahí hay guías, facturas y pagos
- * que dependen de esas líneas, y borrarlas dejaría la historia incompleta. Para
- * esos casos el camino es anular la orden o cerrar lo pendiente.
- */
-/**
- * Solo Soporte: borra la orden con TODO lo que cuelga (ítems, recepciones,
- * facturas propias y sus notas de crédito). Lo hace una función de la base en
- * una sola transacción (`eliminar_orden_completa`, migración 0087), que vuelve a
- * comprobar que quien llama es Soporte. Es irreversible.
- */
-export async function eliminarOrdenCompleta(ordenId: string) {
-  const { error } = await supabase.rpc("eliminar_orden_completa", { p_orden: ordenId });
-  if (error) {
-    throw new Error(
-      /eliminar_orden_completa/.test(error.message) && /schema cache|not find|does not exist/i.test(error.message)
-        ? "Falta aplicar la migración 0087 en la base."
-        : error.message,
-    );
-  }
-}
 
-export async function eliminarOrdenConItems(ordenId: string) {
-  const { data, error } = await supabase
-    .from("items_compra")
-    .select("id, compra_id, cantidad_recibida")
-    .eq("orden_id", ordenId);
-  if (error) throw new Error(error.message);
-
-  const filas = (data ?? []) as { id: string; compra_id: string | null; cantidad_recibida: number }[];
-  if (filas.some((i) => i.compra_id || Number(i.cantidad_recibida) > 0)) {
-    throw new Error(
-      "Esta orden ya tiene ítems recibidos o facturados, así que no se puede borrar. Anúlala (estado «Anulada») o cierra lo pendiente desde el ciclo de la orden.",
-    );
-  }
-
-  if (filas.length > 0) {
-    const { error: errItems } = await supabase.from("items_compra").delete().eq("orden_id", ordenId);
-    if (errItems) throw new Error(errItems.message);
-  }
-  await eliminar("ordenes_compra_proveedor", ordenId);
-}

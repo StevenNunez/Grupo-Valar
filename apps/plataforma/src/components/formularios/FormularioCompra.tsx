@@ -132,7 +132,14 @@ export function FormularioCompra({
   alCerrar,
   alGuardado,
   alElegirOficina,
+  paraNomina = false,
 }: {
+  /**
+   * Abierto desde la nómina de pago: el gasto entra para pagarse ahí, así que
+   * queda siempre pendiente (sin «Pagada» ni pagos hechos). Lo ya pagado por
+   * fuera se ingresa en Egresos.
+   */
+  paraNomina?: boolean;
   /**
    * Si se da, el selector ofrece también «Oficina Central». Oficina Central no
    * es un contrato: su gasto es un egreso suyo, con su propio formulario, y
@@ -298,8 +305,8 @@ export function FormularioCompra({
           fecha: f.datos.fecha,
           periodoControl: f.datos.periodo_control,
           iva,
-          estadoPago: f.datos.estado_pago,
-          fechaPago: f.datos.estado_pago === "pagada" ? f.datos.fecha_pago : null,
+          estadoPago: paraNomina ? "pendiente" : f.datos.estado_pago,
+          fechaPago: !paraNomina && f.datos.estado_pago === "pagada" ? f.datos.fecha_pago : null,
           datos: propios,
           // Solo se toca si hay boleta (o la hubo): así sin la 0129 lo demás sigue guardando.
           ...(honorarios || compra?.boletaHonorarios
@@ -469,6 +476,14 @@ export function FormularioCompra({
               {...f.campo("periodo_control")}
             />
 
+            {paraNomina ? (
+              <Ancho>
+                <p className="rounded-xl border border-mist-deep bg-mist/30 px-4 py-3 text-xs leading-relaxed text-ink-soft">
+                  <span className="font-semibold text-ink">Queda por pagar en esta nómina.</span> Al guardarlo se abre «Agregar pagos»
+                  para sumarlo. Si ya se pagó por fuera, ingrésalo en Egresos, no acá.
+                </p>
+              </Ancho>
+            ) : (<>
             <CampoSeleccion
               etiqueta="Estado de pago"
               opciones={estadosPago}
@@ -491,6 +506,7 @@ export function FormularioCompra({
                 <PagosHechos activos={enPartes} alActivar={setEnPartes} abonos={abonos} alCambiar={setAbonos} total={neto + iva} />
               </Ancho>
             )}
+            </>)}
 
             <Ancho>
               <div className="flex flex-col gap-2 sm:flex-row sm:items-end">

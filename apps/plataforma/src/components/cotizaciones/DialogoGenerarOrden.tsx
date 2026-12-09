@@ -7,7 +7,6 @@ import { useConsulta } from "@/lib/consulta";
 import { cargarItemsDeCotizacion, condicionDeProveedor, formatearRut, generarOrdenDesdeCotizacion, type ItemCotizado, type AvanceItem, type Cotizacion, type Proveedor, type Solped } from "@/lib/abastecimiento";
 import { cargarAnexos, etiquetaAnexo, proyectoDeAnexo, type Anexo } from "@/lib/anexos";
 import { formatearFecha, formatearNumero, formatearPesos, formatearPesosUnitario } from "@/lib/formato";
-import { siguienteNumero } from "@/lib/ordenes";
 import { claseCelda, Etiqueta, Ayuda, Linea, Dato } from "./piezas";
 
 /* ── Generar la orden: qué se le compra a este proveedor ──────────────────── */
@@ -109,12 +108,10 @@ export function DialogoGenerarOrden({
     setError(null);
     setGuardando(true);
     try {
-      const numero = await siguienteNumero();
-      const id = await generarOrdenDesdeCotizacion({
+      const { numero } = await generarOrdenDesdeCotizacion({
         solped,
         cotizacion,
         proveedor,
-        numero,
         emisor,
         soloItems: [...marcados],
         cantidades: Object.fromEntries(comprables.map((i) => [i.solpedItemId, cantidadDe(i)])),
@@ -125,7 +122,7 @@ export function DialogoGenerarOrden({
           return anexo ? proyectoDeAnexo(anexo) : null;
         })(),
       });
-      alCreada(numero || id);
+      alCreada(numero);
     } catch (e) {
       setError(mensajeParaPersona(e, "CotizacionesDeSolped"));
       setGuardando(false);
