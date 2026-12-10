@@ -533,6 +533,14 @@ export type FondoPorRendir = {
   repuestoPor: string | null;
   /** Abierto, sin reponer y con menos del avisoPct por gastar (0152). */
   porAgotarse: boolean;
+  /** caja_chica: plata por rendir. reembolso: el pago de lo que la persona rindió de más; no se rinde (0159). */
+  tipo: "caja_chica" | "reembolso";
+  /** Del reembolso: la rendición que paga (0159). */
+  rendicionId: string | null;
+  /** Caja chica entregada desde otra (Esteban → Melina): para la de origen cuenta como rendida (0159). */
+  desdeFondo: string | null;
+  /** Reembolsos de las rendiciones de esta caja chica: suman al saldo (0159). */
+  reembolsado: number;
 };
 
 export async function cargarFondos(): Promise<FondoPorRendir[]> {
@@ -565,6 +573,11 @@ export async function cargarFondos(): Promise<FondoPorRendir[]> {
       reponeA: f.repone_a ?? null,
       repuestoPor: f.repuesto_por ?? null,
       porAgotarse: Boolean(f.por_agotarse),
+      // Sin la 0159 estas columnas no vienen: todo es caja chica.
+      tipo: f.tipo === "reembolso" ? "reembolso" : "caja_chica",
+      rendicionId: f.rendicion_id ?? null,
+      desdeFondo: f.desde_fondo ?? null,
+      reembolsado: Number(f.reembolsado ?? 0),
     };
   });
 }
@@ -579,6 +592,8 @@ export async function crearFondo(f: {
   avisoPct?: number;
   /** Al reponer: el fondo que se repone (0152). */
   reponeA?: string | null;
+  /** Sale de otra caja chica, no del banco: queda entregada ese día (0159). */
+  desdeFondo?: { id: string; fecha: string } | null;
 }) {
   return crearConId("fondos_por_rendir", {
     contrato_id: f.contratoId,
@@ -588,6 +603,7 @@ export async function crearFondo(f: {
     monto: f.monto,
     ...(f.avisoPct != null ? { aviso_pct: f.avisoPct } : {}),
     ...(f.reponeA ? { repone_a: f.reponeA } : {}),
+    ...(f.desdeFondo ? { desde_fondo: f.desdeFondo.id, entregado_en: f.desdeFondo.fecha } : {}),
   });
 }
 

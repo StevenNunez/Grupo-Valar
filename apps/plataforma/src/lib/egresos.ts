@@ -604,11 +604,21 @@ export type EtapaOrden = "emitida" | "recibida" | "parcial" | "facturada" | "pag
 
 /** Con `contratoId`, solo los de ese contrato (el informe de cierre): pedir todos y filtrar acá pasó el tiempo máximo de la base. */
 export async function cargarEgresosTerceros(contratoId?: string): Promise<EgresoTercero[]> {
-  let consulta = supabase.from("egresos_terceros").select("*");
-  if (contratoId) consulta = consulta.eq("contrato_id", contratoId);
-  const { data, error } = await consulta
-    .order("periodo", { ascending: false })
-    .order("fecha", { ascending: false });
+  /* Por tandas: la base entrega 1000 filas por pedido y el resto no llega, sin
+     aviso. El orden termina en origen+id+contrato+período+anexo para que las
+     tandas no repitan ni salten filas: una OC o una compra repartida sale en
+     varias filas con el mismo id. */
+  const { data, error } = await todasLasFilas((d, h) => {
+    const q = supabase.from("egresos_terceros").select("*");
+    return (contratoId ? q.eq("contrato_id", contratoId) : q)
+      .order("periodo", { ascending: false })
+      .order("fecha", { ascending: false })
+      .order("origen")
+      .order("id")
+      .order("contrato_id")
+      .order("anexo_id")
+      .range(d, h);
+  });
 
   if (error) throw new Error(error.message);
 

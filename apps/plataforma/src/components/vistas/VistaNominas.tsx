@@ -7,7 +7,7 @@ import { Buscador, coincide } from "../ui/Buscador";
 import { Dialogo } from "../ui/Formulario";
 import { Contenido, Encabezado } from "../ui/Vista";
 import { FormularioCompra } from "../formularios/FormularioCompra";
-import { FormularioReembolso } from "../formularios/FormularioReembolso";
+import { FormularioRendicion } from "../formularios/FormularioRendicion";
 import { FormularioOficina } from "./VistaOficinaCentral";
 import { CENTRO_GENERAL, cargarCatalogoOficina } from "@/lib/oficina-central";
 import { CajaChicaNueva, CuentaDePersona, CuentaDeProveedor, rutComoCuenta } from "../nomina/PagoAPersona";
@@ -598,7 +598,7 @@ function DialogoAgregar({ datos, alCerrar, alCambiar }: { datos: DatosDetalle; a
       <div className="max-h-[55vh] overflow-y-auto px-6 py-4">
         {fondos.length > 0 && (
           <>
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-soft">Caja chica por entregar</p>
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-soft">Caja chica y reembolsos por entregar</p>
             <ul className="mb-5 divide-y divide-mist rounded-xl border border-mist">
               {fondos.map((f) => (
                 <li key={f.id} className="flex items-center gap-3 px-4 py-2.5 text-sm">
@@ -747,24 +747,13 @@ function GastoDeOficina({ alCerrar, alGuardado }: { alCerrar: () => void; alGuar
   );
 }
 
-/* ── Reembolso nuevo: la rendición de Egresos, que queda por devolver ────── */
+/* ── Reembolso nuevo: una rendición sin caja chica (0159) ─────────────────── */
 
+/* Lo que alguien pagó de su bolsillo: sus documentos quedan como gasto en su
+   centro de costo y el reembolso, por pagar. Al guardar se abre «Agregar pagos»
+   para sumarlo a esta nómina con la cuenta de la persona. */
 function ReembolsoNuevo({ alCerrar, alGuardado }: { alCerrar: () => void; alGuardado: () => void }) {
-  const { estado } = useConsulta<Apoyo>(cargarApoyo);
-  if (estado.estado !== "listo") {
-    return (
-      <Dialogo abierto alCerrar={alCerrar} titulo="Reembolso nuevo">
-        <p className="px-6 py-8 text-sm text-ink-soft">{estado.estado === "error" ? estado.mensaje : "Cargando…"}</p>
-      </Dialogo>
-    );
-  }
-  const d = estado.datos;
-  /* Sin marcar «ya devuelto», el reembolso queda por pagar: al guardarlo se abre
-     «Agregar pagos» para sumarlo a esta nómina con la cuenta de la persona. */
-  return (
-    <FormularioReembolso compra={null} compras={d.compras} contratos={d.contratos} categorias={d.categorias} paraNomina
-      alCerrar={alCerrar} alGuardado={() => alGuardado()} />
-  );
+  return <FormularioRendicion rendicion={null} inicial={{ personaRut: "", personaNombre: "", fondoId: null }} alCerrar={alCerrar} alGuardado={() => alGuardado()} />;
 }
 
 /* ── Caja chica nueva, directo a esta nómina ──────────────────────────────── */

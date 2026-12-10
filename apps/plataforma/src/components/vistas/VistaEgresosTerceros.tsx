@@ -4,6 +4,13 @@ import { useFiltro } from "@/lib/vista-guardada";
 import { useMemo, useState } from "react";
 import { FormularioCompra } from "../formularios/FormularioCompra";
 import { FormularioReembolso } from "../formularios/FormularioReembolso";
+import { FormularioRendicion } from "../formularios/FormularioRendicion";
+
+/** El código de la rendición de la que salió un reembolso: RE-<contrato>-<mes>-RN0001 → RN-0001 (0159). */
+const rendicionDe = (id: string | null | undefined) => {
+  const m = /-RN(\d{4,})$/.exec(id ?? "");
+  return m ? `RN-${m[1]}` : null;
+};
 import { CicloOrden } from "../CicloOrden";
 import { FormularioServicio } from "../formularios/FormularioServicio";
 import { DialogoAdjuntos } from "../ui/Adjuntos";
@@ -243,7 +250,25 @@ export function VistaEgresosTerceros() {
               />
             )}
 
-            {(creando === "reembolso" || (edicion.registro?.origen === "compra" && edicion.registro.rendidoPor)) && (
+            {/* Un reembolso nuevo, o uno que salió de una rendición (0159): se abre la rendición entera. */}
+            {(creando === "reembolso" || rendicionDe(edicion.registro?.id)) && (
+              <FormularioRendicion
+                rendicion={null}
+                rendicionId={rendicionDe(edicion.registro?.id) ?? undefined}
+                inicial={creando === "reembolso" ? { personaRut: "", personaNombre: "", fondoId: null } : undefined}
+                alCerrar={() => {
+                  setCreando(null);
+                  edicion.cerrar();
+                }}
+                alGuardado={() => {
+                  setCreando(null);
+                  edicion.cerrar();
+                  recargar();
+                }}
+              />
+            )}
+
+            {creando !== "reembolso" && !rendicionDe(edicion.registro?.id) && edicion.registro?.origen === "compra" && edicion.registro.rendidoPor && (
               <FormularioReembolso
                 compra={
                   edicion.registro
@@ -257,10 +282,7 @@ export function VistaEgresosTerceros() {
                   setCreando(null);
                   edicion.cerrar();
                 }}
-                alGuardado={(id) => {
-                  recargar();
-                  if (id && creando === "reembolso") setAdjuntarReembolso(id);
-                }}
+                alGuardado={() => recargar()}
               />
             )}
 

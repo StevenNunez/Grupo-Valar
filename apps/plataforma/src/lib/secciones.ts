@@ -195,7 +195,7 @@ export const seccionesAbastecimiento: Seccion[] = [
       { titulo: "Por pagar", href: `${RAIZ_ABASTECIMIENTO}/pagos/`, permiso: "pagos.ver" },
       { titulo: "Nóminas", href: `${RAIZ_ABASTECIMIENTO}/pagos/nominas/`, permiso: "pagos.ver" },
       { titulo: "Cuentas bancarias", href: `${RAIZ_ABASTECIMIENTO}/pagos/cuentas-bancarias/`, permiso: "pagos.ver" },
-      { titulo: "Fondos por rendir", href: `${RAIZ_ABASTECIMIENTO}/pagos/fondos/`, permiso: "pagos.ver" },
+      { titulo: "Cajas chicas y rendiciones", href: `${RAIZ_ABASTECIMIENTO}/pagos/fondos/`, permiso: "pagos.ver" },
       { titulo: "Tarjeta de crédito", href: `${RAIZ_ABASTECIMIENTO}/pagos/tarjeta/`, permiso: "pagos.ver" },
     ],
   },

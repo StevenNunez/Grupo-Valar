@@ -312,7 +312,7 @@ function FormularioCuentaDeProveedor({ proveedorId, monto, inicial, deLaFicha, b
 /**
  * Entregar caja chica (o reponerla) sin salir de la nómina: crea el fondo por
  * rendir y lo agrega como pago. Entregar no es costo; el costo nace cuando la
- * persona rinde sus boletas (Pagos → Fondos por rendir).
+ * persona rinde sus boletas (Pagos → Cajas chicas y rendiciones).
  */
 export function CajaChicaNueva({
   nominaId,
