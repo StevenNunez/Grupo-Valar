@@ -35,6 +35,9 @@ import {
 import type { FilaCategoria } from "@/lib/dashboard";
 import { useUsuario } from "@/lib/sesion";
 import { CampoConPagnol, unidadDesdePagnol } from "../ui/CampoConPagnol";
+import { materialIdentico, useNombresDeMateriales } from "@/lib/pagnol/buscador-materiales";
+import { leerListadoPegado } from "@/lib/pegado-solicitud";
+import { PanelListadoSolicitud, type ItemLeido } from "./PanelListadoSolicitud";
 
 /**
  * La solicitud de pedido.
@@ -304,6 +307,55 @@ export function FormularioSolped({
     setLineas((ls) => ls.filter((l) => l.id !== linea.id));
   }
 
+  /* El buscador rápido: la lista de nombres de Pagnol se pide al abrir la
+     solicitud, para que esté lista cuando se escriba el primer ítem. */
+  const { lista: materiales } = useNombresDeMateriales();
+
+  /* Pegar un listado: lo que se pegue se lee como ítems, y los que son
+     idénticos a un material de Pagnol quedan enlazados solos. */
+  const [pegando, setPegando] = useState(false);
+  const [textoPegado, setTextoPegado] = useState("");
+  const leidos: ItemLeido[] = useMemo(
+    () =>
+      leerListadoPegado(textoPegado).map((item) => {
+        const material = materiales ? materialIdentico(materiales, item.descripcion) : null;
+        const unidad = item.unidad ? unidadDesdePagnol(item.unidad) : material ? unidadDesdePagnol(material.unidad_medida) : "UN";
+        return { ...item, unidad, material };
+      }),
+    [textoPegado, materiales],
+  );
+
+  function agregarLeidos(items: ItemLeido[]) {
+    setLineas((ls) => {
+      // La línea en blanco con que arranca la solicitud no se queda arriba del listado.
+      const conAlgo = ls.filter((l) => l.descripcion.trim() || !l.nuevo);
+      return [
+        ...conAlgo,
+        ...items.map((item, i) => ({
+          ...lineaVacia(conAlgo.length + i),
+          descripcion: item.material?.nombre ?? item.descripcion,
+          unidad: item.unidad,
+          cantidad: item.cantidad,
+          observacion: item.observacion,
+          pagnol_material_id: item.material?.id ?? "",
+          pagnol_codigo: item.material?.codigo ?? "",
+        })),
+      ];
+    });
+    setTextoPegado("");
+    setPegando(false);
+  }
+
+  /** Pegar varias filas directo en una descripción también sirve: abre el panel con ellas. */
+  function alPegarEnCelda(e: React.ClipboardEvent<HTMLInputElement>) {
+    const texto = e.clipboardData.getData("text");
+    if (!texto.includes("\t") && !texto.trim().includes("\n")) return;
+    if (leerListadoPegado(texto).length === 0) return;
+    e.preventDefault();
+    setTextoPegado(texto);
+    setPegando(true);
+  }
+
   const respaldos = useRespaldos("solped", editando ? solped.id : null);
   function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -483,17 +535,41 @@ export function FormularioSolped({
                   </p>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={() => setLineas((ls) => [...ls, lineaVacia(ls.length)])}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-mist-deep px-4 py-2 text-sm font-semibold text-ink-soft transition-colors hover:border-ink hover:text-ink"
-              >
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true">
-                  <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-                </svg>
-                Agregar ítem
-              </button>
+              <div className="flex shrink-0 flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPegando((p) => !p)}
+                  aria-expanded={pegando}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-cyan px-4 py-2 text-sm font-semibold text-cyan-deep transition-colors hover:bg-cyan/5"
+                >
+                  Pegar listado
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLineas((ls) => [...ls, lineaVacia(ls.length)])}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-mist-deep px-4 py-2 text-sm font-semibold text-ink-soft transition-colors hover:border-ink hover:text-ink"
+                >
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true">
+                    <path d="M12 5v14M5 12h14" strokeLinecap="round" />
+                  </svg>
+                  Agregar ítem
+                </button>
+              </div>
             </div>
+
+            {pegando && (
+              <PanelListadoSolicitud
+                texto={textoPegado}
+                setTexto={setTextoPegado}
+                items={leidos}
+                listaCargada={materiales !== null}
+                alAgregar={() => agregarLeidos(leidos)}
+                alCerrar={() => {
+                  setTextoPegado("");
+                  setPegando(false);
+                }}
+              />
+            )}
 
             <div className="overflow-x-auto">
               <table className="lineas-movil w-full md:min-w-[46rem] border-collapse text-sm">
@@ -535,6 +611,8 @@ export function FormularioSolped({
                             )
                           }
                           enlazado={l.pagnol_material_id ? l.pagnol_codigo || "enlazado" : null}
+                          onPaste={alPegarEnCelda}
+                          sugerencias
                           placeholder="Cinta aisladora color rojo"
                           className={claseCelda}
                         />

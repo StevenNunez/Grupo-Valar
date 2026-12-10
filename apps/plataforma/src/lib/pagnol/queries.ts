@@ -1,7 +1,8 @@
 import "server-only";
 
+import { unstable_cache } from "next/cache";
 import { clientePagnol, PagnolNoConfigurado } from "./client";
-import type { ExistenciasPagnol, MaterialPagnol, ProveedorPagnol, Resultado } from "./tipos";
+import type { ExistenciasPagnol, MaterialPagnol, NombreDeMaterial, ProveedorPagnol, Resultado } from "./tipos";
 
 /**
  * Lo que la plataforma le pregunta a Pagnol. Cada función devuelve el
@@ -88,6 +89,36 @@ export const todosLosMateriales = () =>
     const { data, response } = await clientePagnol("pagnol:materiales", 120).GET("/materiales", { params: { query: { limit: 100, cursor } } });
     return { data, estado: response.status };
   });
+
+/**
+ * Los nombres de los materiales activos, para el buscador de la solicitud: el
+ * navegador los trae una vez y busca al teclear, sin ir a Pagnol por cada letra.
+ *
+ * Traer el catálogo entero toma ~18 s (15 páginas de 100, medido el 10-12-2026),
+ * así que la lista ya armada queda en la caché del servidor con el tag de los
+ * materiales: el webhook de Pagnol la limpia cuando algo cambia, y además se
+ * renueva cada hora por si se perdió un aviso. Un error se lanza para que NO
+ * quede guardado; afuera se vuelve a convertir en un mensaje para la pantalla.
+ */
+const nombresEnCache = unstable_cache(
+  async (): Promise<NombreDeMaterial[]> => {
+    const r = await todosLosMateriales();
+    if (!r.ok) throw new Error(r.error);
+    return r.datos
+      .filter((m) => m.activo)
+      .map(({ id, codigo, nombre, unidad_medida, categoria, stock_actual, rastreable }) => ({ id, codigo, nombre, unidad_medida, categoria, stock_actual, rastreable }));
+  },
+  ["pagnol-nombres-de-materiales"],
+  { tags: ["pagnol:materiales"], revalidate: 3600 },
+);
+
+export async function nombresDeMateriales(): Promise<Resultado<NombreDeMaterial>> {
+  try {
+    return { ok: true, datos: await nombresEnCache(), siguiente: null };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error && e.message ? e.message : mensajeDeError(null, e) };
+  }
+}
 
 /** Dónde está el stock de un material: por pañol y contrato. */
 export async function existenciasDe(id: string): Promise<{ ok: true; existencias: ExistenciasPagnol } | { ok: false; error: string }> {

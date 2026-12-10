@@ -65,6 +65,7 @@ export function TablaLineas({
                     )
                   }
                   enlazado={l.pagnol_material_id ? l.pagnol_codigo || "enlazado" : null}
+                  sugerencias
                   onPaste={alPegarEnCelda}
                   placeholder="Disco de corte 4½″"
                   className={claseCelda}

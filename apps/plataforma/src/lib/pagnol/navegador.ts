@@ -1,7 +1,7 @@
 "use client";
 
 import { supabase } from "../supabase";
-import type { EnvioDeCompra, ExistenciasPagnol, MaterialPagnol, PanolPagnol, ProveedorPagnol, Resultado, ResumenEnvio } from "./tipos";
+import type { EnvioDeCompra, ExistenciasPagnol, MaterialPagnol, NombreDeMaterial, PanolPagnol, ProveedorPagnol, Resultado, ResumenEnvio } from "./tipos";
 
 /**
  * El lado del navegador de la búsqueda en Pagnol. No habla con Pagnol: habla
@@ -76,6 +76,8 @@ export async function resolverSolicitudDePagnol(webhookId?: string, contratoId?:
 
 export const catalogoDePagnol = {
   materiales: () => llamar<Resultado<MaterialPagnol>>("/api/pagnol/catalogo/?recurso=materiales", "GET"),
+  /** Solo nombres: lo usa `buscador-materiales.ts`, que la guarda mientras la app está abierta. */
+  nombres: () => llamar<Resultado<NombreDeMaterial>>("/api/pagnol/catalogo/?recurso=nombres", "GET"),
 };
 
 export const existenciasDeMaterial = (id: string) =>

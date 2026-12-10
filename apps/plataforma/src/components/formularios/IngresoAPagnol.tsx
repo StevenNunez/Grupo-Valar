@@ -11,7 +11,7 @@ import {
   listarPanolesDePagnol,
   type OrigenDeCompra,
 } from "@/lib/pagnol/navegador";
-import type { EnvioDeCompra, MaterialPagnol, PanolPagnol } from "@/lib/pagnol/tipos";
+import type { EnvioDeCompra, NombreDeMaterial, PanolPagnol } from "@/lib/pagnol/tipos";
 import { formatearPesos } from "@/lib/formato";
 
 /**
@@ -32,7 +32,7 @@ export type LineaDelDocumento = { descripcion: string; cantidad: number; precio_
 type Fila = {
   clave: string;
   texto: string;
-  material: MaterialPagnol | null;
+  material: NombreDeMaterial | null;
   cantidad: number;
   valor_unitario: number;
 };

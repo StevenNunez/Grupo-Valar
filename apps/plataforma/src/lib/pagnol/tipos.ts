@@ -6,6 +6,9 @@ export type ProveedorPagnol = components["schemas"]["Proveedor"];
 export type ActivoPagnol = components["schemas"]["Activo"];
 export type ExistenciasPagnol = components["schemas"]["Existencias"];
 
+/** Lo justo de un material para sugerirlo al escribir (la lista liviana del buscador). */
+export type NombreDeMaterial = Pick<MaterialPagnol, "id" | "codigo" | "nombre" | "unidad_medida" | "categoria" | "stock_actual" | "rastreable">;
+
 /** Lo que devuelve cada búsqueda: los datos, o un error escrito para la pantalla. */
 export type Resultado<T> =
   | { ok: true; datos: T[]; siguiente: string | null }

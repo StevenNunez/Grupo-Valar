@@ -7,7 +7,7 @@ import {
   listarPanolesDePagnol,
   type AnuncioDeOrden,
 } from "@/lib/pagnol/navegador";
-import type { MaterialPagnol, PanolPagnol } from "@/lib/pagnol/tipos";
+import type { NombreDeMaterial, PanolPagnol } from "@/lib/pagnol/tipos";
 import { CampoConPagnol } from "./ui/CampoConPagnol";
 import { actualizar } from "@/lib/crud";
 
@@ -89,9 +89,9 @@ export function PanelPagnolDeOrden({ ordenId, anuncio, puedeEscribir, alCambiar,
      catálogo corresponde, que es lo que Pagnol necesita para esperar la compra. */
   const [buscando, setBuscando] = useState<Record<string, string>>({});
   const [enlazando, setEnlazando] = useState<string | null>(null);
-  const [elegidos, setElegidos] = useState<Record<string, MaterialPagnol | null>>({});
+  const [elegidos, setElegidos] = useState<Record<string, NombreDeMaterial | null>>({});
 
-  async function enlazar(linea: LineaEnlazable, material: MaterialPagnol | null) {
+  async function enlazar(linea: LineaEnlazable, material: NombreDeMaterial | null) {
     setEnlazando(linea.id);
     setMensaje(null);
     try {
