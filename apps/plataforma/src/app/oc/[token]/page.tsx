@@ -2,8 +2,7 @@ import type { Metadata } from "next";
 import { FirmaTeoLabs } from "@/components/FirmaTeoLabs";
 import { LogoMark } from "@/components/Logo";
 import { DATOS_POR_DEFECTO, type DatosEmpresa } from "@/lib/empresa";
-import { formatearFecha, formatearPesos, formatearPesosUnitario } from "@/lib/formato";
-import { formatearPrecioUf } from "@/lib/ordenes";
+import { formatearFecha, formatearPesos, formatearPesosUnitario, formatearPrecioUf } from "@/lib/formato";
 import { abrirEnlace } from "@/lib/oc-envio/publico";
 import { ConfirmarOrden } from "./ConfirmarOrden";
 

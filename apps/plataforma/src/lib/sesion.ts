@@ -74,22 +74,54 @@ function iniciales(nombre: string, correo: string) {
 /** Un corte o una espera agotada: se arregla volviendo a pedir, no es un "no tienes acceso". */
 const ES_DE_RED = /failed to fetch|network|load failed|fetch failed|tiempo agotado|timed out|timeout|aborted|\b(502|503|504|520|522|524)\b/i;
 const INTENTOS_PERFIL = 3;
+/* Cada intento de leer el perfil espera a lo más esto. Responde en ~300 ms; el
+   plazo general de lecturas (20 s, en supabase.ts) es para informes pesados, y
+   con él una sola lectura colgada pasaba los 15 s del aviso de entrada antes de
+   reintentarse. */
+const PLAZO_PERFIL_MS = 6_000;
 const esperar = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/* En qué paso va la entrada, para que el aviso de "más de 15 s" diga dónde se
+   quedó (05-12: se repetía con una persona y el registro no decía en qué). */
+let etapaDeEntrada = "esperando la sesión de Supabase";
+const inicioDeEntrada = Date.now();
+export function comoVaLaEntrada() {
+  return `${etapaDeEntrada} · ${Math.round((Date.now() - inicioDeEntrada) / 1000)} s desde que abrió`;
+}
 
 /** Trae el perfil del usuario. Si aún no existe, arma uno mínimo con el correo. */
 async function cargarUsuario(id: string, correo: string): Promise<Usuario> {
   let perfil, accesos, permisos;
   for (let intento = 1; ; intento++) {
+    const pendientes = new Set(["perfil", "accesos", "permisos"]);
+    const anotar = () => {
+      etapaDeEntrada = `leyendo el acceso (intento ${intento} de ${INTENTOS_PERFIL}); falta: ${[...pendientes].join(", ") || "nada"}`;
+    };
+    const listo = <T,>(nombre: string) => (r: T) => {
+      pendientes.delete(nombre);
+      anotar();
+      return r;
+    };
+    anotar();
+    const control = new AbortController();
+    const reloj = setTimeout(
+      () => control.abort(new TypeError(`Failed to fetch: el acceso no respondió en ${PLAZO_PERFIL_MS / 1000} s (tiempo agotado)`)),
+      PLAZO_PERFIL_MS,
+    );
     [perfil, accesos, permisos] = await Promise.all([
       supabase
         .from("perfiles")
         .select("nombre, cargo, rol, empresa_id, acceso_general")
         .eq("id", id)
-        .maybeSingle(),
-      supabase.from("accesos").select("modulo_id, nivel").eq("usuario_id", id),
-      supabase.rpc("mis_permisos"),
+        .abortSignal(control.signal)
+        .maybeSingle()
+        .then(listo("perfil")),
+      supabase.from("accesos").select("modulo_id, nivel").eq("usuario_id", id).abortSignal(control.signal).then(listo("accesos")),
+      supabase.rpc("mis_permisos").abortSignal(control.signal).then(listo("permisos")),
     ]);
+    clearTimeout(reloj);
     const fallo = [perfil, accesos, permisos].find((r) => r.error)?.error;
+    if (fallo) etapaDeEntrada = `reintentando el acceso tras: ${fallo.message.slice(0, 120)}`;
     if (!fallo) break;
     if (intento < INTENTOS_PERFIL) {
       await esperar(1000 * intento);
@@ -319,6 +351,7 @@ export function useSesion(): EstadoSesion {
       }
 
       const { id, email } = sesion.user;
+      if (!actual) etapaDeEntrada = `sesión recibida (${evento}), por leer el acceso`;
       // Supabase avisa varias veces (sesión inicial, token renovado): con el mismo
       // usuario ya cargado no hace falta volver a pedir el perfil.
       if (actual?.id === id) return;

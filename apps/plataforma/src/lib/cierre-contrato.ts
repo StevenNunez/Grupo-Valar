@@ -152,10 +152,10 @@ export async function cargarDetalleCierre(
   const quiere = (p: ParteInforme) => partes.includes(p);
   const [anexos, ciclos, egresos, servicios, personal, activos] = await Promise.all([
     cargarAnexos().catch(() => [] as Anexo[]),
-    quiere("edp") ? cargarCiclo() : Promise.resolve([] as Ciclo[]),
-    quiere("gastos") ? cargarEgresosTerceros() : Promise.resolve([] as EgresoTercero[]),
-    quiere("gastos") ? cargarServicios() : Promise.resolve([] as Servicio[]),
-    quiere("sueldos") ? cargarPersonal() : Promise.resolve([] as CostoPersonal[]),
+    quiere("edp") ? cargarCiclo(contratoId) : Promise.resolve([] as Ciclo[]),
+    quiere("gastos") ? cargarEgresosTerceros(contratoId) : Promise.resolve([] as EgresoTercero[]),
+    quiere("gastos") ? cargarServicios(contratoId) : Promise.resolve([] as Servicio[]),
+    quiere("sueldos") ? cargarPersonal(contratoId) : Promise.resolve([] as CostoPersonal[]),
     // Sin acceso a Activos (oficina_central.ver), la parte sale vacía en vez de romper el informe.
     quiere("activos") ? activosDelContrato(contratoId).catch(() => [] as ActivoFila[]) : Promise.resolve([] as ActivoFila[]),
   ]);

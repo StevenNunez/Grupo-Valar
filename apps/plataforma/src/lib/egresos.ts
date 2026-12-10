@@ -360,10 +360,11 @@ type FilaPersonal = {
   contratos: { nombre: string } | null;
 };
 
-export async function cargarPersonal(): Promise<CostoPersonal[]> {
+export async function cargarPersonal(contratoId?: string): Promise<CostoPersonal[]> {
   // Por tandas: una fila por contrato, categoría y mes pasa las 1000 con el tiempo.
-  const { data, error } = await todasLasFilas((d, h) =>
-    supabase
+  // Con `contratoId`, solo ese contrato (el informe de cierre).
+  const { data, error } = await todasLasFilas((d, h) => {
+    const q = supabase
       .from("costos_personal")
       .select(
         "id, contrato_id, anexo_id, categoria_id, faena, periodo, dotacion, horas_hombre, remuneraciones, " +
@@ -371,12 +372,13 @@ export async function cargarPersonal(): Promise<CostoPersonal[]> {
           "hh_feriado_compensado, hh_apoyo_oficina, hh_otras, horas_extra_cantidad, " +
           "monto_hh_reemplazo, monto_hh_parada_planta, monto_hh_feriado_compensado, monto_hh_apoyo_oficina, monto_hh_otras, " +
           "total_no_imponible, otros_haberes, otros_haberes_detalle, descuento_trabajador, leyes_sociales, aporte_patronal, costo_total, datos, contratos(nombre)",
-      )
+      );
+    return (contratoId ? q.eq("contrato_id", contratoId) : q)
       .order("periodo", { ascending: false })
       .order("contrato_id")
       .order("id")
-      .range(d, h),
-  );
+      .range(d, h);
+  });
 
   if (error) throw new Error(error.message);
 
@@ -503,8 +505,11 @@ type FilaServicio = {
 const COLUMNAS_SERVICIO =
   "id, contrato_id, anexo_id, categoria_id, contratista, documento, detalle, tipo_servicio, tipo, neto, iva, total, fecha, desde, hasta, recurrente, periodicidad, estado_pago, fecha_factura, plazo_dias, fecha_vencimiento, fecha_pago, datos, contratos(nombre)";
 
-export async function cargarServicios(): Promise<Servicio[]> {
-  const consultar = (columnas: string) => supabase.from("servicios").select(columnas).order("fecha", { ascending: false });
+export async function cargarServicios(contratoId?: string): Promise<Servicio[]> {
+  const consultar = (columnas: string) => {
+    const q = supabase.from("servicios").select(columnas);
+    return (contratoId ? q.eq("contrato_id", contratoId) : q).order("fecha", { ascending: false });
+  };
   let { data, error } = await consultar(`${COLUMNAS_SERVICIO}, boleta_honorarios, retencion, proveedor_id`);
   // Sin la 0143 la lista sigue cargando, sin el enlace al proveedor.
   if (error && /proveedor_id/.test(error.message)) ({ data, error } = await consultar(`${COLUMNAS_SERVICIO}, boleta_honorarios, retencion`));
@@ -597,10 +602,11 @@ export type EgresoTercero = {
 /** Hasta dónde llegó una OC: emitida → recibida → facturada (parcial o total) → pagada. */
 export type EtapaOrden = "emitida" | "recibida" | "parcial" | "facturada" | "pagada";
 
-export async function cargarEgresosTerceros(): Promise<EgresoTercero[]> {
-  const { data, error } = await supabase
-    .from("egresos_terceros")
-    .select("*")
+/** Con `contratoId`, solo los de ese contrato (el informe de cierre): pedir todos y filtrar acá pasó el tiempo máximo de la base. */
+export async function cargarEgresosTerceros(contratoId?: string): Promise<EgresoTercero[]> {
+  let consulta = supabase.from("egresos_terceros").select("*");
+  if (contratoId) consulta = consulta.eq("contrato_id", contratoId);
+  const { data, error } = await consulta
     .order("periodo", { ascending: false })
     .order("fecha", { ascending: false });
 
@@ -623,11 +629,16 @@ export async function cargarEgresosTerceros(): Promise<EgresoTercero[]> {
      pagado entero o en cuotas. La vista calcula esto a precio de la orden, que no
      es lo que dice la factura, y no sabe de cuotas. */
   const deFacturas = new Map<string, { facturado: number; pagado: number }>();
-  const { data: facturas } = await supabase
+  const ordenesDelContrato = contratoId
+    ? [...new Set((data ?? []).map((f) => f.orden_id as string | null).filter((o): o is string => !!o))]
+    : null;
+  let consultaFacturas = supabase
     .from("compras")
     .select("orden_id, total, pagado, estado_pago, notas_credito(total)")
     .not("orden_id", "is", null)
     .neq("estado_pago", "anulada");
+  if (ordenesDelContrato) consultaFacturas = consultaFacturas.in("orden_id", ordenesDelContrato.length ? ordenesDelContrato : ["-"]);
+  const { data: facturas } = await consultaFacturas;
   for (const c of (facturas ?? []) as unknown as { orden_id: string; total: number; pagado: number | null; estado_pago: string; notas_credito: { total: number }[] | null }[]) {
     const facturado = Number(c.total) - (c.notas_credito ?? []).reduce((t, nc) => t + Number(nc.total), 0);
     const pagado = c.estado_pago === "pagada" ? facturado : Math.min(Number(c.pagado ?? 0), facturado);

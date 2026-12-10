@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { reportarError } from "@/lib/errores";
-import { ProveedorUsuario, useSesion } from "@/lib/sesion";
+import { comoVaLaEntrada, ProveedorUsuario, useSesion } from "@/lib/sesion";
 
 /**
  * Resuelve la sesión una sola vez para todo el panel y la reparte por contexto.
@@ -64,7 +64,7 @@ function useTardanza(esperando: boolean) {
     if (!esperando) return;
     const reloj = setTimeout(() => {
       setTarda(true);
-      reportarError("entrada: la sesión no respondió", new Error(`Más de ${ESPERA_RAZONABLE_MS / 1000} s abriendo la plataforma`));
+      reportarError("entrada: la sesión no respondió", new Error(`Más de ${ESPERA_RAZONABLE_MS / 1000} s abriendo la plataforma: ${comoVaLaEntrada()}`));
     }, ESPERA_RAZONABLE_MS);
     return () => {
       clearTimeout(reloj);

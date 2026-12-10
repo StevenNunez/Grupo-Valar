@@ -370,9 +370,10 @@ export function facturaDelCiclo(c: Ciclo): Factura | null {
   };
 }
 
-export async function cargarCiclo(): Promise<Ciclo[]> {
+export async function cargarCiclo(contratoId?: string): Promise<Ciclo[]> {
+  const delCiclo = supabase.from("ciclo_ingreso").select("*");
   const [ciclos, contratos, anexos] = await Promise.all([
-    supabase.from("ciclo_ingreso").select("*")
+    (contratoId ? delCiclo.eq("contrato_id", contratoId) : delCiclo)
       .order("periodo", { ascending: false }).order("numero", { ascending: false }),
     supabase.from("contratos").select("id, plantilla_edp, edp_campos"),
     // Sin anexos (o sin la migración) todo queda en el contrato, como antes.

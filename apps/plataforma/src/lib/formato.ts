@@ -153,6 +153,9 @@ export function numeroDeTexto(texto: string): number {
 }
 
 /** Un precio unitario para mostrarlo: sin ceros de sobra, hasta 4 decimales. */
+/** Un precio en UF para mostrarlo: "12,5 UF", hasta 4 decimales. */
+export const formatearPrecioUf = (n: number) => `${n.toLocaleString("es-CL", { maximumFractionDigits: 4 })} UF`;
+
 export const formatearPrecio = (n: number) => n.toLocaleString("es-CL", { maximumFractionDigits: 4 });
 
 const clpUnitario = new Intl.NumberFormat("es-CL", {
