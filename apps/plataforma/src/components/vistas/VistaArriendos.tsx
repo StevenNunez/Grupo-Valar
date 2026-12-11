@@ -5,6 +5,7 @@ import { useFiltro } from "@/lib/vista-guardada";
 import { useEffect, useMemo, useState } from "react";
 import { ActasDeArriendo } from "@/components/ActasDeArriendo";
 import { DialogoAdjuntos } from "../ui/Adjuntos";
+import { Boton } from "../ui/Boton";
 import { Chip } from "../ui/Chip";
 import {
   Ancho, CampoFecha, CampoNumero, CampoSeleccion, CampoTexto, Campos, Confirmacion, Dialogo, Pie,
@@ -18,7 +19,7 @@ import { cargarProveedores, type Proveedor } from "@/lib/abastecimiento";
 import { cargarAnexos, type Anexo } from "@/lib/anexos";
 import {
   cargarArriendos, cargarDocumentosRespaldo, cargarLineasDeOrden, costoMensual, cubiertoHasta, enUso, estadoDe,
-  estadosArriendo, guardarRespaldos, modalidadesArriendo, periodoPropuesto, tiposArriendo, tiposRespaldo,
+  estadosArriendo, guardarRespaldos, modalidadesArriendo, periodoPropuesto, separable, separarArriendo, tiposArriendo, tiposRespaldo,
   type Arriendo, type DocumentoRespaldo, type EstadoArriendo, type ModalidadArriendo, type MonedaArriendo,
   type RespaldoBorrador, type TipoArriendo, type TipoRespaldo,
 } from "@/lib/arriendos";
@@ -26,7 +27,7 @@ import { actualizar, crearConId } from "@/lib/crud";
 import { useConsulta } from "@/lib/consulta";
 import { cargarContratosBreve, opcionesDeContrato, type ContratoBreve } from "@/lib/contratos";
 import { formatearFecha, formatearMonto, formatearNumero, formatearPesos, formatearUf } from "@/lib/formato";
-import { useUsuario } from "@/lib/sesion";
+import { usePuede, useUsuario } from "@/lib/sesion";
 import { useUfHoy } from "@/lib/uf";
 import { opcionesDeUnidad, unidadDe, unidades } from "@/lib/unidades";
 
@@ -88,14 +89,14 @@ export function VistaArriendos() {
     <>
       <Encabezado
         titulo="Arriendos"
-        descripcion="Lo que la empresa tiene arrendado: vehículos, maquinaria, equipos y contenedores. Cada arriendo se respalda con las OC, los pagos al contado o los estados de pago que lo pagan, y de ellos sale si está al día: cuando el último período pagado termina y el equipo no se ha devuelto, falta la OC del período. No suma costo: el costo ya está en esos documentos. El contrato y el acta de entrega se adjuntan con el clip."
+        descripcion="Lo que la empresa tiene arrendado: vehículos, maquinaria, equipos y contenedores. Cada arriendo se respalda con las OC, los pagos al contado o los estados de pago que lo pagan, y de ellos sale si está al día: cuando el último período pagado termina y el equipo no se ha devuelto, falta la OC del período. No suma costo: el costo ya está en esos documentos. Cada equipo lleva sus actas de entrega y devolución (fotos y firma), que fijan cuándo llegó y cuándo se devolvió; el contrato del proveedor se adjunta con el clip."
         acciones={<BotonNuevo permiso={PERMISO} onClick={edicion.abrirNuevo}>Nuevo arriendo</BotonNuevo>}
       />
 
       <Contenido consulta={estado}>
         {(datos) => (
           <>
-            <Contenidos datos={datos} edicion={edicion} />
+            <Contenidos datos={datos} edicion={edicion} recargar={recargar} />
             {edicion.editando && (
               <FormularioArriendo
                 registro={edicion.registro}
@@ -121,7 +122,7 @@ export function VistaArriendos() {
   );
 }
 
-function Contenidos({ datos, edicion }: { datos: Datos; edicion: ReturnType<typeof useEdicion<Arriendo>> }) {
+function Contenidos({ datos, edicion, recargar }: { datos: Datos; edicion: ReturnType<typeof useEdicion<Arriendo>>; recargar: () => void }) {
   const { arriendos: todos, contratos, anexos } = datos;
   const uf = useUfHoy();
   const valorUf = uf?.valorHoy ?? null;
@@ -130,6 +131,8 @@ function Contenidos({ datos, edicion }: { datos: Datos; edicion: ReturnType<type
   const [filtro, setFiltro] = useFiltro<Estatus>("arriendos:estado", "en_uso");
   const [texto, setTexto] = useState("");
   const [actas, setActas] = useState<Arriendo | null>(null);
+  const puedeEditar = usePuede(PERMISO);
+  const [separando, setSeparando] = useState<Arriendo | null>(null);
 
   /* Carpas es un anexo de Misceláneos: cada anexo se mira como un centro de costo aparte. */
   const unidadDeFila = (a: Arriendo) => unidadDe(anexos, a.contratoId, a.anexoId);
@@ -228,7 +231,7 @@ function Contenidos({ datos, edicion }: { datos: Datos; edicion: ReturnType<type
         }
       >
         <Tabla
-          columnas={columnas(edicion, (a) => nombreCentro.get(unidadDeFila(a)) ?? a.contratoId, valorUf, setActas)}
+          columnas={columnas(edicion, (a) => nombreCentro.get(unidadDeFila(a)) ?? a.contratoId, valorUf, setActas, puedeEditar ? setSeparando : null)}
           filas={visibles}
           claveDe={(a) => a.id}
           vacio={todos.length === 0 ? "Todavía no hay arriendos registrados. Crea el primero con «Nuevo arriendo»." : "Ningún arriendo con estos filtros."}
@@ -241,7 +244,9 @@ function Contenidos({ datos, edicion }: { datos: Datos; edicion: ReturnType<type
           ) : undefined}
         />
       </Panel>
-      {actas && <ActasDeArriendo arriendo={actas} alCerrar={() => setActas(null)} />}
+      {/* Firmar un acta cambia las fechas de la ficha (0160): al cerrar se vuelve a leer. */}
+      {actas && <ActasDeArriendo arriendo={actas} alCerrar={() => { setActas(null); recargar(); }} />}
+      {separando && <ConfirmarSeparar arriendo={separando} alCerrar={() => setSeparando(null)} alHecho={() => { setSeparando(null); recargar(); }} />}
     </>
   );
 }
@@ -259,6 +264,7 @@ const columnas = (
   centroDe: (a: Arriendo) => string,
   valorUf: number | null,
   alVerActas: (a: Arriendo) => void,
+  alSeparar: ((a: Arriendo) => void) | null,
 ): Columna<Arriendo>[] => [
   {
     clave: "equipo",
@@ -351,6 +357,10 @@ const columnas = (
     derecha: true,
     celda: (a) => (
       <span className="inline-flex items-center gap-3">
+      {alSeparar && separable(a) && (
+        <button type="button" onClick={() => alSeparar(a)} title="Una ficha por equipo, cada una con su acta, su número y su fecha de llegada"
+          className="text-sm font-semibold text-cyan-deep hover:underline">Separar</button>
+      )}
       <button type="button" onClick={() => alVerActas(a)} className="text-sm font-semibold text-cyan-deep hover:underline">Actas</button>
       <AccionesFila
         permiso={PERMISO}
@@ -390,6 +400,8 @@ type Borrador = {
   termino: string;
   devuelto_el: string;
   observaciones: string;
+  /** Al guardar, dejar una ficha por equipo (0160). */
+  por_equipo: boolean;
 };
 
 function FormularioArriendo({
@@ -425,6 +437,7 @@ function FormularioArriendo({
           termino: registro.termino ?? "",
           devuelto_el: registro.devueltoEl ?? "",
           observaciones: registro.observaciones ?? "",
+          por_equipo: false,
         }
       : {
           contrato_id: contratos[0]?.id ?? "",
@@ -447,6 +460,7 @@ function FormularioArriendo({
           termino: "",
           devuelto_el: "",
           observaciones: "",
+          por_equipo: true,
         },
   );
   const [respaldos, setRespaldos] = useState<RespaldoBorrador[]>(
@@ -514,16 +528,20 @@ function FormularioArriendo({
       observaciones: d.observaciones.trim() || null,
     };
 
+    const separar = d.por_equipo && separable({ cantidad: d.cantidad });
     f.enviar(
       async () => {
+        let id: string;
         if (editando) {
-          await actualizar(TABLA, registro.id, fila);
-          await guardarRespaldos(registro.id, registro.respaldos, respaldos);
+          id = registro.id;
+          await actualizar(TABLA, id, fila);
+          await guardarRespaldos(id, registro.respaldos, respaldos);
         } else {
-          const id = await crearConId(TABLA, fila);
+          id = await crearConId(TABLA, fila);
           await guardarRespaldos(id, [], respaldos);
           void adjuntos.subirA(id);
         }
+        if (separar) await separarArriendo(id);
       },
       () => {
         alGuardado();
@@ -566,6 +584,7 @@ function FormularioArriendo({
               ...x,
               descripcion: l.descripcion.replace(/^["\s]+|["\s]+$/g, ""),
               tarifa: l.precio > 0 ? l.precio : x.tarifa,
+              ...(!editando && l.cantidad > 0 ? { cantidad: l.cantidad } : {}),
             }))}
           />
 
@@ -586,7 +605,7 @@ function FormularioArriendo({
             )}
 
             <CampoSeleccion etiqueta="Tipo" opciones={tiposArriendo} valor={d.tipo} alCambiar={(v) => f.cambiar("tipo", v)} />
-            <CampoNumero etiqueta="Cantidad" requerido min={0} {...f.campo("cantidad")} ayuda="Equipos iguales en la misma ficha (3 contenedores)." />
+            <CampoNumero etiqueta="Cantidad" requerido min={0} {...f.campo("cantidad")} ayuda="Si son varios equipos, se puede dejar una ficha por cada uno." />
             <Ancho><CampoTexto etiqueta="Equipo" requerido marcador="Camioneta Toyota Hilux 4x4, rodillo compactador 13 t…" {...f.campo("descripcion")} /></Ancho>
             <CampoTexto etiqueta="Patente o n.º de serie" {...f.campo("identificador")} />
             {d.proveedor_id === "" && <CampoTexto etiqueta="N.º de contrato del proveedor" {...f.campo("referencia")} />}
@@ -612,14 +631,27 @@ function FormularioArriendo({
                 {...f.campo("unidades_mes")} ayuda="Para estimar el costo mensual y proponer el período de cada OC. Vacío = sin estimar." />
             )}
 
-            <CampoFecha etiqueta="Arrendado desde" requerido {...f.campo("inicio")} />
-            <CampoFecha etiqueta="Devuelto el" {...f.campo("devuelto_el")} ayuda="Al devolverlo deja de contar como arrendado y no pide más OC." />
+            <CampoFecha etiqueta="Arrendado desde" requerido {...f.campo("inicio")} ayuda="Al firmar el acta de entrega pasa a ser el día en que llegó." />
+            <CampoFecha etiqueta="Devuelto el" {...f.campo("devuelto_el")} ayuda="Lo pone el acta de devolución. Al devolverlo deja de contar como arrendado y no pide más OC." />
             <CampoFecha etiqueta="Término del contrato (opcional)" {...f.campo("termino")}
               ayuda="Solo informa. Si está al día lo dicen las OC y pagos enlazados." />
             <CampoTexto etiqueta="Faena o ubicación" {...f.campo("faena")} />
 
             <Ancho><CampoTexto etiqueta="Observaciones" {...f.campo("observaciones")} /></Ancho>
           </Campos>
+
+          {separable({ cantidad: d.cantidad }) && (
+            <label className="mx-6 mb-3 flex items-start gap-2 rounded-xl border border-mist-deep bg-mist/40 px-3 py-2 text-sm text-ink">
+              <input type="checkbox" className="mt-1" checked={d.por_equipo} onChange={(e) => f.cambiar("por_equipo", e.target.checked)} />
+              <span>
+                <span className="font-semibold">Una ficha por equipo</span>
+                <span className="block text-xs text-ink-soft">
+                  Quedan {formatearNumero(d.cantidad)} fichas de 1, con los mismos documentos. Así cada uno lleva su acta, su número y su fecha de llegada.
+                  {editando && " Las actas y adjuntos de esta ficha se quedan en la primera."}
+                </span>
+              </span>
+            </label>
+          )}
 
           <div className="mx-6 mb-2 flex flex-wrap gap-x-6 gap-y-2 text-sm font-semibold text-ink">
             <label className="flex items-center gap-2">
@@ -804,5 +836,44 @@ function Respaldos({
         </div>
       )}
     </section>
+  );
+}
+
+/* ── Separar una ficha en una por equipo (0160) ──────────────────────────── */
+
+function ConfirmarSeparar({ arriendo, alCerrar, alHecho }: { arriendo: Arriendo; alCerrar: () => void; alHecho: () => void }) {
+  const [procesando, setProcesando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const n = formatearNumero(arriendo.cantidad);
+  const documentos = arriendo.respaldos.map((r) => `${cortoDe(r.tipo)} ${r.etiqueta}`).join(", ");
+
+  function separar() {
+    setProcesando(true);
+    setError(null);
+    separarArriendo(arriendo.id)
+      .then(alHecho)
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setProcesando(false));
+  }
+
+  return (
+    <Dialogo titulo={`Separar en ${n} fichas`} abierto alCerrar={alCerrar} ancho="max-w-md">
+      <div className="space-y-3 px-6 py-6 text-sm leading-relaxed text-ink-soft">
+        <p>
+          «{arriendo.descripcion}» de {arriendo.proveedor} queda en {n} fichas de un equipo, cada una con los mismos
+          documentos{documentos ? ` (${documentos})` : ""}.
+        </p>
+        <p>
+          Después le pones a cada una su número o patente y haces su acta de entrega: al firmarla, «Arrendado desde»
+          pasa a ser el día en que llegó. Las actas y adjuntos que ya tenga se quedan en la primera.
+        </p>
+        <p>Si uno nunca llegó, elimina su ficha y cierra ese saldo en la OC.</p>
+        {error && <p role="alert" className="rounded-xl bg-peligro-suave px-4 py-3 font-medium text-peligro">{error}</p>}
+      </div>
+      <div className="flex flex-wrap justify-end gap-3 border-t border-mist px-6 py-5">
+        <Boton variante="secundario" onClick={alCerrar} disabled={procesando}>Cancelar</Boton>
+        <Boton onClick={separar} cargando={procesando} trabajando="Separando…" className="px-6">Separar</Boton>
+      </div>
+    </Dialogo>
   );
 }

@@ -9,7 +9,7 @@ import { formatearFecha } from "@/lib/formato";
 import { empresaActual, usePuede } from "@/lib/sesion";
 import { hoyLocal } from "@/lib/depreciacion";
 import {
-  cargarActas, CHEQUEO_BASE, eliminarActa, enlacesDeActa, guardarActa, titulosEstado, titulosFuncionamiento, titulosTipo,
+  anotarIdentificador, cargarActas, CHEQUEO_BASE, eliminarActa, enlacesDeActa, guardarActa, titulosEstado, titulosFuncionamiento, titulosTipo,
   type Acta, type EstadoFisico, type Funcionamiento, type PuntoChequeo, type TipoActa,
 } from "@/lib/actas-arriendo";
 
@@ -106,6 +106,8 @@ function FormularioActa({ arriendo, tipo, entrega, alCerrar, alGuardado }: {
   const [entregaNombre, setEntregaNombre] = useState(tipo === "entrega" ? arriendo.proveedor : "");
   const [recibeNombre, setRecibeNombre] = useState(tipo === "devolucion" ? arriendo.proveedor : "");
   const [recibeRut, setRecibeRut] = useState("");
+  // El número del contenedor o la patente se ve al recibirlo: se anota aquí si la ficha no lo tiene.
+  const [identificador, setIdentificador] = useState("");
   const [fotos, setFotos] = useState<File[]>([]);
   const [hayFirma, setHayFirma] = useState(false);
   const firma = useRef<PadDeFirmaRef>(null);
@@ -129,6 +131,7 @@ function FormularioActa({ arriendo, tipo, entrega, alCerrar, alGuardado }: {
       const empresa = await empresaActual();
       if (!empresa) throw new Error("No se pudo saber tu empresa. Vuelve a ingresar.");
       const blob = await (await fetch(png)).blob();
+      if (!arriendo.identificador && identificador.trim()) await anotarIdentificador(arriendo.id, identificador);
       await guardarActa(empresa, {
         arriendoId: arriendo.id, tipo, fecha, lugar, checklist: chequeo, estadoFisico, funcionamiento, horometro,
         observaciones, danos: tipo === "devolucion" ? danos : null, entregaNombre, recibeNombre: recibeNombre.trim(), recibeRut: rut || null,
@@ -145,7 +148,7 @@ function FormularioActa({ arriendo, tipo, entrega, alCerrar, alGuardado }: {
 
   return (
     <Dialogo abierto alCerrar={alCerrar} titulo={`${titulosTipo[tipo]} · ${arriendo.descripcion}`}
-      descripcion={`${arriendo.proveedor}${arriendo.identificador ? ` · ${arriendo.identificador}` : ""}. Se llena en terreno: fotos con la cámara del teléfono y la firma con el dedo.`}>
+      descripcion={`${arriendo.proveedor}${arriendo.identificador ? ` · ${arriendo.identificador}` : ""}. Se llena en terreno: fotos con la cámara del teléfono y la firma con el dedo. ${tipo === "entrega" ? "Al firmarla, la fecha pasa a ser «Arrendado desde» de la ficha." : "Al firmarla, la fecha pasa a ser «Devuelto el» de la ficha."}`}>
       <form onSubmit={guardar}>
         {entrega && (
           <div className="border-b border-mist bg-mist/30 px-6 py-3 text-sm text-ink">
@@ -156,7 +159,7 @@ function FormularioActa({ arriendo, tipo, entrega, alCerrar, alGuardado }: {
           </div>
         )}
         <Campos>
-          <CampoFecha etiqueta="Fecha" valor={fecha} alCambiar={setFecha} />
+          <CampoFecha etiqueta="Fecha" valor={fecha} alCambiar={setFecha} ayuda={tipo === "entrega" ? "El día en que llegó el equipo." : "El día en que se devolvió."} />
           <CampoTexto etiqueta="Lugar" valor={lugar} alCambiar={setLugar} ayuda="Faena o dirección." />
           <Ancho>
             <span className="mb-2 block text-sm font-semibold text-ink">Revisión</span>
@@ -183,6 +186,10 @@ function FormularioActa({ arriendo, tipo, entrega, alCerrar, alGuardado }: {
           <CampoSeleccion etiqueta="Funcionamiento" valor={funcionamiento} alCambiar={(v) => setFuncionamiento(v as Funcionamiento)}
             opciones={[{ id: "", titulo: "— Elige —" }, ...Object.entries(titulosFuncionamiento).map(([id, titulo]) => ({ id, titulo }))]} />
           <CampoTexto etiqueta="Horómetro o kilometraje" valor={horometro} alCambiar={setHorometro} />
+          {!arriendo.identificador && (
+            <CampoTexto etiqueta="Patente o n.º de serie" valor={identificador} alCambiar={setIdentificador}
+              ayuda="La ficha no lo tiene: se guarda en ella. Se puede dejar para después." />
+          )}
           <CampoTexto etiqueta="Entrega" valor={entregaNombre} alCambiar={setEntregaNombre} ayuda="Quién entrega el equipo." />
           <Ancho><CampoTexto etiqueta="Observaciones" valor={observaciones} alCambiar={setObservaciones} /></Ancho>
           {tipo === "devolucion" && <Ancho><CampoTexto etiqueta="Daños o diferencias respecto de la entrega" valor={danos} alCambiar={setDanos} /></Ancho>}

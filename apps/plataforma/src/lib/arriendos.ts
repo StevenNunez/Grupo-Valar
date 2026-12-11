@@ -344,3 +344,20 @@ export async function cambiarEstadoOperacionArriendo(id: string, estado: NonNull
   const { error } = await supabase.from("arriendos").update({ estado_operacion: estado }).eq("id", id);
   if (error) throw new Error(error.message);
 }
+
+/** Se puede separar en una ficha por equipo: cantidad entera entre 2 y 50 (0160). */
+export const separable = (a: Pick<Arriendo, "cantidad">) => Number.isInteger(a.cantidad) && a.cantidad >= 2 && a.cantidad <= 50;
+
+/**
+ * Deja una ficha de N equipos en N fichas de 1, cada una con los mismos
+ * documentos que la pagan (0160). Devuelve los ids de las fichas nuevas.
+ */
+export async function separarArriendo(id: string): Promise<string[]> {
+  const { data, error } = await supabase.rpc("separar_arriendo", { p_id: id });
+  if (error) {
+    throw new Error(/separar_arriendo/.test(error.message) && /could not find|does not exist|schema cache/i.test(error.message)
+      ? "Falta aplicar la migración 0160 en la base."
+      : error.message);
+  }
+  return (data as string[] | null) ?? [];
+}

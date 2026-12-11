@@ -7,7 +7,8 @@ import { supabase } from "./supabase";
  *
  * Respaldo de en qué estado llegó y en qué estado se devolvió: lista de chequeo,
  * estado físico, si funciona, fotos y la firma de quien recibe, hecha en el
- * teléfono. Una vez firmada no se corrige (lo impide la base).
+ * teléfono. Una vez firmada no se corrige (lo impide la base). Al firmarse,
+ * la entrega fija «Arrendado desde» y la devolución «Devuelto el» (0160).
  *
  * Archivos en el bucket privado `arriendos-actas`, en `<empresa>/<arriendo>/<acta>/`.
  */
@@ -129,6 +130,12 @@ export async function guardarActa(empresa: string, acta: ActaNueva, fotos: File[
   const { error: eu } = await supabase.from("arriendo_actas")
     .update({ fotos: rutas, firma_ruta: rutaFirma, firmado_en: new Date().toISOString() }).eq("id", id);
   if (eu) throw new Error(mensaje(eu.message));
+}
+
+/** Anota en la ficha la patente o el número del equipo, visto al recibirlo. */
+export async function anotarIdentificador(arriendoId: string, identificador: string) {
+  const { error } = await supabase.from("arriendos").update({ identificador: identificador.trim().toUpperCase() }).eq("id", arriendoId);
+  if (error) throw new Error(mensaje(error.message));
 }
 
 /** Solo un acta sin firmar se borra (quedó a medias). */
