@@ -76,6 +76,7 @@ export const seccionesGestion: Seccion[] = [
     base: `${RAIZ_GESTION}/contratos`,
     subsecciones: [
       { titulo: "Vigentes", href: `${RAIZ_GESTION}/contratos/vigentes/`, permiso: "contratos.ver" },
+      { titulo: "Terminados · por cerrar", href: `${RAIZ_GESTION}/contratos/por-cerrar/`, permiso: "contratos.ver" },
       { titulo: "Cerrados", href: `${RAIZ_GESTION}/contratos/cerrados/`, permiso: "contratos.ver" },
     ],
   },

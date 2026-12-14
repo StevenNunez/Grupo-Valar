@@ -1,5 +1,6 @@
 "use client";
 
+import { diasHastaFecha } from "./formato";
 import { supabase } from "./supabase";
 
 /**
@@ -147,6 +148,30 @@ export function anexoRaiz(anexos: Anexo[], id: string): string {
     actual = porId.get(actual.padreId);
   }
   return actual?.id ?? id;
+}
+
+/**
+ * El estado que se muestra de un anexo. «Vigente» en la base solo quiere decir
+ * que no está anulado ni en negociación; si su plazo ya pasó, en pantalla dice
+ * «Terminado». El plazo es el más largo entre el suyo y el de sus adendas
+ * vigentes (una adenda puede alargarlo). Sin fecha de término no termina.
+ */
+export function estadoVisibleAnexo(a: Anexo, todos: Anexo[]): { titulo: string; terminado: boolean } {
+  const titulo = estadosAnexo.find((e) => e.id === a.estado)?.titulo ?? a.estado;
+  if (a.estado !== "vigente") return { titulo, terminado: false };
+  let termino = a.nuevaFechaTermino;
+  const pendientes = [a.id];
+  const vistos = new Set<string>(pendientes);
+  while (pendientes.length > 0 && vistos.size < 50) {
+    const padre = pendientes.pop();
+    for (const x of todos) {
+      if (x.padreId !== padre || vistos.has(x.id) || x.estado !== "vigente") continue;
+      vistos.add(x.id);
+      pendientes.push(x.id);
+      if (x.nuevaFechaTermino && (!termino || x.nuevaFechaTermino > termino)) termino = x.nuevaFechaTermino;
+    }
+  }
+  return termino && diasHastaFecha(termino) < 0 ? { titulo: "Terminado", terminado: true } : { titulo, terminado: false };
 }
 
 /** El correlativo que le toca al próximo, dentro de su contrato. */

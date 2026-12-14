@@ -78,7 +78,7 @@ function Tablero({ datos }: { datos: DatosDashboard }) {
   /* Período, estado y contratos elegidos se recuerdan en la pestaña: ir a
      Ingresos, Egresos o al detalle de un movimiento y volver no reinicia el
      análisis. Cada contrato y cada anexo es una unidad que se marca por
-     separado (vacío = todos). Se parte de "Todos los contratos vigentes". */
+     separado (vacío = todos). Se parte de "Todos los contratos en curso" (sin cerrar). */
   const [vista, cambiarVista] = useVistaGuardada<{ periodo: Periodo | null; alcance: Alcance; seleccion: string[] }>(
     "dashboard",
     { periodo: null, alcance: "vigentes", seleccion: [] },
@@ -289,7 +289,7 @@ function Tablero({ datos }: { datos: DatosDashboard }) {
   const personalDividido = dividirPersonal(categoriasAlcance, filtroCategorias, periodosVisibles, total);
 
   const textoAlcance = [
-    seleccionValida.length > 0 ? seleccionValida.map(nombreDeUnidad).join(" + ") : alcance === "cerrados" ? "Contratos cerrados" : alcance === "todos" ? "Todos los contratos, cerrados incluidos" : "Todos los contratos vigentes",
+    seleccionValida.length > 0 ? seleccionValida.map(nombreDeUnidad).join(" + ") : alcance === "cerrados" ? "Contratos cerrados" : alcance === "todos" ? "Todos los contratos, cerrados incluidos" : "Todos los contratos en curso (sin cerrar)",
     [...rangos, ...mesesDisponibles].find((p) => p.id === periodo)?.titulo ?? "Todos los meses cerrados",
   ].join(" · ");
 

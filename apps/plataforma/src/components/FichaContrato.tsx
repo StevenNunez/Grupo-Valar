@@ -11,7 +11,7 @@ import { FormularioAnexo } from "./AnexosDelContrato";
 import {
   anexoRaiz,
   cargarAnexos,
-  estadosAnexo,
+  estadoVisibleAnexo,
   nombreTipoAnexo,
   type Anexo,
   type EstadoAnexo,
@@ -315,6 +315,12 @@ export function DetalleContrato({ c, alEditar }: { c: Contrato; alEditar?: () =>
 
 const tonoAnexo: Record<EstadoAnexo, Tono> = { vigente: "bueno", borrador: "aviso", anulado: "neutro" };
 
+/** Estado del anexo como se lee: «Terminado» si su plazo (o el de sus adendas) ya pasó. */
+export function ChipEstadoAnexo({ a, todos }: { a: Anexo; todos: Anexo[] }) {
+  const { titulo, terminado } = estadoVisibleAnexo(a, todos);
+  return <Chip tono={terminado ? "neutro" : tonoAnexo[a.estado]}>{titulo}</Chip>;
+}
+
 type Dialogo =
   | { tipo: "editar"; anexo: Anexo }
   | { tipo: "adenda"; padre: Anexo }
@@ -469,7 +475,7 @@ function TarjetaAnexo({
           </p>
           {a.descripcion && <p className="mt-0.5 text-sm text-ink-soft">{a.descripcion}</p>}
         </div>
-        <Chip tono={tonoAnexo[a.estado]}>{estadosAnexo.find((e) => e.id === a.estado)?.titulo ?? a.estado}</Chip>
+        <ChipEstadoAnexo a={a} todos={todos} />
       </div>
 
       <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">

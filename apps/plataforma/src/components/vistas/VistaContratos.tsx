@@ -12,12 +12,13 @@ import { DialogoAdjuntos } from "../ui/Adjuntos";
 import { AccionesFila, BotonNuevo, DialogoHistorial, useEdicion } from "../ui/Historial";
 import { Contenido, Encabezado, Resumen } from "../ui/Vista";
 import { useConsulta } from "@/lib/consulta";
-import { cargarAnexos, montoConSigno, type Anexo } from "@/lib/anexos";
+import { cargarAnexos, estadoVisibleAnexo, montoConSigno, type Anexo } from "@/lib/anexos";
 import { cargarContratos } from "@/lib/contratos";
 import { usePuede } from "@/lib/sesion";
 import { diasHastaFecha, formatearFecha, formatearMonto, formatearUf } from "@/lib/formato";
 import {
   estaCerrado,
+  estaPorCerrar,
   formasContrato,
   modalidades,
   ordenVigencia,
@@ -38,9 +39,37 @@ const tonoVigencia: Record<Vigencia, Tono> = {
 /** Cerrado a mano o cancelado: ya no corre y vive en la vista de cerrados. */
 const terminado = (c: Contrato) => estaCerrado(c.vigencia);
 
-type Vista = "vigentes" | "cerrados";
+/**
+ * Vigentes: en plazo. Por cerrar: ya terminó su plazo, pero sigue abierto porque
+ * falta cobrar o llegan gastos. Cerrados: se cerraron a mano o se cancelaron.
+ */
+type Vista = "vigentes" | "por-cerrar" | "cerrados";
 
-/** Vigente → por vencer → por comenzar → plazo cumplido → cerrado; dentro de cada uno, por nombre. */
+const enVista: Record<Vista, (c: Contrato) => boolean> = {
+  vigentes: (c) => !terminado(c) && !estaPorCerrar(c.vigencia),
+  "por-cerrar": (c) => estaPorCerrar(c.vigencia),
+  cerrados: terminado,
+};
+
+const textosVista: Record<Vista, { titulo: string; descripcion: string; vacio: string }> = {
+  vigentes: {
+    titulo: "Contratos vigentes",
+    descripcion: "La base del módulo: todo lo demás —estados de pago, facturas, compras y personal— cuelga de un contrato. El costo real no se escribe acá, se deduce de sus egresos.",
+    vacio: "No hay contratos vigentes.",
+  },
+  "por-cerrar": {
+    titulo: "Contratos terminados · por cerrar",
+    descripcion: "Ya pasó su fecha de término, pero siguen abiertos: falta cobrar o todavía llegan gastos. Se les sigue cargando todo como a un vigente; cuando esté todo cobrado y pagado, ciérralo.",
+    vacio: "Ningún contrato terminado espera cierre.",
+  },
+  cerrados: {
+    titulo: "Contratos cerrados",
+    descripcion: "Cierre económico: ingresos, costos acumulados y finiquitos de cada contrato que terminó. Cerrar no borra nada; la venta histórica sigue en los informes.",
+    vacio: "Ningún contrato cerrado todavía.",
+  },
+};
+
+/** Vigente → por vencer → por comenzar → terminado → cerrado; dentro de cada uno, por nombre. */
 const porEstado = (a: Contrato, b: Contrato) =>
   ordenVigencia[a.vigencia] - ordenVigencia[b.vigencia] || a.nombre.localeCompare(b.nombre, "es");
 
@@ -123,9 +152,9 @@ export function VistaContratos({ vista }: { vista: Vista }) {
   return (
     <>
       <Encabezado
-        titulo={vista === "cerrados" ? "Contratos cerrados" : "Contratos vigentes"}
-        descripcion={vista === "cerrados" ? "Cierre económico: ingresos, costos acumulados y finiquitos de cada contrato que terminó. Cerrar no borra nada; la venta histórica sigue en los informes." : "La base del módulo: todo lo demás —estados de pago, facturas, compras y personal— cuelga de un contrato. El costo real no se escribe acá, se deduce de sus egresos."}
-        acciones={vista === "cerrados" ? undefined : <BotonNuevo permiso="contratos.editar" onClick={edicion.abrirNuevo}>Nuevo contrato</BotonNuevo>}
+        titulo={textosVista[vista].titulo}
+        descripcion={textosVista[vista].descripcion}
+        acciones={vista === "vigentes" ? <BotonNuevo permiso="contratos.editar" onClick={edicion.abrirNuevo}>Nuevo contrato</BotonNuevo> : undefined}
       />
 
       <Contenido consulta={estado}>
@@ -219,7 +248,7 @@ function Contenidos({
   const [cierre, setCierre] = useState<Contrato | null>(null);
 
   const visibles = useMemo(
-    () => filas.filter((c) => (vista === "cerrados" ? terminado(c) : !terminado(c))).sort(porEstado),
+    () => filas.filter(enVista[vista]).sort(porEstado),
     [filas, vista],
   );
 
@@ -237,12 +266,13 @@ function Contenidos({
   const vigentes = filas.filter((c) => c.vigencia === "vigente");
   const porVencer = filas.filter((c) => c.vigencia === "por-vencer");
   const porComenzar = filas.filter((c) => c.vigencia === "por-comenzar");
-  const vencidos = filas.filter((c) => c.vigencia === "vencido");
+  const porCerrar = filas.filter((c) => estaPorCerrar(c.vigencia));
   const cerrados = filas.filter(terminado);
   // El anexo es un contrato más: sus cifras van aparte, nunca sumadas a las del contrato.
   const conMonto = filas.filter((c) => c.presupuesto > 0).length;
   const montoContratos = filas.reduce((t, c) => t + c.presupuesto, 0);
   const anexosVigentes = anexosTodos.filter((a) => a.estado === "vigente");
+  const anexosTerminados = anexosVigentes.filter((a) => estadoVisibleAnexo(a, anexosTodos).terminado).length;
   const enNegociacion = anexosTodos.filter((a) => a.estado === "borrador").length;
   const anulados = anexosTodos.filter((a) => a.estado === "anulado").length;
   const montoAnexos = anexosVigentes.reduce((t, a) => t + montoConSigno(a.tipo, a.monto), 0);
@@ -258,7 +288,7 @@ function Contenidos({
               `${vigentes.length} vigentes`,
               `${porVencer.length} por vencer`,
               porComenzar.length > 0 && `${porComenzar.length} por comenzar`,
-              vencidos.length > 0 && `${vencidos.length} con plazo cumplido`,
+              porCerrar.length > 0 && `${porCerrar.length} terminados por cerrar`,
               `${cerrados.length} cerrados`,
             ].filter(Boolean).join(" · "),
           },
@@ -275,7 +305,12 @@ function Contenidos({
             valor: String(anexosTodos.length),
             nota: anexosTodos.length === 0
               ? "Sin anexos"
-              : `${anexosVigentes.length} vigentes · ${enNegociacion} en negociación · ${anulados} anulados`,
+              : [
+                  `${anexosVigentes.length - anexosTerminados} vigentes`,
+                  anexosTerminados > 0 && `${anexosTerminados} terminados`,
+                  `${enNegociacion} en negociación`,
+                  `${anulados} anulados`,
+                ].filter(Boolean).join(" · "),
           },
           {
             etiqueta: "Monto de anexos",
@@ -328,9 +363,7 @@ function Contenidos({
         <p className="rounded-2xl border border-dashed border-mist-deep bg-white px-6 py-14 text-center text-sm text-ink-soft">
           {filas.length === 0
             ? "Todavía no hay contratos. Crea el primero para poder cargar movimientos."
-            : vista === "cerrados"
-              ? "Ningún contrato cerrado todavía."
-              : "No hay contratos vigentes."}
+            : textosVista[vista].vacio}
         </p>
       ) : (
         /* Tarjetas y no tabla: un nombre de contrato largo («Obras Civiles
@@ -450,7 +483,7 @@ function TarjetaContrato({
           {c.vigencia === "cancelado"
             ? "terminado antes de plazo"
             : c.vigencia === "vencido"
-              ? `plazo cumplido hace ${Math.abs(c.diasRestantes)} días`
+              ? `terminó hace ${Math.abs(c.diasRestantes)} ${Math.abs(c.diasRestantes) === 1 ? "día" : "días"}`
               : c.vigencia === "por-comenzar" && c.inicio
                 ? `empieza en ${Math.max(0, diasHastaFecha(c.inicio))} días`
                 : `${c.diasRestantes} días restantes`}{" "}

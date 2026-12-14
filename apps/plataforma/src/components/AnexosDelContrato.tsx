@@ -20,6 +20,7 @@ import {
   cargarAnexos,
   etiquetaAnexo,
   estadosAnexo,
+  estadoVisibleAnexo,
   idDeAnexo,
   montoConSigno,
   nombreTipoAnexo,
@@ -215,9 +216,10 @@ function Lista({
                     <Chip tono={a.sumaAlContrato ? "aviso" : "info"}>{a.sumaAlContrato ? "Adicional" : "Contrato nuevo"}</Chip>
                   </span>
                   <span className="mt-1 inline-block">
-                    <Chip tono={tonos[a.estado]}>
-                      {estadosAnexo.find((e) => e.id === a.estado)?.titulo ?? a.estado}
-                    </Chip>
+                    {(() => {
+                      const { titulo, terminado } = estadoVisibleAnexo(a, anexos);
+                      return <Chip tono={terminado ? "neutro" : tonos[a.estado]}>{titulo}</Chip>;
+                    })()}
                   </span>
                 </div>
               </button>
