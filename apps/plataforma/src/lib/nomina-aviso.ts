@@ -71,7 +71,7 @@ export async function avisosDeNomina(sb: SupabaseClient, id: string): Promise<Av
           `compra:compras(id, documento, boleta_honorarios, proveedor_id, total, origen, ${FICHA}), ` +
           // Los servicios (0143): se pagan enteros, así que nunca son abono.
           `servicio:servicios(id, documento, boleta_honorarios, proveedor_id, total, ${FICHA}), ` +
-          // Las OC al contado (0144): se pagan antes de la factura.
+          // Las OC sin factura, al contado (0144) o a crédito (0161): se pagan antes de la factura.
           `orden:ordenes_compra_proveedor(id, numero, proveedor_id, ${FICHA}), ` +
           // Los egresos de Oficina Central (0146): como un servicio, enteros.
           `oficina:egresos_oficina_central(id, documento, boleta_honorarios, proveedor_id, total, ${FICHA}), ` +
@@ -136,7 +136,7 @@ export async function avisosDeNomina(sb: SupabaseClient, id: string): Promise<Av
     if (fondo) {
       p.documentos.push({ texto: `${fondo.concepto} (fondo por rendir)`, monto });
     } else if (orden) {
-      p.documentos.push({ texto: `Orden de compra N.º ${orden.numero} (al contado)`, monto });
+      p.documentos.push({ texto: `Orden de compra N.º ${orden.numero} (pago antes de la factura)`, monto });
     } else if (compra) {
       const reembolso = !servicio && compra.origen === "reembolso";
       const deOficina = una(l.oficina) !== null;

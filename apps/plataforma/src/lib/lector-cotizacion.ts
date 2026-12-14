@@ -565,6 +565,7 @@ function detectarCondicion(texto: string): string | null {
   if (/\b90\b/.test(trozo)) return "Crédito 90 días";
   if (/\b60\b/.test(trozo)) return "Crédito 60 días";
   if (/\b30\b/.test(trozo)) return "Crédito 30 días";
+  if (/\b15\b/.test(trozo)) return "Crédito 15 días";
   return null;
 }
 

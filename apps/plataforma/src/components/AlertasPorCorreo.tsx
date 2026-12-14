@@ -13,7 +13,7 @@ import { mensajeParaPersona } from "@/lib/errores";
 
 type Fila = {
   clave: string;
-  tipo: "caja_chica" | "oc_estimada" | "arriendo";
+  tipo: "caja_chica" | "oc_estimada" | "arriendo" | "oc_vencida";
   referencia: string;
   titulo: string;
   detalle: string;
@@ -25,7 +25,7 @@ type Fila = {
   resuelta_en: string | null;
 };
 
-const tipos = { caja_chica: "Caja chica", oc_estimada: "OC por liquidar", arriendo: "Arriendo" } as const;
+const tipos = { caja_chica: "Caja chica", oc_estimada: "OC por liquidar", arriendo: "Arriendo", oc_vencida: "OC vencidas sin factura" } as const;
 const cuando = (iso: string) =>
   new Date(iso).toLocaleString("es-CL", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "America/Santiago" });
 
@@ -89,7 +89,7 @@ export function AlertasPorCorreo() {
       </div>
       <div className="px-6 py-5">
         <p className="text-sm leading-relaxed text-ink-soft">
-          Caja chica por agotarse, OC de valor estimado que terminaron su período sin liquidarse con el estado de pago y arriendos sin OC al día. Cada caso manda su correo al
+          Caja chica por agotarse, OC de valor estimado que terminaron su período sin liquidarse con el estado de pago, arriendos sin OC al día y OC vencidas sin factura (estas, en un solo resumen). Cada caso manda su correo al
           responsable (con copia a los administradores) y, si sigue igual, un recordatorio cada 3 días. Al resolverse, deja de escribir.
           Se revisa sola una vez al día.
         </p>

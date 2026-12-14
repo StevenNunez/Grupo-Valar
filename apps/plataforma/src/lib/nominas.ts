@@ -342,17 +342,18 @@ export function detalleDeCuenta(c: CuentaPorPagar) {
 }
 
 export async function agregarPagoANomina(nominaId: string, c: CuentaPorPagar, cuentaId: string, orden: number) {
-  /* Una OC al contado (0144): se paga lo que falta de su total con IVA, antes de
-     la factura. Al marcar la nómina pagada queda como anticipo y, cuando llega
-     la factura, se le aplica sola. */
+  /* Una OC sin factura: al contado (0144) o a crédito por vencer o vencida
+     (0161). Se paga lo que falta de su total con IVA, antes de la factura. Al
+     marcar la nómina pagada queda como anticipo y, cuando llega la factura, se
+     le aplica sola. */
   if (c.origen === "orden") {
-    if (!c.ordenId || !c.porAnticipar) throw new Error("Esa orden no es al contado: se paga con su factura.");
+    if (!c.ordenId || !c.porAnticipar) throw new Error("Esa orden todavía no vence: se paga con su factura o cuando esté por vencer.");
     await crear("nominas_pago_lineas", {
       nomina_id: nominaId,
       orden_id: c.ordenId,
       cuenta_id: cuentaId,
       monto: c.porAnticipar,
-      detalle: [`${c.ordenNumero ?? "OC"} al contado`, c.proveedor, c.contrato].filter(Boolean).join(" · "),
+      detalle: [`${c.ordenNumero ?? "OC"} ${c.plazoDias === 0 ? "al contado" : "sin factura"}`, c.proveedor, c.contrato].filter(Boolean).join(" · "),
       orden,
     });
     return;

@@ -4,6 +4,7 @@ import { mensajeParaPersona } from "@/lib/errores";
 
 import { useFiltro } from "@/lib/vista-guardada";
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { useAvisoParecidos } from "../ui/AvisoParecidos";
 import { Chip, type Tono } from "../ui/Chip";
 import { Boton as BotonBase } from "../ui/Boton";
@@ -205,7 +206,7 @@ function Tablero({ datos, recargar }: { datos: Datos; recargar: () => void }) {
             etiqueta: "Bloqueado sin factura",
             valor: formatearMonto(bloqueado),
             nota: sinFacturaVencidas > 0
-              ? `${sinFacturaVencidas} orden${sinFacturaVencidas === 1 ? "" : "es"} con el plazo de cobro vencido: pide la factura`
+              ? `${sinFacturaVencidas} orden${sinFacturaVencidas === 1 ? "" : "es"} vencida${sinFacturaVencidas === 1 ? "" : "s"} sin factura: pide la factura o págala sin factura en la nómina`
               : "Comprometido, todavía no pagable",
             acento: sinFacturaVencidas > 0 ? "critico" : bloqueado > 0 ? "aviso" : undefined,
           },
@@ -590,8 +591,17 @@ function columnasLinea({
       celda: (c) => (
         <>
           <Chip tono={(atrasoDeCobro(c) ?? 0) > 0 ? "critico" : tonos[c.estadoDocumento]}>
-            {(atrasoDeCobro(c) ?? 0) > 0 ? "Factura pendiente" : nombreEstadoDocumento[c.estadoDocumento]}
+            {(atrasoDeCobro(c) ?? 0) > 0 ? "Vencida sin factura" : nombreEstadoDocumento[c.estadoDocumento]}
           </Chip>
+          {/* 0161: una OC por vencer o vencida se puede pagar antes de su factura. */}
+          {c.origen === "orden" && (c.porAnticipar ?? 0) > 0 && c.estadoDocumento !== "pagado" && (
+            <Link
+              href="/abastecimiento/pagos/nominas/"
+              className="mt-1 block text-xs font-semibold text-cyan-deep underline-offset-2 hover:underline"
+            >
+              Pagar sin factura en la nómina →
+            </Link>
+          )}
           {c.cuotas > 0 && c.cuotaNumero !== null && (
             <span className="mt-1 block text-xs text-ink-soft">
               Cuota {c.cuotaNumero} de {c.cuotas} · {formatearMonto(c.cuotaMonto ?? 0)}

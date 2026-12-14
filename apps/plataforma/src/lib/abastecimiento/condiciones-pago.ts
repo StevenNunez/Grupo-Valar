@@ -4,7 +4,8 @@
 
 /**
  * Con qué plazo se le paga a un proveedor. Es una lista corta y cerrada: al
- * contado, o crédito a 30, 60 o 90 días. No hay una quinta forma.
+ * contado, o crédito a 15, 30, 60 o 90 días (15 desde el 14-12-2026, 0161).
+ * El plazo de la OC manda sobre el de la ficha del proveedor.
  *
  * ERA TEXTO LIBRE, y eso significaba que "30 días", "30 dias", "Crédito 30" y
  * "a 30 días" eran cuatro condiciones distintas para cualquier consulta, y que
@@ -16,6 +17,7 @@
  */
 export const condicionesPago = [
   { id: "Contado", titulo: "Al contado", dias: 0 },
+  { id: "Crédito 15 días", titulo: "Crédito a 15 días", dias: 15 },
   { id: "Crédito 30 días", titulo: "Crédito a 30 días", dias: 30 },
   { id: "Crédito 60 días", titulo: "Crédito a 60 días", dias: 60 },
   { id: "Crédito 90 días", titulo: "Crédito a 90 días", dias: 90 },
@@ -51,6 +53,7 @@ export function condicionDeProveedor(p: {
   if (/90/.test(texto)) return "Crédito 90 días";
   if (/60/.test(texto)) return "Crédito 60 días";
   if (/30/.test(texto)) return "Crédito 30 días";
+  if (/15/.test(texto)) return "Crédito 15 días";
   return "Contado";
 }
 

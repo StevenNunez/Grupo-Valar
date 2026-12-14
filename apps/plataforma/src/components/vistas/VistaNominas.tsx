@@ -23,7 +23,7 @@ import { cargarCategorias, type Categoria } from "@/lib/categorias";
 import { cargarContratosBreve, esOficina, type ContratoBreve } from "@/lib/contratos";
 import { cargarCompras, type Compra } from "@/lib/egresos";
 import { usePuede } from "@/lib/sesion";
-import { cargarCuentasPorPagar, montoAPagar, type CuentaPorPagar } from "@/lib/pagos";
+import { atrasoDeCobro, cargarCuentasPorPagar, montoAPagar, type CuentaPorPagar } from "@/lib/pagos";
 import {
   enChile,
   nombrePorDefecto,
@@ -538,6 +538,15 @@ function MontoEditable({ monto, alCambiar }: { monto: number; alCambiar: (m: num
 
 /* ── Agregar pagos ────────────────────────────────────────────────────────── */
 
+/** «al contado» o «a 15 días, vencida hace 3 días»: siempre sin factura y con IVA (0161). */
+function textoOcSinFactura(c: CuentaPorPagar) {
+  if (c.plazoDias === 0) return "al contado, sin factura (con IVA)";
+  const atraso = atrasoDeCobro(c) ?? 0;
+  const cuando = atraso > 0 ? `vencida hace ${atraso} ${atraso === 1 ? "día" : "días"}`
+    : atraso === 0 ? "vence hoy" : `vence en ${-atraso} ${atraso === -1 ? "día" : "días"}`;
+  return `a ${c.plazoDias} días, ${cuando}, sin factura (con IVA)`;
+}
+
 function DialogoAgregar({ datos, alCerrar, alCambiar }: { datos: DatosDetalle; alCerrar: () => void; alCambiar: () => void }) {
   const [texto, setTexto] = useState("");
   const [agregados, setAgregados] = useState<Set<string>>(new Set());
@@ -551,7 +560,8 @@ function DialogoAgregar({ datos, alCerrar, alCambiar }: { datos: DatosDetalle; a
 
   const pendientes = datos.porPagar.filter(
     (c) =>
-      /* Una OC al contado (0144) entra por lo que falta pagarle con IVA, sin esperar la factura. */
+      /* Una OC sin factura entra por lo que falta pagarle con IVA: al contado siempre (0144),
+         a crédito desde que está por vencer o vencida (0161). La base decide cuáles. */
       (c.origen === "orden" ? (c.porAnticipar ?? 0) > 0 : (c.compraId || c.servicioId || c.egresoOficinaId) && c.saldo > 0 && !c.fechaPago) &&
       !datos.ocupados.has(
         c.origen === "orden" ? `orden:${c.ordenId}`
@@ -624,7 +634,7 @@ function DialogoAgregar({ datos, alCerrar, alCambiar }: { datos: DatosDetalle; a
                   <span className="block text-xs text-ink-soft">
                     {c.origen === "servicio" ? `Servicio · ${c.documento ?? "sin documento"}`
                       : c.origen === "oficina" ? `${c.documento ? `Doc. ${c.documento}` : "Gasto al contado"} · ${c.detalle}`
-                      : c.origen === "orden" ? `${c.ordenNumero ?? "OC"} · al contado, sin factura (con IVA)`
+                      : c.origen === "orden" ? `${c.ordenNumero ?? "OC"} · ${textoOcSinFactura(c)}`
                       : c.documento ? `Factura ${c.documento}` : c.ordenNumero ?? "Sin documento"} · {c.contrato}
                     {c.cuotas > 0 ? ` · cuota ${c.cuotaNumero} de ${c.cuotas}` : ""}
                     {c.vencimiento ? ` · vence ${formatearFecha(c.vencimiento)}` : ""}
