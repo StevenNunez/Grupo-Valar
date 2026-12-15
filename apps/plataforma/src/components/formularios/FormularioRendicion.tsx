@@ -253,8 +253,15 @@ function Formulario({ rendicion, inicial, alCerrar, alGuardado, apoyo, titulo }:
   const saldoAntes = caja ? caja.saldo + previo : 0;
   const saldoDespues = saldoAntes - total;
 
+  /* Con el reembolso ya pagado (0165) se corrige todo menos el total, quién rinde y la caja chica. */
+  const pagada = !!rendicion && rendicion.reembolsoEntregado > 0;
+  const totalPagado = rendicion ? rendicion.documentos.reduce((t, x) => t + (x.monto || 0), 0) : 0;
+
   function guardar(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (pagada && total !== totalPagado) {
+      return f.setError(`El reembolso de esta rendición ya se pagó: el total tiene que seguir siendo ${formatearPesos(totalPagado)} (ahora suma ${formatearPesos(total)}). Si faltan boletas, van en una rendición nueva.`);
+    }
     if (d.persona === OTRA) {
       if (!rutValido(d.rut)) return f.marcarCampo("rut", "El RUT no es válido.");
       if (!limpiarTexto(d.nombre)) return f.marcarCampo("nombre", "¿Quién rinde?");
@@ -299,8 +306,15 @@ function Formulario({ rendicion, inicial, alCerrar, alGuardado, apoyo, titulo }:
     <Dialogo abierto alCerrar={alCerrar} ancho="max-w-[90rem]" titulo={titulo}
       descripcion="Cada documento queda como gasto en su centro de costo, en el mes de su fecha. Las facturas separan el IVA (el gasto es el neto); las boletas no.">
       <form onSubmit={guardar}>
+        {pagada && (
+          <p role="status" className="mx-6 mt-5 rounded-xl bg-realce-suave px-4 py-3 text-sm text-ink">
+            <span className="font-semibold">El reembolso de esta rendición ya se pagó.</span> Puedes corregir cada documento
+            (N°, RUT, detalle, fecha, centro de costo, categoría, activo) siempre que el total siga en {formatearPesos(totalPagado)}.
+            Quién rinde y la caja chica no se cambian. Si faltan boletas, van en una rendición nueva.
+          </p>
+        )}
         <Campos>
-          <CampoSeleccion etiqueta="Quién rinde" requerido {...f.campo("persona")}
+          <CampoSeleccion etiqueta="Quién rinde" requerido deshabilitado={pagada} {...f.campo("persona")}
             opciones={[...personas.map((p) => ({ id: p.rut, titulo: `${p.nombre} (${formatearRut(p.rut)})` })), { id: OTRA, titulo: "Otra persona…" }]} />
           {d.persona === OTRA ? (
             <div className="grid grid-cols-2 gap-3">
@@ -308,7 +322,7 @@ function Formulario({ rendicion, inicial, alCerrar, alGuardado, apoyo, titulo }:
               <CampoTexto etiqueta="Nombre" requerido {...f.campo("nombre")} />
             </div>
           ) : <div />}
-          <CampoSeleccion etiqueta="Contra qué caja chica" valor={fondoId} alCambiar={(v) => f.cambiar("fondoId", v)}
+          <CampoSeleccion etiqueta="Contra qué caja chica" deshabilitado={pagada} valor={fondoId} alCambiar={(v) => f.cambiar("fondoId", v)}
             opciones={[
               ...cajas.map((c) => ({ id: c.id, titulo: `${c.concepto} ${c.id} · ${c.saldo >= 0 ? `le quedan ${formatearPesos(c.saldo + (rendicion?.fondoId === c.id ? rendicion.total : 0))}` : `se le deben ${formatearPesos(-c.saldo)}`}` })),
               { id: SIN_CAJA, titulo: "Sin caja chica: pagó de su bolsillo (todo se le reembolsa)" },

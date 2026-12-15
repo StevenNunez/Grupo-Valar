@@ -35,6 +35,7 @@ import { Buscador, coincide } from "../ui/Buscador";
 import { Tabla, Total, type Columna } from "../ui/Tabla";
 import { CampoFiltro, Contenido, Desplegable, Encabezado, Filtro, Panel, Resumen } from "../ui/Vista";
 import type { CompraSugerida } from "../formularios/FormularioCompra";
+import { FormularioRendicion } from "../formularios/FormularioRendicion";
 
 type Catalogo = { categorias: CategoriaOficina[]; centros: CentroCosto[] };
 type Estatus = "todos" | "porPagar" | "pagados" | "sinDocumento";
@@ -77,6 +78,8 @@ export function VistaOficinaCentral() {
   const [texto, setTexto] = useState("");
   const [formulario, setFormulario] = useState<{ registro: EgresoOficina | null; categoria: string; centro: string } | null>(null);
   const [historial, setHistorial] = useState<EgresoOficina | null>(null);
+  /* Un egreso que salió de una rendición se corrige en la rendición entera. */
+  const [rendicion, setRendicion] = useState<string | null>(null);
   const puedeCargar = usePuede("gestion.editar");
 
   return (
@@ -187,7 +190,7 @@ export function VistaOficinaCentral() {
                 </>}>
                 <Buscador valor={texto} alCambiar={setTexto} etiqueta="Buscar egresos" placeholder="Buscar por proveedor, descripción o documento…" />
                 <Tabla filas={visibles} claveDe={(fila) => fila.id} vacio={texto.trim() ? "Ningún egreso coincide con la búsqueda." : "Aún no hay egresos de oficina central para este filtro."}
-                  columnas={columnas(puedeCargar ? (fila) => setFormulario({ registro: fila, categoria: fila.categoria, centro: fila.centro_costo }) : null, setHistorial)}
+                  columnas={columnas(puedeCargar ? (fila) => fila.rendicion_id ? setRendicion(fila.rendicion_id) : setFormulario({ registro: fila, categoria: fila.categoria, centro: fila.centro_costo }) : null, setHistorial)}
                   pie={<><Total colSpan={5}>Total neto</Total><Total derecha>{formatearPesos(totalOficina(visibles))}</Total><Total colSpan={2} /></>} />
               </Panel>
             </>
@@ -199,6 +202,10 @@ export function VistaOficinaCentral() {
           registro={formulario.registro} categoriaInicial={formulario.categoria} centroInicial={formulario.centro}
           catalogo={estado.estado === "listo" ? estado.datos : { categorias: [], centros: [] }}
           alCerrar={() => setFormulario(null)} alGuardado={recargar} />
+      )}
+      {rendicion && (
+        <FormularioRendicion rendicion={null} rendicionId={rendicion}
+          alCerrar={() => setRendicion(null)} alGuardado={() => { setRendicion(null); recargar(); }} />
       )}
       {administrando && <AdministrarOficina alCerrar={() => setAdministrando(false)} alCambiar={recargar} />}
       {historial && <DialogoHistorial tabla="egresos_oficina_central" registroId={historial.id}
@@ -218,7 +225,7 @@ function columnas(editar: ((fila: EgresoOficina) => void) | null, verHistorial: 
     { clave: "iva", titulo: "IVA", derecha: true, celda: (f) => f.boleta_honorarios
       ? <><span className="block text-ink-soft">Boleta de honorarios</span><span className="text-xs text-ink-soft">retención {formatearPesos(f.retencion)} · líquido {formatearPesos(f.neto - f.retencion)}</span></>
       : formatearPesos(f.iva) },
-    { clave: "acciones", titulo: "Acciones", celda: (f) => f.ordenId ? <Link href="/abastecimiento/ordenes/" title="Este egreso sale de una orden de compra: se corrige en la orden." className="whitespace-nowrap font-semibold text-cyan-deep hover:underline">Ver en Órdenes</Link> : <div className="flex gap-3 whitespace-nowrap">{editar && <button type="button" onClick={() => editar(f)} className="font-semibold text-cyan-deep hover:underline">Editar</button>}<button type="button" onClick={() => verHistorial(f)} className="text-ink-soft hover:underline">Historial</button></div> },
+    { clave: "acciones", titulo: "Acciones", celda: (f) => f.ordenId ? <Link href="/abastecimiento/ordenes/" title="Este egreso sale de una orden de compra: se corrige en la orden." className="whitespace-nowrap font-semibold text-cyan-deep hover:underline">Ver en Órdenes</Link> : <div className="flex gap-3 whitespace-nowrap">{editar && <button type="button" onClick={() => editar(f)} title={f.rendicion_id ? `Sale de la rendición ${f.rendicion_id}: se corrige ahí.` : undefined} className="font-semibold text-cyan-deep hover:underline">{f.rendicion_id ? `Abrir ${f.rendicion_id}` : "Editar"}</button>}<button type="button" onClick={() => verHistorial(f)} className="text-ink-soft hover:underline">Historial</button></div> },
   ];
 }
 

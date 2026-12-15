@@ -9,7 +9,7 @@ import { Tabla } from "../ui/Tabla";
 import { Contenido, Encabezado, Resumen } from "../ui/Vista";
 import { FormularioCompra } from "../formularios/FormularioCompra";
 import { FormularioOficina } from "./VistaOficinaCentral";
-import { CENTRO_GENERAL, cargarCatalogoOficina } from "@/lib/oficina-central";
+import { CENTRO_GENERAL, cargarCatalogoOficina, cargarEgresosOficina } from "@/lib/oficina-central";
 import { useConsulta } from "@/lib/consulta";
 import { mensajeParaPersona } from "@/lib/errores";
 import { formatearFecha, formatearMonto, formatearPesos } from "@/lib/formato";
@@ -103,6 +103,7 @@ function DetalleTarjeta({ tarjeta: t, contratos, alCambiar, alEditar }: {
   const [asignando, setAsignando] = useState(false);
   const [pagando, setPagando] = useState(false);
   const [cambiandoCuotas, setCambiandoCuotas] = useState<CompraConTarjeta | null>(null);
+  const [corrigiendo, setCorrigiendo] = useState<CompraConTarjeta | null>(null);
   const nombre = new Map(contratos.map((c) => [c.id as string, esOficina(c.id) ? "Oficina Central" : c.nombreCorto || c.id]));
 
   useEffect(() => {
@@ -182,6 +183,11 @@ function DetalleTarjeta({ tarjeta: t, contratos, alCambiar, alEditar }: {
                 <span className="inline-flex flex-wrap items-center gap-2">
                   {!c.documento && <Chip tono="critico">Sin comprobante</Chip>}
                   {puedeMarcar && (
+                    <button type="button" onClick={() => setCorrigiendo(c)} className="text-xs font-semibold text-cyan-deep hover:underline">
+                      Editar
+                    </button>
+                  )}
+                  {puedeMarcar && (
                     <button type="button" onClick={() => void hacer(() => asignarTarjeta(c.id, null, ""))} className="text-xs font-semibold text-ink-soft hover:text-ink hover:underline">
                       Sacar de la tarjeta
                     </button>
@@ -217,6 +223,7 @@ function DetalleTarjeta({ tarjeta: t, contratos, alCambiar, alEditar }: {
       {registrando && <CompraNueva tarjeta={t} alCerrar={() => setRegistrando(false)} alGuardado={refrescar} />}
       {asignando && <PasarCompra tarjeta={t} nombre={nombre} alCerrar={() => setAsignando(false)} alGuardado={refrescar} />}
       {pagando && <FormularioPago tarjeta={t} alCerrar={() => setPagando(false)} alGuardado={refrescar} />}
+      {corrigiendo && <CorregirCompra compra={corrigiendo} alCerrar={() => setCorrigiendo(null)} alGuardado={refrescar} />}
       {cambiandoCuotas && <CambiarCuotas tarjeta={t} compra={cambiandoCuotas} alCerrar={() => setCambiandoCuotas(null)} alGuardado={refrescar} />}
     </>
   );
@@ -408,6 +415,59 @@ function GastoDeOficinaConTarjeta({ alCerrar, alGuardado }: { alCerrar: () => vo
   return (
     <FormularioOficina registro={null} categoriaInicial="compras" centroInicial={CENTRO_GENERAL} catalogo={estado.datos}
       alCerrar={alCerrar} alGuardado={alGuardado} />
+  );
+}
+
+/* ── Corregir una compra ya registrada: el mismo formulario con que se cargó ── */
+
+/** La tarjeta, quién la usó y las cuotas no se tocan: el formulario solo guarda la compra. */
+function CorregirCompra({ compra, alCerrar, alGuardado }: { compra: CompraConTarjeta; alCerrar: () => void; alGuardado: () => void }) {
+  const deOficina = esOficina(compra.contratoId);
+  return deOficina
+    ? <CorregirGastoDeOficina id={compra.id} alCerrar={alCerrar} alGuardado={alGuardado} />
+    : <CorregirCompraDeContrato id={compra.id} alCerrar={alCerrar} alGuardado={alGuardado} />;
+}
+
+function CorregirCompraDeContrato({ id, alCerrar, alGuardado }: { id: string; alCerrar: () => void; alGuardado: () => void }) {
+  const { estado } = useConsulta<Apoyo>(cargarApoyo);
+  const compra = estado.estado === "listo" ? estado.datos.compras.find((c) => c.id === id) ?? null : null;
+  if (estado.estado !== "listo" || !compra) {
+    return (
+      <Dialogo abierto alCerrar={alCerrar} titulo="Corregir la compra">
+        <p className="px-6 py-8 text-sm text-ink-soft">
+          {estado.estado === "error" ? estado.mensaje : estado.estado === "listo" ? `No encontré la compra ${id}.` : "Cargando…"}
+        </p>
+      </Dialogo>
+    );
+  }
+  const d = estado.datos;
+  return (
+    <FormularioCompra compra={compra} compras={d.compras} contratos={d.contratos} campos={d.campos}
+      proveedores={d.proveedores} categorias={d.categorias} alCerrar={alCerrar} alGuardado={() => alGuardado()} />
+  );
+}
+
+async function cargarGastoDeOficina(id: string) {
+  const catalogo = await cargarCatalogoOficina();
+  const egresos = await cargarEgresosOficina(catalogo);
+  return { catalogo, registro: egresos.find((e) => e.id === id) ?? null };
+}
+
+function CorregirGastoDeOficina({ id, alCerrar, alGuardado }: { id: string; alCerrar: () => void; alGuardado: () => void }) {
+  const { estado } = useConsulta(() => cargarGastoDeOficina(id));
+  if (estado.estado !== "listo" || !estado.datos.registro) {
+    return (
+      <Dialogo abierto alCerrar={alCerrar} titulo="Corregir el gasto · Oficina Central">
+        <p className="px-6 py-8 text-sm text-ink-soft">
+          {estado.estado === "error" ? estado.mensaje : estado.estado === "listo" ? "No encontré ese gasto de Oficina Central." : "Cargando…"}
+        </p>
+      </Dialogo>
+    );
+  }
+  const { registro, catalogo } = estado.datos;
+  return (
+    <FormularioOficina registro={registro} categoriaInicial={registro.categoria} centroInicial={registro.centro_costo} catalogo={catalogo}
+      alCerrar={alCerrar} alGuardado={() => alGuardado()} />
   );
 }
 

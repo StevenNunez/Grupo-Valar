@@ -482,6 +482,7 @@ export function CampoSeleccion<T extends string>({
   ayuda,
   error,
   requerido,
+  deshabilitado,
 }: {
   etiqueta: string;
   valor: T;
@@ -491,6 +492,7 @@ export function CampoSeleccion<T extends string>({
   /** Lo que está mal en este campo; lo pone `useFormulario` al fallar el guardado. */
   error?: string;
   requerido?: boolean;
+  deshabilitado?: boolean;
 }) {
   const id = useId();
   return (
@@ -499,6 +501,7 @@ export function CampoSeleccion<T extends string>({
         id={id}
         value={valor}
         required={requerido}
+        disabled={deshabilitado}
         onChange={(e) => alCambiar(e.target.value as T)}
         {...aria(id, ayuda, error)}
         className={claseCampo}

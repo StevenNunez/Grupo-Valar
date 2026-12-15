@@ -63,6 +63,11 @@ export type EgresoOficina = {
    */
   ordenId?: string;
   ordenNumero?: string;
+  /**
+   * Si salió de una rendición (0159): se corrige en la rendición, porque al
+   * guardarla de nuevo sus gastos se rehacen y un cambio suelto se perdería.
+   */
+  rendicion_id?: string | null;
   /** Resueltos al cargar, para no pasar el catálogo por todas las pantallas. */
   categoriaTitulo: string;
   esActivo: boolean;
@@ -125,13 +130,13 @@ const egresosAMano = (columnas: string) =>
 
 export async function cargarEgresosOficina(catalogoDado?: Catalogo): Promise<EgresoOficina[]> {
   const [primera, deOrdenes, catalogo] = await Promise.all([
-    egresosAMano(`${COLUMNAS_EGRESO_OFICINA}, boleta_honorarios, retencion, proveedor_id`),
+    egresosAMano(`${COLUMNAS_EGRESO_OFICINA}, boleta_honorarios, retencion, proveedor_id, rendicion_id`),
     cargarEgresosDeOrdenes(),
     catalogoDado ?? cargarCatalogoOficina(),
   ]);
   // Sin la 0146 la lista sigue cargando, sin el proveedor del maestro.
   const egresos =
-    primera.error && /proveedor_id/.test(primera.error.message)
+    primera.error && /proveedor_id|rendicion_id/.test(primera.error.message)
       ? await egresosAMano(`${COLUMNAS_EGRESO_OFICINA}, boleta_honorarios, retencion`)
       : primera;
   if (egresos.error) throw new Error(egresos.error.message);
@@ -145,6 +150,7 @@ export async function cargarEgresosOficina(catalogoDado?: Catalogo): Promise<Egr
     boleta_honorarios: Boolean(fila.boleta_honorarios),
     retencion: Number(fila.retencion ?? 0),
     proveedor_id: fila.proveedor_id ?? null,
+    rendicion_id: (fila as { rendicion_id?: string | null }).rendicion_id ?? null,
   }));
   const porOrden = deOrdenes.map((fila) => ({
     id: fila.id,
