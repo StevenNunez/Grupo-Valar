@@ -34,6 +34,7 @@ import { brutoDesdeLiquido, liquidoDe, retencionDe } from "@/lib/honorarios";
 import { Buscador, coincide } from "../ui/Buscador";
 import { Tabla, Total, type Columna } from "../ui/Tabla";
 import { CampoFiltro, Contenido, Desplegable, Encabezado, Filtro, Panel, Resumen } from "../ui/Vista";
+import type { CompraSugerida } from "../formularios/FormularioCompra";
 
 type Catalogo = { categorias: CategoriaOficina[]; centros: CentroCosto[] };
 type Estatus = "todos" | "porPagar" | "pagados" | "sinDocumento";
@@ -226,7 +227,9 @@ function columnas(editar: ((fila: EgresoOficina) => void) | null, verHistorial: 
  * («Gasto al contado nuevo» → Oficina Central, 0146): ahí `paraNomina` lo deja
  * pendiente y explica que se paga en la nómina.
  */
-export function FormularioOficina({ registro, categoriaInicial, centroInicial, catalogo, alCerrar, alGuardado, paraNomina = false }: {
+export function FormularioOficina({ registro, categoriaInicial, centroInicial, catalogo, alCerrar, alGuardado, paraNomina = false, sugerida }: {
+  /** Una factura del SII sin OC: proveedor, N°, fecha, neto e IVA ya puestos. */
+  sugerida?: CompraSugerida;
   registro: EgresoOficina | null;
   categoriaInicial: string;
   centroInicial: string;
@@ -240,6 +243,10 @@ export function FormularioOficina({ registro, categoriaInicial, centroInicial, c
     proveedor_id: registro.proveedor_id,
     descripcion: registro.descripcion, documento: registro.documento, neto: registro.neto,
     iva: registro.iva, estado: registro.estado, observaciones: registro.observaciones,
+  } : sugerida ? {
+    ...borradorNuevo(categoriaInicial, centroInicial),
+    fecha: sugerida.fecha, proveedor: sugerida.proveedor, proveedor_id: sugerida.proveedorId,
+    descripcion: sugerida.descripcion, documento: sugerida.documento, neto: sugerida.neto, iva: sugerida.iva,
   } : borradorNuevo(categoriaInicial, centroInicial);
   /* El maestro de proveedores, para pagarlo por la nómina. Si no se puede leer
      (otro módulo, sin acceso), el egreso se carga igual, con el nombre a mano. */
@@ -250,7 +257,7 @@ export function FormularioOficina({ registro, categoriaInicial, centroInicial, c
   const opcionesCentro = catalogo.centros.filter((c) => c.activo || c.id === inicial.centro_costo).map((c) => ({ id: c.id, titulo: c.nombre }));
   const formulario = useFormulario(inicial);
   // El IVA es el 19% del neto. Un egreso guardado con neto y sin IVA se abre como exento.
-  const [exento, setExento] = useState(registro !== null && registro.neto > 0 && registro.iva === 0);
+  const [exento, setExento] = useState(registro !== null ? registro.neto > 0 && registro.iva === 0 : !!sugerida && sugerida.neto > 0 && sugerida.iva === 0);
   /* Boleta de honorarios o de terceros (0129): sin IVA y con retención del año de
      la boleta. El neto es el bruto, que es el gasto de Oficina Central. */
   const [honorarios, setHonorarios] = useState(registro?.boleta_honorarios ?? false);
@@ -304,7 +311,7 @@ export function FormularioOficina({ registro, categoriaInicial, centroInicial, c
   return <>
     <Dialogo titulo={registro ? "Editar egreso de Oficina Central" : paraNomina ? "Gasto al contado de Oficina Central" : "Nuevo egreso de Oficina Central"} abierto alCerrar={alCerrar}
       descripcion={paraNomina
-        ? "Un gasto de la empresa, no de un contrato: cuenta en Oficina Central en su fecha. Queda por pagar y, al guardarlo, lo sumas a esta nómina."
+        ? "Un gasto de la empresa, no de un contrato: cuenta en Oficina Central en su fecha. Queda por pagar y se suma a la nómina desde «Agregar pagos»."
         : "Basta con el monto neto: el IVA (19%) y el total se calculan solos. Si es boleta de honorarios, la retención también."}>
       <form onSubmit={guardar}>
         <Campos>

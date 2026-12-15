@@ -6,22 +6,16 @@ import { Boton } from "../ui/Boton";
 import { Buscador, coincide } from "../ui/Buscador";
 import { Dialogo } from "../ui/Formulario";
 import { Contenido, Encabezado } from "../ui/Vista";
-import { FormularioCompra } from "../formularios/FormularioCompra";
 import { FormularioRendicion } from "../formularios/FormularioRendicion";
-import { FormularioOficina } from "./VistaOficinaCentral";
-import { CENTRO_GENERAL, cargarCatalogoOficina } from "@/lib/oficina-central";
 import { CajaChicaNueva, CuentaDePersona, CuentaDeProveedor, rutComoCuenta } from "../nomina/PagoAPersona";
 import { AvisosDePago } from "../nomina/AvisosDePago";
 import { ComprobanteDeNomina } from "../nomina/ComprobanteDeNomina";
+import { FacturaOGastoNuevo } from "../nomina/FacturaOGastoNuevo";
 import { useConsulta } from "@/lib/consulta";
 import { mensajeParaPersona } from "@/lib/errores";
 import { formatearFecha, formatearPesos } from "@/lib/formato";
 import { formatearRut } from "@/lib/abastecimiento";
-import { cargarProveedores, type Proveedor } from "@/lib/abastecimiento";
-import { cargarCampos, type CampoContrato } from "@/lib/campos";
-import { cargarCategorias, type Categoria } from "@/lib/categorias";
 import { cargarContratosBreve, esOficina, type ContratoBreve } from "@/lib/contratos";
-import { cargarCompras, type Compra } from "@/lib/egresos";
 import { usePuede } from "@/lib/sesion";
 import { atrasoDeCobro, cargarCuentasPorPagar, montoAPagar, type CuentaPorPagar } from "@/lib/pagos";
 import {
@@ -204,7 +198,14 @@ function Detalle({ id, alVolver }: { id: string; alVolver: () => void }) {
 }
 
 function CuerpoDetalle({ datos, recargar, alVolver }: { datos: DatosDetalle; recargar: () => void; alVolver: () => void }) {
-  const { nomina, lineas, cuentas, config } = datos;
+  const { nomina, cuentas, config } = datos;
+  /* «Quitar» saca la línea de la vista al instante: recargar la nómina entera (con
+     todas las cuentas por pagar) toma un par de segundos, y mientras tanto la línea
+     seguía ahí y parecía que la pantalla se había pegado. Si la base no la deja
+     quitar, vuelve a aparecer con el error. */
+  const [quitadas, setQuitadas] = useState<ReadonlySet<string>>(() => new Set());
+  const [quitando, setQuitando] = useState(0);
+  const lineas = useMemo(() => datos.lineas.filter((l) => !quitadas.has(l.id)), [datos.lineas, quitadas]);
   const puedeProgramar = usePuede("pagos.programar");
   const puedeMarcar = usePuede("pagos.marcar");
   const editable = nomina.estado === "borrador" && puedeProgramar;
@@ -256,6 +257,21 @@ function CuerpoDetalle({ datos, recargar, alVolver }: { datos: DatosDetalle; rec
   const [versionAvisos, setVersionAvisos] = useState(0);
   const [resultadosAvisos, setResultadosAvisos] = useState<ResultadoAviso[] | null>(null);
 
+  async function quitar(id: string) {
+    setError(null);
+    setQuitadas((s) => new Set(s).add(id));
+    setQuitando((n) => n + 1);
+    try {
+      await quitarLineaDeNomina(id);
+      recargar();
+    } catch (e) {
+      setQuitadas((s) => { const otra = new Set(s); otra.delete(id); return otra; });
+      setError(mensajeParaPersona(e, "nómina"));
+    } finally {
+      setQuitando((n) => n - 1);
+    }
+  }
+
   async function hacer(accion: () => Promise<unknown>, despues?: () => void) {
     setTrabajando(true);
     setError(null);
@@ -288,7 +304,7 @@ function CuerpoDetalle({ datos, recargar, alVolver }: { datos: DatosDetalle; rec
   }
 
   const sinConvenio = !config;
-  const puedeGenerar = editable && lineas.length > 0 && vista.problemas.length === 0 && !sinConvenio;
+  const puedeGenerar = editable && quitando === 0 && lineas.length > 0 && vista.problemas.length === 0 && !sinConvenio;
 
   return (
     <>
@@ -329,7 +345,7 @@ function CuerpoDetalle({ datos, recargar, alVolver }: { datos: DatosDetalle; rec
           <p className="font-semibold text-ink">Pagos</p>
           {editable && (
             <div className="flex flex-wrap gap-2">
-              <Boton variante="secundario" tamano="chico" onClick={() => setDialogo("gasto")}>Gasto al contado nuevo</Boton>
+              <Boton variante="secundario" tamano="chico" onClick={() => setDialogo("gasto")}>Factura o gasto nuevo</Boton>
               <Boton variante="secundario" tamano="chico" onClick={() => setDialogo("reembolso")}>Reembolso nuevo</Boton>
               <Boton variante="secundario" tamano="chico" onClick={() => setDialogo("caja")}>Caja chica nueva</Boton>
               <Boton tamano="chico" onClick={() => setDialogo("agregar")}>Agregar pagos</Boton>
@@ -372,7 +388,7 @@ function CuerpoDetalle({ datos, recargar, alVolver }: { datos: DatosDetalle; rec
                     <span className="w-32 text-right font-semibold tabular-nums text-ink">{formatearPesos(l.monto)}</span>
                   )}
                   {editable && (
-                    <button type="button" onClick={() => void hacer(() => quitarLineaDeNomina(l.id))} disabled={trabajando}
+                    <button type="button" onClick={() => void quitar(l.id)} disabled={trabajando}
                       className="text-xs font-semibold text-peligro hover:underline">Quitar</button>
                   )}
                 </li>
@@ -479,7 +495,7 @@ function CuerpoDetalle({ datos, recargar, alVolver }: { datos: DatosDetalle; rec
       {dialogo === "gasto" && (
         /* Guardado, se abre «Agregar pagos» para sumarlo a esta nómina. El formulario
            cierra después de avisar que guardó: ese cierre no debe tapar «Agregar pagos». */
-        <GastoAlContado alCerrar={() => setDialogo((d) => (d === "gasto" ? null : d))}
+        <FacturaOGastoNuevo alCerrar={() => setDialogo((d) => (d === "gasto" ? null : d))}
           alGuardado={() => { recargar(); setDialogo("agregar"); }} />
       )}
       {dialogo === "reembolso" && (
@@ -706,54 +722,6 @@ function DialogoAgregar({ datos, alCerrar, alCambiar }: { datos: DatosDetalle; a
           }} />
       )}
     </Dialogo>
-  );
-}
-
-/* ── Gasto al contado nuevo: el mismo formulario de Egresos ───────────────── */
-
-type Apoyo = { compras: Compra[]; contratos: ContratoBreve[]; campos: CampoContrato[]; proveedores: Proveedor[]; categorias: Categoria[] };
-
-async function cargarApoyo(): Promise<Apoyo> {
-  const [compras, contratos, campos, proveedores, categorias] = await Promise.all([
-    cargarCompras(), cargarContratosBreve(), cargarCampos(), cargarProveedores(), cargarCategorias(),
-  ]);
-  return { compras: compras.filter((c) => !esOficina(c.contratoId)), contratos, campos, proveedores, categorias };
-}
-
-function GastoAlContado({ alCerrar, alGuardado }: { alCerrar: () => void; alGuardado: () => void }) {
-  const { estado } = useConsulta<Apoyo>(cargarApoyo);
-  /* Oficina Central no es un contrato: su gasto es un egreso suyo (0146), que
-     queda por pagar y se suma a la nómina igual que una factura. */
-  const [oficina, setOficina] = useState(false);
-  const veOficina = usePuede("oficina_central.ver");
-  if (oficina) return <GastoDeOficina alCerrar={alCerrar} alGuardado={alGuardado} />;
-  if (estado.estado !== "listo") {
-    return (
-      <Dialogo abierto alCerrar={alCerrar} titulo="Gasto al contado nuevo">
-        <p className="px-6 py-8 text-sm text-ink-soft">{estado.estado === "error" ? estado.mensaje : "Cargando…"}</p>
-      </Dialogo>
-    );
-  }
-  const d = estado.datos;
-  return (
-    <FormularioCompra compra={null} compras={d.compras} contratos={d.contratos} campos={d.campos}
-      proveedores={d.proveedores} categorias={d.categorias} alCerrar={alCerrar} alGuardado={alGuardado}
-      alElegirOficina={veOficina ? () => setOficina(true) : undefined} paraNomina />
-  );
-}
-
-function GastoDeOficina({ alCerrar, alGuardado }: { alCerrar: () => void; alGuardado: () => void }) {
-  const { estado } = useConsulta(cargarCatalogoOficina);
-  if (estado.estado !== "listo") {
-    return (
-      <Dialogo abierto alCerrar={alCerrar} titulo="Gasto al contado de Oficina Central">
-        <p className="px-6 py-8 text-sm text-ink-soft">{estado.estado === "error" ? estado.mensaje : "Cargando…"}</p>
-      </Dialogo>
-    );
-  }
-  return (
-    <FormularioOficina registro={null} categoriaInicial="compras" centroInicial={CENTRO_GENERAL} catalogo={estado.datos}
-      paraNomina alCerrar={alCerrar} alGuardado={alGuardado} />
   );
 }
 

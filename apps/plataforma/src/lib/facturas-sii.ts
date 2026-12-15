@@ -505,6 +505,19 @@ export async function cargarContextoSii(
     if (rut && folio) cargadas.add(`${rut}|${folio}`);
   }
 
+  /* Lo cargado como egreso de Oficina Central (0146), con su proveedor del maestro.
+     Si la columna proveedor_id no está, se sigue sin ellos. */
+  for (let i = 0; i < unicos.length; i += 150) {
+    const formas = unicos.slice(i, i + 150).flatMap((f) => [f, f.padStart(f.length + 1, "0")]);
+    const { data, error } = await supabase.from("egresos_oficina_central").select("documento, proveedor_id").in("documento", formas);
+    if (error) break;
+    for (const e of (data ?? []) as { documento: string | null; proveedor_id: string | null }[]) {
+      const rut = e.proveedor_id ? rutDe.get(e.proveedor_id) : undefined;
+      const folio = (e.documento ?? "").replace(/\D/g, "").replace(/^0+(?=\d)/, "");
+      if (rut && folio) cargadas.add(`${rut}|${folio}`);
+    }
+  }
+
   // Las rendiciones a las que se llevaron documentos: solo cuentan si siguen existiendo.
   const compraIds = [...new Set(docs.map((d) => d.compraId).filter((x): x is string => !!x))];
   const existentes = new Set<string>();

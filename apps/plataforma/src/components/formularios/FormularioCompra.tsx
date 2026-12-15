@@ -93,19 +93,31 @@ const estadosPago = [
   { id: "anulada" as const, titulo: "Anulada (se dejó sin efecto: no cuenta como gasto)" },
 ];
 
-function cabeceraDe(compra: Compra | null, contratos: ContratoBreve[]): Cabecera {
+/** Una factura que ya se conoce (del SII): el formulario parte lleno con ella. */
+export type CompraSugerida = {
+  proveedorId: string | null;
+  proveedor: string;
+  documento: string;
+  fecha: string;
+  neto: number;
+  iva: number;
+  descripcion: string;
+};
+
+function cabeceraDe(compra: Compra | null, contratos: ContratoBreve[], sugerida?: CompraSugerida): Cabecera {
   if (!compra) {
     return {
       contrato_id: contratos[0]?.id ?? "",
       anexo_id: "",
-      proveedor_id: "",
-      proveedor: "",
-      documento: "",
-      fecha: hoy(),
-      periodo_control: mesActual(),
+      proveedor_id: sugerida?.proveedorId ?? "",
+      proveedor: sugerida?.proveedor ?? "",
+      documento: sugerida?.documento ?? "",
+      fecha: sugerida?.fecha ?? hoy(),
+      periodo_control: sugerida ? `${sugerida.fecha.slice(0, 7)}-01` : mesActual(),
       iva: 0,
       estado_pago: "pendiente",
       fecha_pago: hoy(),
+      ...(sugerida ? { iva: sugerida.iva } : {}),
     };
   }
   return {
@@ -133,7 +145,10 @@ export function FormularioCompra({
   alGuardado,
   alElegirOficina,
   paraNomina = false,
+  sugerida,
 }: {
+  /** Una factura del SII sin OC: proveedor, N°, fecha, neto e IVA ya puestos. */
+  sugerida?: CompraSugerida;
   /**
    * Abierto desde la nómina de pago: el gasto entra para pagarse ahí, así que
    * queda siempre pendiente (sin «Pagada» ni pagos hechos). Lo ya pagado por
@@ -160,16 +175,19 @@ export function FormularioCompra({
   /** Recibe el código de la compra guardada. */
   alGuardado: (codigo?: string) => void;
 }) {
-  const f = useFormulario<Cabecera>(cabeceraDe(compra, contratos));
+  const f = useFormulario<Cabecera>(cabeceraDe(compra, contratos, compra ? undefined : sugerida));
   const editando = compra !== null;
-  const [lineas, setLineas] = useState<LineaGasto[]>(() => (compra ? [] : [lineaVacia()]));
+  const [lineas, setLineas] = useState<LineaGasto[]>(() => (compra ? []
+    : sugerida ? [lineaVacia({ descripcion: sugerida.descripcion, cantidad: 1, precio_unitario: sugerida.neto })]
+    : [lineaVacia()]));
   const [cargandoLineas, setCargandoLineas] = useState(editando);
   /* El IVA sigue a las líneas mientras no se escriba a mano: hay facturas con
      redondeos del proveedor que no dan exactamente lo calculado. */
-  const [ivaTocado, setIvaTocado] = useState(editando);
+  // El IVA de una factura del SII es el que dice el documento.
+  const [ivaTocado, setIvaTocado] = useState(editando || !!sugerida);
   /* Un gasto exento (boleta, honorarios, pasajes) va sin IVA aunque la categoría lo lleve. Una compra
      guardada con neto y sin IVA se abre como exenta. */
-  const [exento, setExento] = useState(compra !== null && compra.neto > 0 && compra.iva === 0);
+  const [exento, setExento] = useState(compra !== null ? compra.neto > 0 && compra.iva === 0 : !!sugerida && sugerida.neto > 0 && sugerida.iva === 0);
   /* Boleta de honorarios o de terceros (0129): sin IVA y con retención del año
      de la boleta. El neto (la suma de las líneas) es el bruto, que es el gasto. */
   const [honorarios, setHonorarios] = useState(compra?.boletaHonorarios ?? false);
@@ -418,11 +436,13 @@ export function FormularioCompra({
   return (
     <>
       <Dialogo
-        titulo={editando ? "Editar compra" : "Nueva compra"}
+        titulo={editando ? "Editar compra" : paraNomina ? "Factura o gasto nuevo" : "Nueva compra"}
         descripcion={
           editando
             ? `${compra.id} · cada cambio queda registrado con tu nombre y la hora.`
-            : "Una compra sin orden de compra, al contado: el documento y sus líneas."
+            : paraNomina
+              ? "Una factura sin orden de compra (aunque todavía no aparezca en el SII) o un gasto al contado: el documento y sus líneas."
+              : "Una compra sin orden de compra, al contado: el documento y sus líneas."
         }
         abierto
         alCerrar={alCerrar}
@@ -479,8 +499,8 @@ export function FormularioCompra({
             {paraNomina ? (
               <Ancho>
                 <p className="rounded-xl border border-mist-deep bg-mist/30 px-4 py-3 text-xs leading-relaxed text-ink-soft">
-                  <span className="font-semibold text-ink">Queda por pagar en esta nómina.</span> Al guardarlo se abre «Agregar pagos»
-                  para sumarlo. Si ya se pagó por fuera, ingrésalo en Egresos, no acá.
+                  <span className="font-semibold text-ink">Queda por pagar.</span> Se suma a la nómina desde «Agregar pagos»
+                  (si la abriste desde una nómina, se abre sola al guardar). Si ya se pagó por fuera, ingrésalo en Egresos, no acá.
                 </p>
               </Ancho>
             ) : (<>
