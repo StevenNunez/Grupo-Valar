@@ -9,6 +9,7 @@ import { AccionesFila, BotonNuevo, DialogoHistorial, useEdicion } from "../ui/Hi
 import { Tabla, type Columna } from "../ui/Tabla";
 import { Contenido, Encabezado, Filtro, Panel, Resumen } from "../ui/Vista";
 import { useConsulta } from "@/lib/consulta";
+import { cuentasDeProveedores, type CuentaDeProveedor } from "@/lib/cuentas-de-proveedor";
 import { useListaServidor, useRetardado } from "@/lib/lista-servidor";
 import { useUsuario } from "@/lib/sesion";
 import {
@@ -64,9 +65,11 @@ function faltantes(p: Proveedor) {
   if (!p.rut) falta.push("RUT");
   if (!p.correo) falta.push("correo");
   if (!p.telefono && !p.contacto) falta.push("contacto");
-  if (!p.numeroCuenta) falta.push("cuenta bancaria");
   return falta;
 }
+
+/** La cuenta de cada proveedor, del registro de Cuentas bancarias; null sin acceso a Pagos. */
+type Cuentas = Map<string, CuentaDeProveedor> | null;
 
 export function VistaProveedores() {
   const usuario = useUsuario();
@@ -192,6 +195,8 @@ function Contenidos({
   edicion: ReturnType<typeof useEdicion<Proveedor>>;
 }) {
   const hayFiltro = filtro !== "todos" || rubro !== "" || texto.trim() !== "";
+  const registro = useConsulta(cuentasDeProveedores);
+  const cuentas: Cuentas = registro.estado.estado === "listo" ? registro.estado.datos : null;
 
   return (
     <>
@@ -211,7 +216,7 @@ function Contenidos({
           {
             etiqueta: "Con RUT",
             valor: String(resumen.conRut),
-            nota: `${resumen.conCuenta} con datos bancarios`,
+            nota: resumen.conCuenta === null ? "" : `${resumen.conCuenta} con cuenta bancaria registrada`,
           },
           {
             etiqueta: "Rubros distintos",
@@ -289,7 +294,7 @@ function Contenidos({
           <p className="px-6 py-14 text-center text-sm text-ink-soft lg:px-8">Cargando proveedores…</p>
         ) : (
           <Tabla
-            columnas={columnas(edicion)}
+            columnas={columnas(edicion, cuentas)}
             filas={lista.filas}
             claveDe={(p) => p.id}
             vacio={hayFiltro ? "Ningún proveedor calza con estos filtros." : "Ningún proveedor."}
@@ -313,7 +318,7 @@ function Contenidos({
   );
 }
 
-const columnas = (edicion: ReturnType<typeof useEdicion<Proveedor>>): Columna<Proveedor>[] => [
+const columnas = (edicion: ReturnType<typeof useEdicion<Proveedor>>, cuentas: Cuentas): Columna<Proveedor>[] => [
   {
     clave: "proveedor",
     titulo: "Proveedor",
@@ -355,7 +360,10 @@ const columnas = (edicion: ReturnType<typeof useEdicion<Proveedor>>): Columna<Pr
       <>
         <span className="block text-ink-soft">{p.condicionPago}</span>
         <span className="mt-0.5 block text-xs text-ink-soft">
-          {p.numeroCuenta ? `${p.banco ?? "Banco"} · ${p.numeroCuenta}` : "Sin datos bancarios"}
+          {cuentas === null ? ""
+            : cuentas.get(p.id)
+              ? `${cuentas.get(p.id)!.nombreBanco} · ${cuentas.get(p.id)!.numero}${cuentas.get(p.id)!.estado === "confirmada" ? "" : " (por confirmar)"}`
+              : "Sin cuenta registrada"}
         </span>
       </>
     ),

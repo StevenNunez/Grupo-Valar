@@ -35,6 +35,10 @@ export type CuentaBancariaFila = {
   confirmadaEn: string | null;
   confirmadaPor: string | null;
   motivo: string | null;
+  /** A dónde se avisa el pago, anotado en la cuenta (0145). */
+  correo: string | null;
+  /** El de la ficha del proveedor (de pago o general), si la cuenta no tiene uno. */
+  correoFicha: string | null;
   alertas: {
     otrosTitulares: string[];
     otrosProveedores: string[];
@@ -48,7 +52,7 @@ export async function cargarCuentasBancarias(): Promise<CuentaBancariaFila[]> {
   const [{ data, error }, { data: alertas, error: e2 }] = await Promise.all([
     supabase
       .from("cuentas_bancarias")
-      .select("id, proveedor_id, titular_rut, titular_nombre, banco, tipo_cuenta, numero, estado, origen, confirmada_en, confirmada_por, motivo, proveedor:proveedores(razon_social)")
+      .select("id, proveedor_id, titular_rut, titular_nombre, banco, tipo_cuenta, numero, estado, origen, confirmada_en, confirmada_por, motivo, correo, proveedor:proveedores(razon_social, correo, correo_pago)")
       .order("titular_nombre"),
     supabase.from("cuentas_bancarias_alertas").select("*"),
   ]);
@@ -66,7 +70,7 @@ export async function cargarCuentasBancarias(): Promise<CuentaBancariaFila[]> {
 
   return (data ?? []).map((c) => {
     const a = porId.get(c.id);
-    const prov = (Array.isArray(c.proveedor) ? c.proveedor[0] : c.proveedor) as { razon_social: string } | null;
+    const prov = (Array.isArray(c.proveedor) ? c.proveedor[0] : c.proveedor) as { razon_social: string; correo: string | null; correo_pago: string | null } | null;
     return {
       id: c.id,
       proveedorId: c.proveedor_id,
@@ -81,6 +85,8 @@ export async function cargarCuentasBancarias(): Promise<CuentaBancariaFila[]> {
       confirmadaEn: c.confirmada_en,
       confirmadaPor: c.confirmada_por ? (nombres.get(c.confirmada_por) ?? "—") : null,
       motivo: c.motivo,
+      correo: (c.correo as string | null)?.trim() || null,
+      correoFicha: prov?.correo_pago?.trim() || prov?.correo?.trim() || null,
       alertas: {
         otrosTitulares: (a?.otros_titulares as string[] | null) ?? [],
         otrosProveedores: (a?.otros_proveedores as string[] | null) ?? [],
@@ -100,8 +106,10 @@ export async function crearCuentaBancaria(c: {
   tipoCuenta: TipoCuentaBch;
   numero: string;
   origen: string;
+  correo?: string;
 }) {
   return crearConId("cuentas_bancarias", {
+    correo: c.correo?.trim() || null,
     proveedor_id: c.proveedorId,
     titular_rut: c.titularRut,
     titular_nombre: c.titularNombre,
@@ -110,6 +118,14 @@ export async function crearCuentaBancaria(c: {
     numero: c.numero,
     origen: c.origen || null,
   });
+}
+
+/** El correo del aviso de pago se puede anotar o cambiar aunque la cuenta ya esté confirmada: no mueve plata. */
+export async function cambiarCorreoDeCuenta(id: string, correo: string) {
+  const limpio = correo.trim().toLowerCase();
+  if (limpio && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(limpio)) throw new Error("El correo no es válido.");
+  const { error } = await supabase.from("cuentas_bancarias").update({ correo: limpio || null }).eq("id", id);
+  if (error) throw new Error(error.message);
 }
 
 /**

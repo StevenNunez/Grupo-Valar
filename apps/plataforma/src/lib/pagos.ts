@@ -3,6 +3,7 @@
 import { supabase } from "./supabase";
 import { actualizar } from "./crud";
 import { empresaActual } from "./sesion";
+import { cuentasDeProveedores } from "./cuentas-de-proveedor";
 
 /**
  * Cuentas por pagar: qué se le debe a cada proveedor y qué se paga esta semana.
@@ -117,10 +118,11 @@ export const nombreAlerta: Record<AlertaDocumental, string> = {
 
 export type EstadoCuenta = "creada" | "nueva_cuenta" | "por_validar";
 
+/* Sale del registro de Cuentas bancarias (ver `cuentas-de-proveedor.ts`). */
 export const nombreEstadoCuenta: Record<EstadoCuenta, string> = {
-  creada: "Cuenta creada",
-  nueva_cuenta: "Cuenta nueva",
-  por_validar: "Cuenta por validar",
+  creada: "Cuenta confirmada",
+  nueva_cuenta: "Sin cuenta registrada",
+  por_validar: "Cuenta por confirmar",
 };
 
 export type CuentaPorPagar = {
@@ -234,12 +236,24 @@ type FilaCuenta = {
 };
 
 export async function cargarCuentasPorPagar(): Promise<CuentaPorPagar[]> {
-  const { data, error } = await supabase
-    .from("cuentas_por_pagar")
-    .select("*")
-    .order("vencimiento", { ascending: true, nullsFirst: false });
+  const [{ data, error }, registro] = await Promise.all([
+    supabase
+      .from("cuentas_por_pagar")
+      .select("*")
+      .order("vencimiento", { ascending: true, nullsFirst: false }),
+    cuentasDeProveedores(),
+  ]);
 
   if (error) throw new Error(error.message);
+
+  /* La cuenta del proveedor sale del registro de Cuentas bancarias, no de la
+     ficha (que ya no la guarda). Sin acceso al registro queda lo de la vista. */
+  const cuentaDe = (f: FilaCuenta): Pick<CuentaPorPagar, "estadoCuenta" | "banco" | "numeroCuenta"> => {
+    if (!registro || !f.proveedor_id) return { estadoCuenta: f.estado_cuenta, banco: f.banco, numeroCuenta: f.numero_cuenta };
+    const c = registro.get(f.proveedor_id);
+    if (!c) return { estadoCuenta: "nueva_cuenta", banco: null, numeroCuenta: null };
+    return { estadoCuenta: c.estado === "confirmada" ? "creada" : "por_validar", banco: c.nombreBanco, numeroCuenta: c.numero };
+  };
 
   return ((data ?? []) as FilaCuenta[]).map((f) => ({
     id: f.id,
@@ -254,9 +268,7 @@ export async function cargarCuentasPorPagar(): Promise<CuentaPorPagar[]> {
     proveedorId: f.proveedor_id,
     proveedor: f.proveedor,
     rut: f.rut,
-    estadoCuenta: f.estado_cuenta,
-    banco: f.banco,
-    numeroCuenta: f.numero_cuenta,
+    ...cuentaDe(f),
     detalle: f.detalle,
     documento: f.documento,
     fechaFactura: f.fecha_factura,
@@ -307,21 +319,29 @@ export type ProveedorPorPagar = {
 };
 
 export async function cargarFlujoDePagos(): Promise<ProveedorPorPagar[]> {
-  const { data, error } = await supabase
-    .from("flujo_de_pagos")
-    .select("*")
-    .order("pendiente_total", { ascending: false });
+  const [{ data, error }, registro] = await Promise.all([
+    supabase
+      .from("flujo_de_pagos")
+      .select("*")
+      .order("pendiente_total", { ascending: false }),
+    cuentasDeProveedores(),
+  ]);
 
   if (error) throw new Error(error.message);
+  // La cuenta, del registro de Cuentas bancarias (como en cargarCuentasPorPagar).
+  const cuentaDe = (f: { proveedor_id: string | null; estado_cuenta: EstadoCuenta; banco: string | null; numero_cuenta: string | null }) => {
+    if (!registro || !f.proveedor_id) return { estadoCuenta: f.estado_cuenta, banco: f.banco, numeroCuenta: f.numero_cuenta };
+    const c = registro.get(f.proveedor_id);
+    if (!c) return { estadoCuenta: "nueva_cuenta" as EstadoCuenta, banco: null, numeroCuenta: null };
+    return { estadoCuenta: (c.estado === "confirmada" ? "creada" : "por_validar") as EstadoCuenta, banco: c.nombreBanco, numeroCuenta: c.numero };
+  };
 
   return (data ?? []).map((f) => ({
     clave: f.clave,
     proveedorId: f.proveedor_id,
     proveedor: f.proveedor,
     rut: f.rut,
-    estadoCuenta: f.estado_cuenta,
-    banco: f.banco,
-    numeroCuenta: f.numero_cuenta,
+    ...cuentaDe(f),
     lineas: f.lineas,
     pendienteTotal: f.pendiente_total,
     exigible: f.exigible,

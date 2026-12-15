@@ -8,6 +8,8 @@ import { Ancho, CampoDinero, CampoFecha, CampoMes, CampoNumero, CampoTexto, Camp
 import { Tabla } from "../ui/Tabla";
 import { Contenido, Encabezado, Resumen } from "../ui/Vista";
 import { FormularioCompra } from "../formularios/FormularioCompra";
+import { FormularioOficina } from "./VistaOficinaCentral";
+import { CENTRO_GENERAL, cargarCatalogoOficina } from "@/lib/oficina-central";
 import { useConsulta } from "@/lib/consulta";
 import { mensajeParaPersona } from "@/lib/errores";
 import { formatearFecha, formatearMonto, formatearPesos } from "@/lib/formato";
@@ -360,6 +362,16 @@ function CompraNueva({ tarjeta, alCerrar, alGuardado }: { tarjeta: Tarjeta; alCe
   const [nombreQuien, setNombreQuien] = useState(tarjeta.encargado);
   const [cuotas, setCuotas] = useState(1);
   const [error, setError] = useState<string | null>(null);
+  /* Oficina Central no es un contrato: su gasto es un egreso suyo, y desde la 0162
+     también puede ir en la tarjeta. */
+  const [oficina, setOficina] = useState(false);
+  const veOficina = usePuede("oficina_central.ver");
+  const enTarjeta = (id: string | undefined, que: string) => {
+    if (!id) return alGuardado();
+    asignarTarjeta(id, tarjeta.id, quien ?? tarjeta.encargado, cuotas)
+      .then(alGuardado)
+      .catch((e: unknown) => setError(`${que} quedó guardado, pero no en la tarjeta: ${mensajeParaPersona(e, "tarjeta")}`));
+  };
 
   if (quien === null) {
     return (
@@ -383,15 +395,29 @@ function CompraNueva({ tarjeta, alCerrar, alGuardado }: { tarjeta: Tarjeta; alCe
     );
   }
   const d = estado.datos;
+  if (oficina) {
+    return <GastoDeOficinaConTarjeta alCerrar={() => { if (!error) alCerrar(); }} alGuardado={(id) => enTarjeta(id, "El gasto de Oficina Central")} />;
+  }
   return (
     <FormularioCompra compra={null} compras={d.compras} contratos={d.contratos} campos={d.campos}
       proveedores={d.proveedores} categorias={d.categorias} alCerrar={() => { if (!error) alCerrar(); }}
-      alGuardado={(codigo) => {
-        if (!codigo) return alGuardado();
-        asignarTarjeta(codigo, tarjeta.id, quien, cuotas)
-          .then(alGuardado)
-          .catch((e: unknown) => setError(`La compra ${codigo} quedó guardada, pero no en la tarjeta: ${mensajeParaPersona(e, "tarjeta")} Pásala con «Pasar una compra ya cargada».`));
-      }} />
+      alElegirOficina={veOficina ? () => setOficina(true) : undefined}
+      alGuardado={(codigo) => enTarjeta(codigo, `La compra ${codigo}`)} />
+  );
+}
+
+function GastoDeOficinaConTarjeta({ alCerrar, alGuardado }: { alCerrar: () => void; alGuardado: (id?: string) => void }) {
+  const { estado } = useConsulta(cargarCatalogoOficina);
+  if (estado.estado !== "listo") {
+    return (
+      <Dialogo abierto alCerrar={alCerrar} titulo="Compra con la tarjeta · Oficina Central">
+        <p className="px-6 py-8 text-sm text-ink-soft">{estado.estado === "error" ? estado.mensaje : "Cargando…"}</p>
+      </Dialogo>
+    );
+  }
+  return (
+    <FormularioOficina registro={null} categoriaInicial="compras" centroInicial={CENTRO_GENERAL} catalogo={estado.datos}
+      alCerrar={alCerrar} alGuardado={alGuardado} />
   );
 }
 

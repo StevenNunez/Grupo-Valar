@@ -98,6 +98,14 @@ export async function guardarTarjeta(id: string | null, d: DatosTarjeta) {
 const COLUMNAS_TARJETA = "id, fecha, contrato_id, proveedor, detalle, documento, neto, total, tarjeta_usada_por, tarjeta_revisada_en";
 
 export async function cargarComprasDeTarjeta(tarjetaId: string): Promise<CompraConTarjeta[]> {
+  /* Lo comprado con la tarjeta: compras de contratos y egresos de Oficina Central
+     (vista `tarjeta_movimientos`, 0162). Sin la 0162, solo las compras. */
+  const movimientos = await supabase
+    .from("tarjeta_movimientos")
+    .select("id:compra_id, fecha, contrato_id, proveedor, detalle, documento, neto, total, tarjeta_usada_por, tarjeta_revisada_en, tarjeta_cuotas")
+    .eq("tarjeta_id", tarjetaId)
+    .order("fecha", { ascending: false })
+    .limit(300);
   const consultar = (columnas: string) => supabase
     .from("compras")
     .select(columnas)
@@ -105,7 +113,7 @@ export async function cargarComprasDeTarjeta(tarjetaId: string): Promise<CompraC
     .neq("estado_pago", "anulada")
     .order("fecha", { ascending: false })
     .limit(200);
-  let { data, error } = await consultar(`${COLUMNAS_TARJETA}, tarjeta_cuotas`);
+  let { data, error } = movimientos.error ? await consultar(`${COLUMNAS_TARJETA}, tarjeta_cuotas`) : movimientos;
   // Sin la 0150 la lista sigue cargando, sin cuotas.
   if (error && /tarjeta_cuotas/.test(error.message)) ({ data, error } = await consultar(COLUMNAS_TARJETA));
   if (error) throw new Error(mensaje(error.message));

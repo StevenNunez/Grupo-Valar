@@ -120,7 +120,8 @@ export async function avisosDeNomina(sb: SupabaseClient, id: string): Promise<Av
         cuentaId: ficha ? null : cuenta!.id,
         nombre: ficha ? (ficha.razon_social || ficha.nombre_fantasia || ficha.id).trim() : cuenta!.titular_nombre.trim(),
         rut: ficha ? ficha.rut : cuenta!.titular_rut,
-        correo: ((ficha ? ficha.correo_pago || ficha.correo : cuenta!.correo) || "").trim().toLowerCase() || null,
+        // Primero el anotado en la cuenta (Cuentas bancarias); si no, el de la ficha del proveedor.
+        correo: ((cuenta?.correo || (ficha ? ficha.correo_pago || ficha.correo : null)) || "").trim().toLowerCase() || null,
         monto: 0,
         documentos: [],
         transferencias: [],

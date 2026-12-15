@@ -14,6 +14,7 @@ import { usePuede } from "@/lib/sesion";
 import { supabase } from "@/lib/supabase";
 import { BANCOS_BCH, limpiarCuenta, limpiarTexto, partirRutBch, rutValido, type TipoCuentaBch } from "@/lib/nomina-bch";
 import {
+  cambiarCorreoDeCuenta,
   cargarConfigBch,
   cargarCuentasBancarias,
   confirmarCuentaBancaria,
@@ -87,7 +88,7 @@ export function VistaCuentasBancarias() {
     <>
       <Encabezado
         titulo="Cuentas bancarias"
-        descripcion="A qué cuenta se le transfiere a cada proveedor o persona. Una cuenta nueva no entra a una nómina hasta que la confirmas, una por una; queda registrado quién la aprobó y cuándo. Una cuenta confirmada no se corrige: se agrega la nueva y la anterior queda en el historial."
+        descripcion="A qué cuenta se le transfiere a cada proveedor o persona, y a qué correo se le avisa. Es el único lugar donde vive la cuenta: la ficha del proveedor la muestra desde acá. Una cuenta nueva no entra a una nómina hasta que la confirmas, una por una; queda registrado quién la aprobó y cuándo. Una cuenta confirmada no se corrige: se agrega la nueva y la anterior queda en el historial."
         acciones={
           estado.estado === "listo" && (
             <div className="flex flex-wrap gap-2">
@@ -129,13 +130,17 @@ function Lista({ datos, puedeConfirmar, recargar }: { datos: Datos; puedeConfirm
   const [filtro, setFiltro] = useState<FiltroEstado>(porConfirmar ? "por_confirmar" : "confirmada");
   const [texto, setTexto] = useState("");
   const [revisando, setRevisando] = useState<CuentaBancariaFila | null>(null);
+  const [conCorreo, setConCorreo] = useState<CuentaBancariaFila | null>(null);
+  const puedeEditar = usePuede("pagos.programar") || puedeConfirmar;
+  const vivas = (c: CuentaBancariaFila) => c.estado === "confirmada" || c.estado === "por_confirmar";
+  const sinCorreo = datos.cuentas.filter((c) => vivas(c) && !c.correo && !c.correoFicha).length;
 
   const visibles = useMemo(
     () =>
       datos.cuentas.filter(
         (c) =>
           (filtro === "todas" || c.estado === filtro) &&
-          coincide(texto, [c.titularNombre, c.titularRut, c.proveedor ?? "", c.numero, nombreBanco(c.banco)]),
+          coincide(texto, [c.titularNombre, c.titularRut, c.proveedor ?? "", c.numero, nombreBanco(c.banco), c.correo ?? "", c.correoFicha ?? ""]),
       ),
     [datos.cuentas, filtro, texto],
   );
@@ -154,7 +159,12 @@ function Lista({ datos, puedeConfirmar, recargar }: { datos: Datos; puedeConfirm
           alCambiar={setFiltro}
         />
       </div>
-      <Buscador valor={texto} alCambiar={setTexto} etiqueta="Buscar cuenta" placeholder="Nombre, RUT, proveedor o número de cuenta" />
+      <Buscador valor={texto} alCambiar={setTexto} etiqueta="Buscar cuenta" placeholder="Nombre, RUT, proveedor, número o correo" />
+      {sinCorreo > 0 && (
+        <p className="border-b border-mist bg-alerta-suave px-5 py-2.5 text-xs text-ink">
+          {sinCorreo} cuenta{sinCorreo === 1 ? "" : "s"} sin correo de aviso: a esos no les llega el aviso cuando se les paga. Anótalo con «Correo».
+        </p>
+      )}
 
       {visibles.length === 0 ? (
         <p className="px-6 py-12 text-center text-sm text-ink-soft">
@@ -178,6 +188,11 @@ function Lista({ datos, puedeConfirmar, recargar }: { datos: Datos; puedeConfirm
                     {c.origen ? ` · Origen: ${c.origen}` : ""}
                     {c.alertas.nominasPagadas ? ` · Usada en ${c.alertas.nominasPagadas} nómina(s) pagada(s)` : ""}
                   </p>
+                  <p className="mt-0.5 text-xs text-ink-soft">
+                    {c.correo || c.correoFicha ? (
+                      <>Aviso de pago a <span className="font-medium text-ink">{c.correo ?? c.correoFicha}</span>{!c.correo && " (de la ficha del proveedor)"}</>
+                    ) : vivas(c) ? <span className="font-semibold text-alerta">Sin correo de aviso</span> : null}
+                  </p>
                   {c.estado !== "por_confirmar" && c.confirmadaEn && (
                     <p className="mt-0.5 text-xs text-ink-soft">
                       {c.estado === "rechazada" ? "Rechazada" : "Revisada"} por {c.confirmadaPor} el {formatearFecha(c.confirmadaEn.slice(0, 10))}
@@ -193,6 +208,9 @@ function Lista({ datos, puedeConfirmar, recargar }: { datos: Datos; puedeConfirm
                   )}
                 </div>
                 <div className="flex items-center gap-2">
+                  {puedeEditar && vivas(c) && (
+                    <Boton variante="secundario" tamano="chico" onClick={() => setConCorreo(c)}>Correo</Boton>
+                  )}
                   <Chip tono={estados[c.estado].tono}>{estados[c.estado].titulo}</Chip>
                   {c.estado === "por_confirmar" && puedeConfirmar && (
                     <Boton tamano="chico" onClick={() => setRevisando(c)}>Revisar</Boton>
@@ -204,11 +222,38 @@ function Lista({ datos, puedeConfirmar, recargar }: { datos: Datos; puedeConfirm
         </ul>
       )}
 
+      {conCorreo && (
+        <DialogoCorreo cuenta={conCorreo} alCerrar={() => setConCorreo(null)}
+          alHecho={() => { setConCorreo(null); recargar(); }} />
+      )}
       {revisando && (
         <DialogoRevisar cuenta={revisando} alCerrar={() => setRevisando(null)}
           alHecho={() => { setRevisando(null); recargar(); }} />
       )}
     </div>
+  );
+}
+
+/** El correo al que se avisa el pago: se anota en la cuenta y manda sobre el de la ficha. */
+function DialogoCorreo({ cuenta, alCerrar, alHecho }: { cuenta: CuentaBancariaFila; alCerrar: () => void; alHecho: () => void }) {
+  const f = useFormulario({ correo: cuenta.correo ?? cuenta.correoFicha ?? "" });
+  function guardar(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const correo = f.datos.correo.trim();
+    if (correo && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(correo)) return f.marcarCampo("correo", "El correo no es válido.");
+    void f.enviar(() => cambiarCorreoDeCuenta(cuenta.id, correo), alHecho);
+  }
+  return (
+    <Dialogo abierto alCerrar={alCerrar} titulo="Correo del aviso de pago"
+      descripcion={`${cuenta.titularNombre} · ${nombreBanco(cuenta.banco)} ${cuenta.numero}. Cuando una nómina se paga, el aviso con el detalle de lo pagado llega a este correo. No cambia la cuenta ni su confirmación.`}>
+      <form onSubmit={guardar}>
+        <Campos>
+          <CampoTexto etiqueta="Correo" {...f.campo("correo")} marcador="pagos@proveedor.cl"
+            ayuda={cuenta.correoFicha ? `La ficha del proveedor dice ${cuenta.correoFicha}. Lo que anotes acá manda.` : "Vacío: no se avisa."} />
+        </Campos>
+        <Pie error={f.error} guardando={f.guardando} alCancelar={alCerrar} textoGuardar="Guardar" />
+      </form>
+    </Dialogo>
   );
 }
 
@@ -307,6 +352,7 @@ function FormularioCuenta({ proveedores, alCerrar, alGuardado }: {
     tipoCuenta: "corriente" as TipoCuentaBch,
     numero: "",
     origen: "",
+    correo: "",
   });
   const d = f.datos;
   const ficha = proveedores.find((p) => p.nombre.toLowerCase() === d.proveedor.trim().toLowerCase()) ?? null;
@@ -318,6 +364,7 @@ function FormularioCuenta({ proveedores, alCerrar, alGuardado }: {
     if (!limpiarTexto(d.titularNombre)) return f.marcarCampo("titularNombre", "¿A nombre de quién está la cuenta?");
     const numero = limpiarCuenta(d.numero);
     if (!/^\d{1,22}$/.test(numero)) return f.marcarCampo("numero", "Solo dígitos, hasta 22.");
+    if (d.correo.trim() && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(d.correo.trim())) return f.marcarCampo("correo", "El correo no es válido.");
     const { numero: n, dv } = partirRutBch(d.titularRut);
     void f.enviar(async () => {
       await crearCuentaBancaria({
@@ -328,6 +375,7 @@ function FormularioCuenta({ proveedores, alCerrar, alGuardado }: {
         tipoCuenta: d.tipoCuenta,
         numero,
         origen: d.origen,
+        correo: d.correo,
       });
     }, alGuardado);
   }
@@ -347,6 +395,8 @@ function FormularioCuenta({ proveedores, alCerrar, alGuardado }: {
           <CampoSeleccion etiqueta="Tipo de cuenta" requerido {...f.campo("tipoCuenta")}
             opciones={(Object.keys(nombreTipo) as TipoCuentaBch[]).map((t) => ({ id: t, titulo: nombreTipo[t] }))} />
           <CampoTexto etiqueta="Número de cuenta" requerido {...f.campo("numero")} ayuda="Sin puntos ni guiones (se quitan solos)." />
+          <CampoTexto etiqueta="Correo del aviso de pago" {...f.campo("correo")} marcador="pagos@proveedor.cl"
+            ayuda={ficha ? "Si lo dejas vacío, se usa el de la ficha del proveedor." : "A dónde se le avisa cuando se le paga."} />
           <CampoTexto etiqueta="De dónde salió el dato" {...f.campo("origen")} marcador="Correo del proveedor del 02-12, factura…" />
         </Campos>
         <Pie error={f.error} guardando={f.guardando} alCancelar={alCerrar} textoGuardar="Agregar" />

@@ -235,7 +235,8 @@ export function FormularioOficina({ registro, categoriaInicial, centroInicial, c
   centroInicial: string;
   catalogo: Catalogo;
   alCerrar: () => void;
-  alGuardado: () => void;
+  /** Con el id del egreso, si es nuevo (la tarjeta lo necesita para dejarlo pagado con ella). */
+  alGuardado: (id?: string) => void;
   paraNomina?: boolean;
 }) {
   const inicial: DatosEgresoOficina = registro ? {
@@ -292,11 +293,15 @@ export function FormularioOficina({ registro, categoriaInicial, centroInicial, c
         ? { boleta_honorarios: honorarios, retencion: honorarios ? retencionDe(d.neto, d.fecha) : 0 }
         : {}),
       proveedor: d.proveedor.trim(), descripcion: d.descripcion.trim(), documento: d.documento?.trim() || null, observaciones: d.observaciones?.trim() || null };
+    let creado: string | undefined;
     void formulario.enviar(
       async () => {
         try {
           if (registro) await actualizar("egresos_oficina_central", registro.id, datos);
-          else void respaldos.subirA(await crearConId("egresos_oficina_central", datos));
+          else {
+            creado = await crearConId("egresos_oficina_central", datos);
+            void respaldos.subirA(creado);
+          }
         } catch (e) {
           if (e instanceof Error && /proveedor_id/.test(e.message)) {
             throw new Error("Para enlazar el egreso a un proveedor falta aplicar la migración 0146 en Supabase.");
@@ -304,7 +309,7 @@ export function FormularioOficina({ registro, categoriaInicial, centroInicial, c
           throw errorSinMigracionHonorarios(e, "0129");
         }
       },
-      () => { alGuardado(); alCerrar(); },
+      () => { alGuardado(creado); alCerrar(); },
     );
   }
 

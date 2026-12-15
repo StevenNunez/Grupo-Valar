@@ -2,6 +2,10 @@
 
 import { SeccionRespaldos, useRespaldos } from "@/components/ui/Respaldos";
 import { useState } from "react";
+import Link from "next/link";
+import { useConsulta } from "@/lib/consulta";
+import { cuentasDeProveedores } from "@/lib/cuentas-de-proveedor";
+import { usePuede } from "@/lib/sesion";
 import { BuscadorProveedorPagnol } from "../ui/BuscadorProveedorPagnol";
 import type { ProveedorPagnol } from "@/lib/pagnol/tipos";
 import {
@@ -43,9 +47,6 @@ type Borrador = {
   correo: string;
   correo_pago: string;
   telefono: string;
-  banco: string;
-  tipo_cuenta: string;
-  numero_cuenta: string;
   condicion_pago: string;
   dias_credito: number;
   rubros: string;
@@ -70,9 +71,6 @@ function borradorDe(p: Proveedor | null, todos: { id: string }[]): Borrador {
       correo: "",
       correo_pago: "",
       telefono: "",
-      banco: "",
-      tipo_cuenta: "",
-      numero_cuenta: "",
       condicion_pago: "30 días",
       dias_credito: 30,
       rubros: "",
@@ -94,9 +92,6 @@ function borradorDe(p: Proveedor | null, todos: { id: string }[]): Borrador {
     correo: p.correo ?? "",
     correo_pago: p.correoPago ?? "",
     telefono: p.telefono ?? "",
-    banco: p.banco ?? "",
-    tipo_cuenta: p.tipoCuenta ?? "",
-    numero_cuenta: p.numeroCuenta ?? "",
     condicion_pago: p.condicionPago,
     dias_credito: p.diasCredito,
     rubros: p.rubros.join(", "),
@@ -106,12 +101,40 @@ function borradorDe(p: Proveedor | null, todos: { id: string }[]): Borrador {
   };
 }
 
-const cuentas = [
-  { id: "corriente", titulo: "Cuenta corriente" },
-  { id: "vista", titulo: "Cuenta vista" },
-  { id: "ahorro", titulo: "Cuenta de ahorro" },
-  { id: "rut", titulo: "Cuenta RUT" },
-];
+/**
+ * La cuenta con que se le paga: no se escribe en la ficha, se muestra desde el
+ * registro de Cuentas bancarias (una sola fuente, donde cada cuenta se confirma).
+ * Lo que antes se escribía acá se pasó a ese registro el 14-12-2026.
+ */
+function CuentaParaPagos({ proveedorId }: { proveedorId: string | null }) {
+  const vePagos = usePuede("pagos.ver");
+  const { estado } = useConsulta(cuentasDeProveedores);
+  const enlace = (
+    <Link href="/abastecimiento/pagos/cuentas-bancarias/" className="font-semibold text-cyan-deep hover:underline">
+      Cuentas bancarias →
+    </Link>
+  );
+  let texto: React.ReactNode;
+  if (!proveedorId) texto = <>La cuenta se agrega en {enlace} una vez creado el proveedor, y se confirma ahí.</>;
+  else if (!vePagos) texto = "La cuenta para pagarle la maneja Pagos, en Cuentas bancarias.";
+  else if (estado.estado !== "listo") texto = estado.estado === "error" ? estado.mensaje : "Cargando la cuenta…";
+  else {
+    const c = estado.datos?.get(proveedorId);
+    texto = c ? (
+      <>
+        <span className="font-semibold text-ink">{c.nombreBanco} · {c.numero}</span> a nombre de {c.titularNombre}
+        {c.estado === "confirmada" ? " · confirmada" : <span className="font-semibold text-alerta"> · por confirmar</span>}.
+        {" "}Para cambiarla, agrega la nueva en {enlace}
+      </>
+    ) : <>Sin cuenta registrada. Agrégala en {enlace}</>;
+  }
+  return (
+    <div className="rounded-xl border border-mist-deep bg-mist/30 px-4 py-3 text-sm text-ink-soft">
+      <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-ink-soft">Cuenta para pagos</p>
+      <p>{texto}</p>
+    </div>
+  );
+}
 
 export function FormularioProveedor({
   proveedor,
@@ -131,7 +154,7 @@ export function FormularioProveedor({
   // El nombre con que se enlazó en esta edición; si ya venía enlazado, basta con saberlo.
   const [nombrePagnol, setNombrePagnol] = useState<string | null>(null);
 
-  /* Lo que Pagnol tiene se copia; lo que no (banco, cuenta, plazo) se completa acá.
+  /* Lo que Pagnol tiene se copia; lo que no (el plazo) se completa acá.
      No se pisa lo que ya estaba escrito con un vacío de Pagnol. */
   function elegirDePagnol(p: ProveedorPagnol) {
     setNombrePagnol(p.razon_social);
@@ -161,6 +184,7 @@ export function FormularioProveedor({
   const respaldos = useRespaldos("proveedores", editando ? proveedor.id : null);
   function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    // Banco y cuenta ya no se guardan en la ficha (ver CuentaParaPagos): lo viejo queda como estaba.
     const { id, rubros, ...campos } = f.datos;
 
     const fila = {
@@ -175,9 +199,6 @@ export function FormularioProveedor({
       correo: campos.correo.trim() || null,
       correo_pago: campos.correo_pago.trim() || null,
       telefono: campos.telefono.trim() || null,
-      banco: campos.banco.trim() || null,
-      tipo_cuenta: campos.tipo_cuenta.trim() || null,
-      numero_cuenta: campos.numero_cuenta.trim() || null,
       observaciones: campos.observaciones.trim() || null,
       pagnol_proveedor_id: campos.pagnol_proveedor_id || null,
       // "Ferretería, EPP, aceros" → tres rubros. Se escribe con comas porque es
@@ -324,19 +345,8 @@ export function FormularioProveedor({
               />
             </Ancho>
 
-            <CampoTexto etiqueta="Banco" marcador="Banco de Chile" {...f.campo("banco")} />
-            <CampoSeleccion
-              etiqueta="Tipo de cuenta"
-              opciones={cuentas}
-              {...f.campo("tipo_cuenta")}
-            />
             <Ancho>
-              <CampoTexto
-                etiqueta="N° de cuenta"
-                marcador="000-12345-67"
-                ayuda="Para pagar sin tener que buscar el correo donde mandaron los datos."
-                {...f.campo("numero_cuenta")}
-              />
+              <CuentaParaPagos proveedorId={editando ? proveedor.id : null} />
             </Ancho>
 
             <Ancho>

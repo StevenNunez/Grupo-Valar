@@ -3,6 +3,7 @@
 import { supabase } from "../supabase";
 import { traerTodo } from "../paginar";
 import { empresaActual } from "../sesion";
+import { cuentasDeProveedores } from "../cuentas-de-proveedor";
 
 /* ── Proveedores ──────────────────────────────────────────────────────────── */
 
@@ -150,11 +151,12 @@ export async function cargarPaginaProveedores(
   if (f.estado === "activos") q = q.eq("estado", "activo");
   else if (f.estado === "por_completar") q = q.eq("estado", "por_completar");
   else if (f.estado === "inactivos") q = q.in("estado", ["inactivo", "suspendido"]);
-  // Lo mismo que `faltantes()` en la pantalla: sin RUT, sin correo, sin contacto o sin cuenta.
+  /* Lo mismo que `faltantes()` en la pantalla: sin RUT, sin correo o sin contacto. La cuenta
+     bancaria ya no es de la ficha: vive en Cuentas bancarias y se ve en la columna «Pago». */
   else if (f.estado === "incompletos") {
     // `.eq.` vacío = texto en blanco, que para la pantalla también es «falta».
     q = q.or(
-      "rut.is.null,rut.eq.,correo.is.null,correo.eq.,numero_cuenta.is.null,numero_cuenta.eq.," +
+      "rut.is.null,rut.eq.,correo.is.null,correo.eq.," +
         "and(or(telefono.is.null,telefono.eq.),or(contacto.is.null,contacto.eq.))",
     );
   }
@@ -182,7 +184,8 @@ export type ResumenProveedores = {
   activos: number;
   incompletos: number;
   conRut: number;
-  conCuenta: number;
+  /** Con cuenta en el registro de Cuentas bancarias; null si no se puede ver. */
+  conCuenta: number | null;
   /** Los rubros en uso, para el filtro. */
   rubros: string[];
   /** Solo los códigos, para proponer el siguiente al crear uno. */
@@ -192,22 +195,24 @@ export type ResumenProveedores = {
 /** Las cifras de arriba, sobre todos los proveedores y con pocas columnas. */
 export async function cargarResumenProveedores(): Promise<ResumenProveedores> {
   const empresa = await empresaActual();
-  type Fila = Pick<FilaProveedor, "id" | "rut" | "correo" | "telefono" | "contacto" | "numero_cuenta" | "rubros" | "estado">;
+  type Fila = Pick<FilaProveedor, "id" | "rut" | "correo" | "telefono" | "contacto" | "rubros" | "estado">;
   const filas = await traerTodo<Fila>((desde, hasta) => {
     let consulta = supabase
       .from("proveedores")
-      .select("id, rut, correo, telefono, contacto, numero_cuenta, rubros, estado");
+      .select("id, rut, correo, telefono, contacto, rubros, estado");
     if (empresa) consulta = consulta.eq("empresa_id", empresa);
     return consulta.order("id").range(desde, hasta);
   });
+  // Con cuenta: la que está en el registro de Cuentas bancarias (sin acceso a Pagos, null).
+  const cuentas = await cuentasDeProveedores();
   const rubros = new Set<string>();
   for (const f of filas) for (const r of f.rubros ?? []) if (r.trim()) rubros.add(r.trim());
   return {
     total: filas.length,
     activos: filas.filter((f) => f.estado === "activo").length,
-    incompletos: filas.filter((f) => !f.rut || !f.correo || !f.numero_cuenta || (!f.telefono && !f.contacto)).length,
+    incompletos: filas.filter((f) => !f.rut || !f.correo || (!f.telefono && !f.contacto)).length,
     conRut: filas.filter((f) => f.rut).length,
-    conCuenta: filas.filter((f) => f.numero_cuenta).length,
+    conCuenta: cuentas ? filas.filter((f) => cuentas.has(f.id)).length : null,
     rubros: [...rubros].sort((a, b) => a.localeCompare(b, "es")),
     ids: filas.map((f) => ({ id: f.id })),
   };
