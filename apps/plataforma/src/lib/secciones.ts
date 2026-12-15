@@ -186,6 +186,16 @@ export const seccionesAbastecimiento: Seccion[] = [
     ],
   },
   {
+    /* Lo que alguien tiene que dar por recibido: retiro en tienda, lo que pidió,
+       y lo que una factura dio por recibido y falta confirmar (0163). */
+    id: "recibir",
+    titulo: "Por recibir",
+    icono: "ordenes",
+    href: `${RAIZ_ABASTECIMIENTO}/recibir/`,
+    base: `${RAIZ_ABASTECIMIENTO}/recibir`,
+    permiso: "ordenes.ver",
+  },
+  {
     /* Nóminas del Banco de Chile, sus cuentas confirmadas y la caja chica (0137). */
     id: "pagos",
     titulo: "Pagos",

@@ -177,11 +177,6 @@ export async function asignarTarjeta(compraId: string, tarjetaId: string | null,
   if (error) throw new Error(mensaje(error.message));
 }
 
-export async function revisarCompra(compraId: string, revisada: boolean) {
-  const { error } = await supabase.rpc("revisar_compra_tarjeta", { p_compra: compraId, p_revisada: revisada });
-  if (error) throw new Error(mensaje(error.message));
-}
-
 export async function cargarPagosTarjeta(tarjetaId: string): Promise<PagoTarjeta[]> {
   const { data, error } = await supabase.from("tarjeta_pagos").select("id, fecha, monto, periodo, referencia")
     .eq("tarjeta_id", tarjetaId).order("fecha", { ascending: false }).limit(60);

@@ -90,6 +90,14 @@ export function FormularioRendicion(props: {
   return <Formulario {...props} rendicion={rendicion} apoyo={estado.datos} titulo={rendicion ? `Rendición ${rendicion.id}` : titulo} />;
 }
 
+/** ¿La categoría del documento es de activos? (contratos: categorias_costo; Oficina Central: categorias_oficina). */
+function categoriaEsActivo(apoyo: Apoyo, centro: string, categoria: string): boolean {
+  if (!centro || !categoria) return false;
+  return esOficina(centro)
+    ? apoyo.categoriasOficina.some((c) => c.id === categoria && c.esActivo)
+    : apoyo.categorias.some((c) => c.id === categoria && c.contratoId === centro && c.esActivo);
+}
+
 let siguienteClave = 1;
 const conClave = (d: DocumentoRendicion, centroTexto = ""): Fila => ({ ...d, clave: siguienteClave++, centroTexto });
 
@@ -134,7 +142,9 @@ function Formulario({ rendicion, inicial, alCerrar, alGuardado, apoyo, titulo }:
   const caja = cajas.find((c) => c.id === fondoId) ?? null;
 
   const [filas, setFilas] = useState<Fila[]>(() =>
-    rendicion?.documentos.length ? rendicion.documentos.map((x) => conClave(x)) : [conClave(documentoVacio(hoy))]);
+    rendicion?.documentos.length
+      ? rendicion.documentos.map((x) => conClave({ ...x, es_activo: x.es_activo ?? categoriaEsActivo(apoyo, x.centro, x.categoria) }))
+      : [conClave({ ...documentoVacio(hoy), es_activo: false })]);
   const [pegando, setPegando] = useState(false);
   const [pegado, setPegado] = useState("");
   const [avisoPegado, setAvisoPegado] = useState<string | null>(null);
@@ -147,11 +157,32 @@ function Formulario({ rendicion, inicial, alCerrar, alGuardado, apoyo, titulo }:
     ...contratos.filter((c) => !esOficina(c.id)).map((c) => ({ id: c.id, titulo: c.nombreCorto || c.nombre })),
     { id: CONTRATO_OFICINA, titulo: "Oficina Central" },
   ];
-  const categoriasDe = (centro: string): { id: string; nombre: string }[] =>
+  const categoriasDe = (centro: string): { id: string; nombre: string; esActivo: boolean }[] =>
     esOficina(centro)
-      ? apoyo.categoriasOficina.map((c) => ({ id: c.id, nombre: c.titulo }))
+      ? apoyo.categoriasOficina.map((c) => ({ id: c.id, nombre: c.titulo, esActivo: c.esActivo }))
       : apoyo.categorias.filter((c) => c.contratoId === centro && (c.familia === "compras" || c.familia === "servicios"))
-          .map((c) => ({ id: c.id, nombre: c.nombre }));
+          .map((c) => ({ id: c.id, nombre: c.nombre, esActivo: c.esActivo }));
+
+  /* «Activo» y la categoría van juntos como en las compras (tipoSegunCategoria):
+     entrar a una categoría de activos marca el documento y salir de ella lo
+     desmarca. En Oficina Central lo activo ES la categoría. */
+  const conActivoSegunCategoria = (antes: Fila, nueva: Fila): Fila => {
+    const eraActivo = categoriaEsActivo(apoyo, antes.centro, antes.categoria);
+    const esActivo = categoriaEsActivo(apoyo, nueva.centro, nueva.categoria);
+    if (esOficina(nueva.centro)) return { ...nueva, es_activo: esActivo };
+    if (esActivo && !eraActivo) return { ...nueva, es_activo: true };
+    if (eraActivo && !esActivo) return { ...nueva, es_activo: false };
+    return nueva;
+  };
+
+  const categoriaActivoOficina = apoyo.categoriasOficina.find((c) => c.esActivo)?.id ?? "";
+  function marcarActivo(x: Fila, activo: boolean) {
+    if (!esOficina(x.centro)) return cambiarFila(x.clave, { es_activo: activo });
+    // Oficina Central: marcar elige «Compra de activos»; desmarcar deja elegir otra categoría.
+    if (activo) return cambiarFila(x.clave, { categoria: categoriaActivoOficina });
+    const cats = categoriasDe(x.centro).filter((c) => !c.esActivo);
+    cambiarFila(x.clave, { categoria: emparejarCategoria("", x.detalle, cats) });
+  }
 
   const cambiarFila = (clave: number, cambio: Partial<Fila>) =>
     setFilas((fs) => fs.map((x) => {
@@ -163,7 +194,7 @@ function Formulario({ rendicion, inicial, alCerrar, alGuardado, apoyo, titulo }:
         if (!cats.some((c) => c.id === nueva.categoria)) nueva.categoria = emparejarCategoria("", nueva.detalle, cats);
         nueva.centro_costo = esOficina(nueva.centro) ? nueva.centro_costo || CENTRO_GENERAL : "";
       }
-      return nueva;
+      return nueva.centro !== x.centro || nueva.categoria !== x.categoria ? conActivoSegunCategoria(x, nueva) : nueva;
     }));
 
   /* Los centros escritos en la planilla que no se reconocieron: se eligen una vez para todas sus filas. */
@@ -172,7 +203,8 @@ function Formulario({ rendicion, inicial, alCerrar, alGuardado, apoyo, titulo }:
     setFilas((fs) => fs.map((x) => {
       if (x.centroTexto !== texto || x.centro) return x;
       const cats = categoriasDe(centro);
-      return { ...x, centro, categoria: emparejarCategoria("", x.detalle, cats), centro_costo: esOficina(centro) ? CENTRO_GENERAL : "" };
+      const categoria = emparejarCategoria("", x.detalle, cats);
+      return { ...x, centro, categoria, centro_costo: esOficina(centro) ? CENTRO_GENERAL : "", es_activo: categoriaEsActivo(apoyo, centro, categoria) };
     }));
   }
 
@@ -185,9 +217,11 @@ function Formulario({ rendicion, inicial, alCerrar, alGuardado, apoyo, titulo }:
     const nuevas = leidas.map((l) => {
       const centro = emparejarCentro(l.centroTexto, contratos);
       const cats = centro ? categoriasDe(centro) : [];
+      const categoria = centro ? emparejarCategoria(l.categoriaTexto, l.detalle, cats) : "";
       return conClave({
         centro,
-        categoria: centro ? emparejarCategoria(l.categoriaTexto, l.detalle, cats) : "",
+        categoria,
+        es_activo: categoriaEsActivo(apoyo, centro, categoria),
         centro_costo: esOficina(centro) ? CENTRO_GENERAL : "",
         fecha: l.fecha,
         comercio: l.comercio,
@@ -247,6 +281,7 @@ function Formulario({ rendicion, inicial, alCerrar, alGuardado, apoyo, titulo }:
         documentos: docs.map((x) => ({
           centro: x.centro, categoria: x.categoria, centro_costo: x.centro_costo, fecha: x.fecha, comercio: x.comercio, rut: x.rut,
           tipo_documento: x.tipo_documento, documento: x.documento, detalle: x.detalle, monto: x.monto, observaciones: x.observaciones,
+          es_activo: !!x.es_activo,
         })),
       });
       if (sinCaja) {
@@ -333,7 +368,7 @@ function Formulario({ rendicion, inicial, alCerrar, alGuardado, apoyo, titulo }:
           )}
 
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[78rem] text-sm">
+            <table className="w-full min-w-[82rem] text-sm">
               <thead>
                 <tr className="text-left text-xs font-semibold uppercase tracking-wide text-ink-soft">
                   <th className="w-8 py-2 pr-2">N°</th>
@@ -346,6 +381,7 @@ function Formulario({ rendicion, inicial, alCerrar, alGuardado, apoyo, titulo }:
                   <th className="w-28 py-2 pr-2 text-right">Monto</th>
                   <th className="w-44 py-2 pr-2">Centro de costo</th>
                   <th className="w-44 py-2 pr-2">Categoría</th>
+                  <th className="w-16 py-2 pr-2 text-center" title="Equipos, herramientas, mobiliario: queda en la lista de Activos.">Activo</th>
                   <th className="py-2 pr-2">Comentario</th>
                   <th className="w-8 py-2" />
                 </tr>
@@ -388,6 +424,14 @@ function Formulario({ rendicion, inicial, alCerrar, alGuardado, apoyo, titulo }:
                             {apoyo.centrosOficina.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
                           </select>
                         )}
+                      </td>
+                      <td className="py-1 pr-2 pt-2.5 text-center">
+                        <input type="checkbox" className="h-4 w-4 accent-cyan"
+                          checked={!!x.es_activo}
+                          disabled={!x.centro || (esOficina(x.centro) && !categoriaActivoOficina)}
+                          title={esOficina(x.centro) && !categoriaActivoOficina ? "Oficina Central no tiene una categoría de activos." : "Es un activo: queda en la lista de Activos."}
+                          onChange={(e) => marcarActivo(x, e.target.checked)}
+                          aria-label={`El documento ${i + 1} es un activo`} />
                       </td>
                       <td className="py-1 pr-2"><input className={celda} value={x.observaciones} onChange={(e) => cambiarFila(x.clave, { observaciones: e.target.value })} aria-label={`Comentario del documento ${i + 1}`} /></td>
                       <td className="py-1 pt-2">

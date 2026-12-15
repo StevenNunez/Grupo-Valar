@@ -40,6 +40,11 @@ export type DocumentoRendicion = {
   /** Lo que se pagó, en pesos (con IVA si es factura). */
   monto: number;
   observaciones: string;
+  /**
+   * Es un activo (0164). Sin indicar (rendiciones guardadas antes) manda la
+   * categoría. En Oficina Central lo activo es la categoría «Compra de activos».
+   */
+  es_activo?: boolean;
 };
 
 export type Rendicion = {

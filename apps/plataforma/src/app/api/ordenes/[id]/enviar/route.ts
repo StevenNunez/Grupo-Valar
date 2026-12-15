@@ -151,8 +151,13 @@ export async function POST(pedido: Request, { params }: Contexto) {
      que el pañolero la vea por recibir. Si falla, el envío ya salió: se avisa y
      se reintenta desde la orden. */
   let pagnol: { ok: boolean; error?: string; avisos?: string[] } | null = null;
+  /* Retiro en tienda (15-12-2026): va directo del proveedor a faena y nunca pasa
+     por un pañol. No se anuncia: lo recibe quien retira, desde «Por recibir». */
+  const esRetiro = /retir/i.test(orden.lugarEntrega ?? "");
   try {
-    if ((await modoDeRecepcion(remitente.sb)) === "pagnol") {
+    if (esRetiro) {
+      pagnol = { ok: true, avisos: ["Retiro en tienda: no se anuncia al pañol. Lo da por recibido quien retira, desde «Por recibir»."] };
+    } else if ((await modoDeRecepcion(remitente.sb)) === "pagnol") {
       const r = await anunciarOrden(remitente.sb, orden.id, null);
       pagnol = r.ok ? { ok: true, avisos: r.avisos } : { ok: false, error: r.error };
     }

@@ -5,6 +5,7 @@ import { useAvisoParecidos } from "./ui/AvisoParecidos";
 import { Chip } from "./ui/Chip";
 import { DialogoAdjuntos } from "./ui/Adjuntos";
 import { Ancho, CampoDinero, CampoFecha, CampoTexto, Campos, Confirmacion, Dialogo, Pie, ResumenIva, ivaDe, useFormulario } from "./ui/Formulario";
+import { ConfirmarSegunFactura } from "./ConfirmarSegunFactura";
 import { anularRecepcionConPagnol, anunciarOrdenAPagnol, estadoDeOrdenEnPagnol, informarRecepcionAPagnol, listarPanolesDePagnol, type AnuncioDeOrden } from "@/lib/pagnol/navegador";
 import { PanelPagnolDeOrden } from "./PanelPagnolDeOrden";
 import type { PanolPagnol } from "@/lib/pagnol/tipos";
@@ -17,6 +18,7 @@ import {
   registrarFacturaOC,
   registrarNotaCredito,
   registrarRecepcion,
+  resolverReclamoRecepcion,
   type CicloOrden as Ciclo,
   type FacturaCiclo,
   type LineaCiclo,
@@ -60,6 +62,7 @@ export function CicloOrden({
   modoInicial = "ver",
   sugerida,
   soloRecibir = false,
+  motivoInicial = "",
   alRecibido,
   alCerrar,
   alCambiar,
@@ -70,6 +73,8 @@ export function CicloOrden({
   /** Abierta desde el expediente de la solicitud: solo el formulario, sin montos,
    *  y se cierra al guardar. Quien pide no trabaja en la pantalla de Órdenes. */
   soloRecibir?: boolean;
+  /** «Ya lo recibí yo»: el motivo ya escrito (p. ej. retiro en tienda). Se puede cambiar. */
+  motivoInicial?: string;
   /** Con `soloRecibir`: lo que hay que avisar después de guardar. */
   alRecibido?: (aviso: AvisoPagnol) => void;
   alCerrar: () => void;
@@ -155,10 +160,10 @@ export function CicloOrden({
           ciclo={seRecibeEnPagnol ? { ...estado.datos, lineas: estado.datos.lineas.filter((l) => !l.pagnolMaterialId) } : estado.datos}
           alVolver={() => setModo("ver")} alHecho={hecho} />
       ) : modo === "directa" ? (
-        <FormRecepcion orden={orden} ciclo={estado.datos} directa seRecibeEnPagnol={seRecibeEnPagnol} sinMontos={soloRecibir}
+        <FormRecepcion orden={orden} ciclo={estado.datos} directa seRecibeEnPagnol={seRecibeEnPagnol} sinMontos={soloRecibir} motivoInicial={motivoInicial}
           alVolver={soloRecibir ? alCerrar : () => setModo("ver")} alHecho={hecho} />
       ) : modo === "facturar" ? (
-        <FormFactura orden={orden} ciclo={estado.datos} sugerida={sugerida} alVolver={() => setModo("ver")} alHecho={hecho} />
+        <FormFactura orden={orden} ciclo={estado.datos} sugerida={sugerida} seRecibeEnPagnol={seRecibeEnPagnol} alVolver={() => setModo("ver")} alHecho={hecho} />
       ) : modo === "corregir" && facturaCorregida ? (
         <FormFactura orden={orden} ciclo={estado.datos} factura={facturaCorregida} alVolver={() => setModo("ver")} alHecho={hecho} />
       ) : modo === "nc" ? (
@@ -175,6 +180,49 @@ export function CicloOrden({
 /* ── El estado de la orden ────────────────────────────────────────────────── */
 
 type AvisoPagnol = { tono: "info" | "aviso"; texto: string } | null;
+
+/** Cierra un reclamo «No me llegó» contando qué pasó (0164). */
+function ResolverReclamo({ reclamoId, alListo }: { reclamoId: string; alListo: () => void }) {
+  const [abierto, setAbierto] = useState(false);
+  const [texto, setTexto] = useState("");
+  const [guardando, setGuardando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!abierto) {
+    return (
+      <button type="button" onClick={() => setAbierto(true)} className="mt-1 block font-semibold text-cyan-deep hover:underline">
+        Resolver reclamo
+      </button>
+    );
+  }
+  async function guardar() {
+    if (texto.trim().length < 5) return setError("Cuenta cómo se resolvió (al menos 5 caracteres).");
+    setGuardando(true);
+    setError(null);
+    try {
+      await resolverReclamoRecepcion(reclamoId, texto.trim());
+      alListo();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setGuardando(false);
+    }
+  }
+  return (
+    <div className="mt-1.5 flex flex-col gap-1.5 text-ink">
+      <label htmlFor={`resolver-${reclamoId}`} className="font-semibold">¿Cómo se resolvió?</label>
+      <textarea id={`resolver-${reclamoId}`} rows={2} value={texto} onChange={(e) => setTexto(e.target.value)}
+        placeholder="Ej.: llegó la nota de crédito N° 123; el proveedor entregó lo que faltaba el 18-12."
+        className="w-full rounded-lg border border-mist-deep bg-white px-2 py-1.5 text-xs" />
+      <p className="text-ink-soft">Si el proveedor lo entregó, regístralo también en «Registrar recepción»; si vino la nota de crédito, en «Registrar nota de crédito».</p>
+      {error && <p role="alert" className="text-peligro">{error}</p>}
+      <div className="flex gap-3">
+        <button type="button" onClick={guardar} disabled={guardando} className="font-semibold text-cyan-deep hover:underline disabled:opacity-50">
+          {guardando ? "Guardando…" : "Dar por resuelto"}
+        </button>
+        <button type="button" onClick={() => { setAbierto(false); setError(null); }} className="text-ink-soft hover:underline">Cancelar</button>
+      </div>
+    </div>
+  );
+}
 
 function Resumen({ orden, ciclo, alModo, alCorregir, alAdjuntos, puedeRecibir, recibeDirecto, puedeFacturar, alCerrar, avisoPagnol, alCambio, pagnolOC, puedeAnunciar, alCambioPagnol }: {
   orden: Orden;
@@ -222,7 +270,7 @@ function Resumen({ orden, ciclo, alModo, alCorregir, alAdjuntos, puedeRecibir, r
        vuelve a pedir. Una línea que Pagnol ya canceló no se puede reabrir. */
     let texto = "Recepción anulada. Lo que se había informado a Pagnol quedó revertido.";
     let tono: "info" | "aviso" = "info";
-    if (anulada?.fueraDeCiclo && seRecibeEnPagnol && anulada.lineas.some((x) => deLaOrdenEnPagnol.has(x.itemId))) {
+    if ((anulada?.fueraDeCiclo || anulada?.segunFactura) && seRecibeEnPagnol && anulada.lineas.some((x) => deLaOrdenEnPagnol.has(x.itemId))) {
       const p = await anunciarOrdenAPagnol(orden.id, null);
       if (p.ok) texto = "Recepción anulada. Pagnol vuelve a esperar esas líneas.";
       else {
@@ -334,9 +382,20 @@ function Resumen({ orden, ciclo, alModo, alCorregir, alAdjuntos, puedeRecibir, r
                       <span className="font-semibold">Recibida fuera del ciclo normal.</span> {r.motivoFueraDeCiclo}
                     </p>
                   )}
+                  {r.segunFactura && (
+                    <div className="mt-1.5 rounded-lg bg-alerta-suave px-2.5 py-1.5 text-xs text-alerta">
+                      <span className="font-semibold">Recibida según la factura.</span>{" "}
+                      {r.confirmadaEn
+                        ? `Confirmado que llegó${r.recibidoPor && r.recibidoPor !== "Según factura" ? ` (${r.recibidoPor})` : ""}.`
+                        : "Nadie había registrado la recepción. Falta que quien lo pidió confirme que llegó."}
+                      {!r.confirmadaEn && (puedeRecibir || recibeDirecto) && (
+                        <ConfirmarSegunFactura recepcionId={r.id} ordenId={orden.id} alListo={(a) => alCambio(a)} />
+                      )}
+                    </div>
+                  )}
                   {r.desdePagnol ? (
                     <p className="mt-1.5 text-xs font-semibold text-exito">Recibida en Pagnol ✓ · si algo no venía, se corrige allá y el cambio llega solo</p>
-                  ) : r.fueraDeCiclo ? null : (
+                  ) : r.fueraDeCiclo || r.segunFactura ? null : (
                     <EstadoEnPagnol recepcion={r} conPagnol={r.lineas.some((x) => deLaOrdenEnPagnol.has(x.itemId))}
                       trabajando={trabajando === r.id} alReintentar={() => reintentar(r.id)} />
                   )}
@@ -382,6 +441,17 @@ function Resumen({ orden, ciclo, alModo, alCorregir, alAdjuntos, puedeRecibir, r
                     {f.fechaFactura && `${formatearFecha(f.fechaFactura)} · `}
                     {f.lineas.map((x) => `${formatearNumero(x.cantidad)} ${nombre.get(x.itemId) ?? x.itemId}`).join(" · ")}
                   </p>
+                  {ciclo.reclamos.filter((x) => x.compraId === f.id).map((x) => (
+                    <div key={x.id} className={`mt-1.5 rounded-lg px-2.5 py-1.5 text-xs ${x.resueltoEn ? "bg-mist/40 text-ink-soft" : "bg-peligro-suave text-peligro"}`}>
+                      <span className="font-semibold">{x.resueltoEn ? "Reclamo resuelto." : "No llegó lo facturado."}</span>{" "}
+                      {x.reclamadoPor ?? "Alguien"} ({formatearFecha(x.creadoEn.slice(0, 10))}): «{x.motivo}»
+                      {x.resueltoEn ? (
+                        <span className="block">Resolvió {x.resueltoPor ?? "alguien"} el {formatearFecha(x.resueltoEn.slice(0, 10))}: {x.resolucion}</span>
+                      ) : (puedeFacturar || puedeRecibir) && (
+                        <ResolverReclamo reclamoId={x.id} alListo={() => alCambio({ tono: "info", texto: "Reclamo resuelto. Se le avisó a quien reclamó." })} />
+                      )}
+                    </div>
+                  ))}
                   {f.notas.map((nc) => (
                     <p key={nc.id} className="mt-1.5 flex items-center justify-between gap-3 rounded-lg bg-mist/40 px-2.5 py-1.5 text-xs text-ink-soft">
                       <span>NC {nc.numero} · −{formatearPesos(nc.neto)} · {nc.lineas.map((x) => `${formatearNumero(x.cantidad)} ${nombre.get(x.itemId) ?? ""}`).join(" · ")}</span>
@@ -683,7 +753,7 @@ const netoDe = (lineas: LineaCiclo[], cantidades: Record<string, number>) =>
 
 const LARGO_MINIMO_MOTIVO = 10;
 
-function FormRecepcion({ orden, ciclo, directa = false, seRecibeEnPagnol = false, sinMontos = false, alVolver, alHecho }: {
+function FormRecepcion({ orden, ciclo, directa = false, seRecibeEnPagnol = false, sinMontos = false, motivoInicial = "", alVolver, alHecho }: {
   orden: Orden;
   ciclo: Ciclo;
   /** «Ya lo recibí yo»: fuera del ciclo normal, con motivo; no entra a un pañol de Pagnol. */
@@ -692,12 +762,13 @@ function FormRecepcion({ orden, ciclo, directa = false, seRecibeEnPagnol = false
   seRecibeEnPagnol?: boolean;
   /** Sin precios ni netos: lo abre quien pidió, desde su solicitud. */
   sinMontos?: boolean;
+  motivoInicial?: string;
   alVolver: () => void;
   alHecho: (aviso?: AvisoPagnol) => void;
 }) {
   const usuario = useUsuario();
   const f = useFormulario({ fecha: hoy(), guia: "", recibidoPor: usuario.nombre, observaciones: "" });
-  const [motivo, setMotivo] = useState("");
+  const [motivo, setMotivo] = useState(motivoInicial);
   const [cantidades, setCantidades] = useState(() => inicialDe(ciclo.lineas, (l) => l.porRecibir));
   const maximo = (l: LineaCiclo) => l.porRecibir;
 
@@ -796,7 +867,12 @@ function FormRecepcion({ orden, ciclo, directa = false, seRecibeEnPagnol = false
 
 /* ── Factura ──────────────────────────────────────────────────────────────── */
 
-function FormFactura({ orden, ciclo, factura, sugerida, alVolver, alHecho }: { orden: Orden; ciclo: Ciclo; factura?: FacturaCiclo; sugerida?: FacturaSugerida; alVolver: () => void; alHecho: () => void }) {
+function FormFactura({ orden, ciclo, factura, sugerida, seRecibeEnPagnol = false, alVolver, alHecho }: {
+  orden: Orden; ciclo: Ciclo; factura?: FacturaCiclo; sugerida?: FacturaSugerida;
+  /** La OC está anunciada a Pagnol: lo que la factura da por recibido se le descuenta de lo que espera (0163). */
+  seRecibeEnPagnol?: boolean;
+  alVolver: () => void; alHecho: (aviso?: AvisoPagnol) => void;
+}) {
   const plazo = diasDe(orden.condicionesPago);
   // Parte sin nada marcado: la factura trae solo algunas líneas, y se marcan las que trae.
   // Si todas partieran marcadas, la primera factura se llevaría la orden entera y no quedaría cómo agregar las demás.
@@ -852,11 +928,24 @@ function FormFactura({ orden, ciclo, factura, sugerida, alVolver, alHecho }: { o
           neto: f.datos.neto, iva: ivaDe(f.datos.neto, !exento), lineas: r.filas!,
         }).then(() => undefined), alHecho));
       }
-      void parecidos.revisarYGuardar(documento, null, () => f.enviar(() => registrarFacturaOC({
-        ordenId: orden.id, contratoId: orden.contratoId, documento: f.datos.documento,
-        fechaFactura: f.datos.fechaFactura, vencimiento: f.datos.vencimiento || null,
-        neto: f.datos.neto, iva: ivaDe(f.datos.neto, !exento), lineas: r.filas!,
-      }).then(() => undefined), alHecho));
+      /* Lo que cobra y no había llegado queda recibido «según factura» (0163, lo hace la base).
+         Si eran líneas que Pagnol esperaba, se le pide que deje de esperarlas. */
+      const esperabaPagnol = seRecibeEnPagnol && r.filas!.some((x) => {
+        const l = ciclo.lineas.find((y) => y.id === x.item_id);
+        return !!l?.pagnolMaterialId && x.cantidad > l.recibidaSinFacturar;
+      });
+      let aviso: AvisoPagnol = null;
+      void parecidos.revisarYGuardar(documento, null, () => f.enviar(async () => {
+        await registrarFacturaOC({
+          ordenId: orden.id, contratoId: orden.contratoId, documento: f.datos.documento,
+          fechaFactura: f.datos.fechaFactura, vencimiento: f.datos.vencimiento || null,
+          neto: f.datos.neto, iva: ivaDe(f.datos.neto, !exento), lineas: r.filas!,
+        });
+        if (esperabaPagnol) {
+          const p = await anunciarOrdenAPagnol(orden.id, null);
+          if (!p.ok) aviso = { tono: "aviso", texto: `La factura quedó registrada, pero Pagnol sigue esperando esas líneas: ${p.error} Avísale al pañolero para que no las reciba de nuevo.` };
+        }
+      }, () => alHecho(aviso)));
     }}>
       <Campos>
         <CampoTexto etiqueta="N° de factura" requerido {...f.campo("documento")} />
@@ -868,8 +957,9 @@ function FormFactura({ orden, ciclo, factura, sugerida, alVolver, alHecho }: { o
         {noLlegado > 0 && (
           <Ancho>
             <Aviso tono="aviso">
-              Esta factura cobra {formatearPesos(Math.round(noLlegado))} que todavía no llegan. Quedará retenida —no se paga— hasta
-              que llegue o venga la nota de crédito.
+              Esta factura cobra {formatearPesos(Math.round(noLlegado))} que nadie ha registrado como recibido. Como el proveedor ya
+              lo factura, queda recibido «según factura» y se le pregunta a quien lo pidió si de verdad llegó. Si dice que no, la
+              factura vuelve a quedar retenida hasta la nota de crédito.
             </Aviso>
           </Ancho>
         )}

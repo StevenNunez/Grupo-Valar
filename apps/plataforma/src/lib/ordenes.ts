@@ -549,6 +549,85 @@ export async function cargarOrdenesPorRecibirDeSolped(solpedId: string, solpedIt
     .filter((o) => o.estado !== "borrador" && o.estado !== "anulada" && o.itemsRecibidos < o.items);
 }
 
+/* ── Por recibir (15-12-2026) ─────────────────────────────────────────────
+   Lo que alguien tiene que dar por recibido: quien retira en tienda (Edinson,
+   Jean…) y quien pidió. Las órdenes vivas con algo pendiente, las más nuevas
+   primero, y las recepciones que dio por hechas una factura (0163). */
+
+const LIMITE_POR_RECIBIR = 80;
+
+/** Órdenes enviadas (o recibidas en parte) que esperan algo. Con `texto`, busca por N° o proveedor en la base. */
+export async function cargarOrdenesPorRecibir(texto = ""): Promise<{ ordenes: Orden[]; hayMas: boolean }> {
+  let q = supabase
+    .from("ordenes_proveedor_resumen")
+    .select("*")
+    .in("estado", ["emitida", "parcial"])
+    .order("fecha_emision", { ascending: false })
+    .order("numero", { ascending: false })
+    .limit(LIMITE_POR_RECIBIR + 1);
+  const t = texto.trim().replace(/[%,()]/g, " ").trim();
+  if (t) q = q.or(`numero.ilike.%${t}%,proveedor.ilike.%${t}%,retira.ilike.%${t}%,solicitado_por.ilike.%${t}%`);
+  const { data, error } = await q;
+  if (error) throw new Error(error.message);
+  const ordenes = ((data ?? []) as FilaOrden[]).map(mapear).filter((o) => o.itemsRecibidos < o.items);
+  return { ordenes: ordenes.slice(0, LIMITE_POR_RECIBIR), hayMas: (data ?? []).length > LIMITE_POR_RECIBIR };
+}
+
+export type RecepcionPorConfirmar = {
+  id: string;
+  ordenId: string;
+  numero: string;
+  proveedor: string;
+  contratoId: string;
+  retira: string | null;
+  solicitadoPor: string | null;
+  fecha: string;
+  observaciones: string | null;
+  lineas: { descripcion: string; unidad: string; cantidad: number }[];
+};
+
+/** Lo que una factura dio por recibido y nadie ha confirmado todavía (0163). */
+export async function cargarRecepcionesPorConfirmar(): Promise<RecepcionPorConfirmar[]> {
+  const { data, error } = await supabase
+    .from("recepciones")
+    .select("id, orden_id, fecha, observaciones, ordenes_compra_proveedor(numero, proveedor, contrato_id, retira, solicitado_por), recepcion_items(cantidad, items_compra(descripcion, unidad))")
+    .eq("origen", "factura")
+    .is("confirmada_en", null)
+    .order("fecha", { ascending: false })
+    .limit(200);
+  if (error) throw new Error(error.message);
+  type Fila = {
+    id: string; orden_id: string; fecha: string; observaciones: string | null;
+    ordenes_compra_proveedor: { numero: string; proveedor: string; contrato_id: string; retira: string | null; solicitado_por: string | null } | null;
+    recepcion_items: { cantidad: number; items_compra: { descripcion: string; unidad: string } | null }[] | null;
+  };
+  return ((data ?? []) as unknown as Fila[]).map((r) => ({
+    id: r.id,
+    ordenId: r.orden_id,
+    numero: r.ordenes_compra_proveedor?.numero ?? r.orden_id,
+    proveedor: r.ordenes_compra_proveedor?.proveedor ?? "",
+    contratoId: r.ordenes_compra_proveedor?.contrato_id ?? "",
+    retira: r.ordenes_compra_proveedor?.retira ?? null,
+    solicitadoPor: r.ordenes_compra_proveedor?.solicitado_por ?? null,
+    fecha: r.fecha,
+    observaciones: r.observaciones,
+    lineas: (r.recepcion_items ?? []).map((x) => ({
+      descripcion: x.items_compra?.descripcion ?? "",
+      unidad: x.items_compra?.unidad ?? "",
+      cantidad: Number(x.cantidad ?? 0),
+    })),
+  }));
+}
+
+/** La recepción que se acaba de registrar en esta orden, para subirle la foto de la guía o la factura. */
+export async function ultimaRecepcionDeOrden(ordenId: string): Promise<string | null> {
+  const { data, error } = await supabase
+    .from("recepciones").select("id").eq("orden_id", ordenId)
+    .order("creado_en", { ascending: false }).limit(1);
+  if (error) return null;
+  return ((data ?? [])[0] as { id: string } | undefined)?.id ?? null;
+}
+
 /**
  * El teléfono con que esta persona firmó su última orden. El perfil no guarda
  * teléfono, y teclearlo en cada OC es la forma de terminar con uno distinto en

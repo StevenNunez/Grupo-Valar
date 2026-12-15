@@ -23,7 +23,7 @@ import { useRetardado } from "@/lib/lista-servidor";
 import { hoyLocal } from "@/lib/depreciacion";
 import {
   asignarTarjeta, buscarComprasSinTarjeta, cargarComprasDeTarjeta, cargarEstadoDeCuenta, cargarPagosTarjeta, cargarTarjetas, guardarTarjeta,
-  quitarPagoTarjeta, registrarPagoTarjeta, revisarCompra,
+  quitarPagoTarjeta, registrarPagoTarjeta,
   type CompraConTarjeta, type CuotaDelMes, type DatosTarjeta, type PagoTarjeta, type Tarjeta,
 } from "@/lib/tarjetas";
 import { calendarioDeCuotas, cuotasPendientes } from "@/lib/cuotas-tarjeta";
@@ -32,8 +32,9 @@ import { calendarioDeCuotas, cuotasPendientes } from "@/lib/cuotas-tarjeta";
  * Pagos → Tarjeta de crédito (0147).
  *
  * Cada compra con la tarjeta es costo de su contrato en su mes y nace pagada.
- * Pagar el estado de cuenta no es costo: solo libera cupo. La persona encargada
- * revisa cada compra (comprobante y centro de costo) y deja anotado el pago al banco.
+ * Pagar el estado de cuenta no es costo: solo libera cupo. Quien usó la tarjeta
+ * sube cada compra (sabe qué compró): no hay un segundo paso de revisión. El control
+ * es que lo cargado cuadre con el estado de cuenta del banco (15-12-2026).
  */
 
 type Datos = { tarjetas: Tarjeta[]; contratos: ContratoBreve[] };
@@ -53,7 +54,7 @@ export function VistaTarjetas() {
     <>
       <Encabezado
         titulo="Tarjeta de crédito"
-        descripcion="Lo que se compra con la tarjeta de la empresa es costo del contrato (u Oficina Central) en su mes y nace pagado. Pagar el estado de cuenta no es costo: solo libera cupo. La persona encargada revisa cada compra."
+        descripcion="Lo que se compra con la tarjeta de la empresa es costo del contrato (u Oficina Central) en su mes y nace pagado. Pagar el estado de cuenta no es costo: solo libera cupo. Lo cargado tiene que cuadrar con el estado de cuenta del banco."
         acciones={puedeMarcar && <Boton onClick={() => setEditando("nueva")}>Nueva tarjeta</Boton>}
       />
       <Contenido consulta={estado}>
@@ -101,7 +102,6 @@ function DetalleTarjeta({ tarjeta: t, contratos, alCambiar, alEditar }: {
   const [registrando, setRegistrando] = useState(false);
   const [asignando, setAsignando] = useState(false);
   const [pagando, setPagando] = useState(false);
-  const [soloPorRevisar, setSoloPorRevisar] = useState(false);
   const [cambiandoCuotas, setCambiandoCuotas] = useState<CompraConTarjeta | null>(null);
   const nombre = new Map(contratos.map((c) => [c.id as string, esOficina(c.id) ? "Oficina Central" : c.nombreCorto || c.id]));
 
@@ -120,14 +120,13 @@ function DetalleTarjeta({ tarjeta: t, contratos, alCambiar, alEditar }: {
   }
 
   const usoPct = t.cupo > 0 ? Math.min(100, Math.round((t.usado / t.cupo) * 100)) : 0;
-  const lista = (compras ?? []).filter((c) => !soloPorRevisar || !c.revisadaEn);
+  const lista = compras ?? [];
 
   return (
     <>
       <Resumen datos={[
         { etiqueta: "Cupo disponible", valor: formatearMonto(t.disponible), nota: `de ${formatearMonto(t.cupo)} · usado ${usoPct} %`, acento: t.disponible < t.cupo * 0.1 ? "aviso" : "bueno" },
         { etiqueta: "Usado (por pagar al banco)", valor: formatearMonto(t.usado), nota: `Comprado ${formatearMonto(t.comprado)} − pagado ${formatearMonto(t.pagado)}` },
-        { etiqueta: "Por revisar", valor: String(t.porRevisar), nota: t.porRevisar ? `Las revisa ${t.encargado}` : "Todo revisado", acento: t.porRevisar ? "aviso" : "bueno" },
         { etiqueta: "Sin comprobante", valor: String(t.sinComprobante), nota: t.sinComprobante ? "Compras sin N° de documento" : "Todas con documento", acento: t.sinComprobante ? "aviso" : "bueno" },
       ]} />
 
@@ -144,9 +143,6 @@ function DetalleTarjeta({ tarjeta: t, contratos, alCambiar, alEditar }: {
             <p className="mt-1 text-sm text-ink-soft">Cada una es costo de su contrato en su mes. Montos con IVA (lo que cobra el banco).</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <label className="mr-2 inline-flex items-center gap-2 text-sm text-ink-soft">
-              <input type="checkbox" checked={soloPorRevisar} onChange={() => setSoloPorRevisar((v) => !v)} className="h-4 w-4 accent-cyan" /> Solo por revisar
-            </label>
             {puedeMarcar && <>
               <Boton onClick={() => setRegistrando(true)}>Registrar compra</Boton>
               <button type="button" onClick={() => setAsignando(true)} className="rounded-full border border-mist-deep px-4 py-2 text-sm font-semibold text-ink hover:border-ink">Pasar una compra ya cargada</button>
@@ -154,7 +150,7 @@ function DetalleTarjeta({ tarjeta: t, contratos, alCambiar, alEditar }: {
           </div>
         </div>
         {compras === null ? <p className="px-6 py-10 text-center text-sm text-ink-soft">Cargando…</p> : (
-          <Tabla filas={lista} claveDe={(c) => c.id} vacio={soloPorRevisar ? "No queda nada por revisar." : "Todavía no hay compras con esta tarjeta."} columnas={[
+          <Tabla filas={lista} claveDe={(c) => c.id} vacio="Todavía no hay compras con esta tarjeta." columnas={[
             { clave: "f", titulo: "Fecha", celda: (c) => formatearFecha(c.fecha) },
             { clave: "d", titulo: "Compra", encabezado: true, celda: (c) => <span>{c.proveedor || "—"}<span className="block text-xs text-ink-soft">{c.detalle || c.id}{c.documento ? ` · doc. ${c.documento}` : ""}</span></span> },
             { clave: "c", titulo: "Centro de costo", celda: (c) => nombre.get(c.contratoId) ?? c.contratoId },
@@ -173,7 +169,7 @@ function DetalleTarjeta({ tarjeta: t, contratos, alCambiar, alEditar }: {
                     {c.cuotas > 1 && (
                       <span className="text-xs text-ink-soft">{quedan.cuotas ? `quedan ${quedan.cuotas} · ${formatearPesos(quedan.monto)}` : "todas cobradas"}</span>
                     )}
-                    {puedeMarcar && !c.revisadaEn && (
+                    {puedeMarcar && (
                       <button type="button" onClick={() => setCambiandoCuotas(c)} className="text-xs font-semibold text-cyan-deep hover:underline">Cambiar</button>
                     )}
                   </span>
@@ -181,17 +177,11 @@ function DetalleTarjeta({ tarjeta: t, contratos, alCambiar, alEditar }: {
               },
             },
             {
-              clave: "r", titulo: "Revisión",
+              clave: "r", titulo: "",
               celda: (c) => (
                 <span className="inline-flex flex-wrap items-center gap-2">
-                  {c.revisadaEn ? <Chip tono="bueno">Revisada</Chip> : <Chip tono="aviso">Por revisar</Chip>}
                   {!c.documento && <Chip tono="critico">Sin comprobante</Chip>}
                   {puedeMarcar && (
-                    <button type="button" onClick={() => void hacer(() => revisarCompra(c.id, !c.revisadaEn))} className="text-xs font-semibold text-cyan-deep hover:underline">
-                      {c.revisadaEn ? "Reabrir" : "Dar por revisada"}
-                    </button>
-                  )}
-                  {puedeMarcar && !c.revisadaEn && (
                     <button type="button" onClick={() => void hacer(() => asignarTarjeta(c.id, null, ""))} className="text-xs font-semibold text-ink-soft hover:text-ink hover:underline">
                       Sacar de la tarjeta
                     </button>

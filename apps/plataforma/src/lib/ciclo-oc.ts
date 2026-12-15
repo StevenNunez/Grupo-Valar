@@ -46,6 +46,10 @@ export type RecepcionCiclo = {
   /** La recibió quien la pidió, por fuera de logística/pañol, con su motivo (0130). No entra stock a Pagnol. */
   fueraDeCiclo: boolean;
   motivoFueraDeCiclo: string | null;
+  /** La dio por recibida una factura porque nadie registró la recepción (0163). No entra stock a Pagnol. */
+  segunFactura: boolean;
+  /** Con `segunFactura`: cuándo alguien confirmó que llegó. Nulo = por confirmar. */
+  confirmadaEn: string | null;
   lineas: { itemId: string; cantidad: number }[];
   /** Lo que se le informó a Pagnol de esta recepción (0055). Null si no tenía líneas de Pagnol. */
   pagnol: { total: number; enviados: number; errores: string[] } | null;
@@ -75,10 +79,23 @@ export type FacturaCiclo = {
   notas: NotaCreditoCiclo[];
 };
 
+/** «No me llegó» (0163): alguien dijo que no llegó lo que una factura dio por recibido. */
+export type ReclamoCiclo = {
+  id: string;
+  compraId: string;
+  motivo: string;
+  reclamadoPor: string | null;
+  creadoEn: string;
+  resueltoEn: string | null;
+  resueltoPor: string | null;
+  resolucion: string | null;
+};
+
 export type CicloOrden = {
   lineas: LineaCiclo[];
   recepciones: RecepcionCiclo[];
   facturas: FacturaCiclo[];
+  reclamos: ReclamoCiclo[];
 };
 
 const n = (v: unknown) => Number(v ?? 0);
@@ -89,7 +106,7 @@ export async function cargarCiclo(ordenId: string): Promise<CicloOrden> {
     supabase.from("items_avance").select("*").eq("orden_id", ordenId),
     supabase
       .from("recepciones")
-      .select("id, fecha, guia_despacho, recibido_por, observaciones, origen, fuera_de_ciclo, motivo_fuera_de_ciclo, recepcion_items(item_id, cantidad)")
+      .select("id, fecha, guia_despacho, recibido_por, observaciones, origen, fuera_de_ciclo, motivo_fuera_de_ciclo, confirmada_en, recepcion_items(item_id, cantidad)")
       .eq("orden_id", ordenId)
       .order("fecha", { ascending: false }),
     supabase
@@ -103,6 +120,13 @@ export async function cargarCiclo(ordenId: string): Promise<CicloOrden> {
   ]);
   const fallo = items.error ?? avance.error ?? recepciones.error ?? facturas.error;
   if (fallo) throw new Error(fallo.message);
+
+  /* Los reclamos «No me llegó». Sin la 0163/0164 aplicadas, la orden se ve igual, sin reclamos. */
+  const reclamos = await supabase
+    .from("reclamos_recepcion")
+    .select("id, compra_id, motivo, reclamado_por_nombre, creado_en, resuelto_en, resuelto_por_nombre, resolucion")
+    .eq("orden_id", ordenId)
+    .order("creado_en", { ascending: false });
 
   const porId = new Map((avance.data ?? []).map((a) => [a.id as string, a]));
 
@@ -156,10 +180,12 @@ export async function cargarCiclo(ordenId: string): Promise<CicloOrden> {
     recepciones: ((recepciones.data ?? []) as unknown as {
       id: string; fecha: string; guia_despacho: string | null; recibido_por: string | null;
       observaciones: string | null; origen: string | null; recepcion_items: Detalle;
-      fuera_de_ciclo: boolean | null; motivo_fuera_de_ciclo: string | null;
+      fuera_de_ciclo: boolean | null; motivo_fuera_de_ciclo: string | null; confirmada_en: string | null;
     }[]).map((r) => ({
       id: r.id,
       desdePagnol: r.origen === "pagnol",
+      segunFactura: r.origen === "factura",
+      confirmadaEn: r.confirmada_en,
       fueraDeCiclo: r.fuera_de_ciclo === true,
       motivoFueraDeCiclo: r.motivo_fuera_de_ciclo,
       fecha: r.fecha,
@@ -199,6 +225,19 @@ export async function cargarCiclo(ordenId: string): Promise<CicloOrden> {
         lineas: lineasDe(nc.nota_credito_items),
       })),
     })),
+    reclamos: ((reclamos.error ? [] : reclamos.data ?? []) as {
+      id: string; compra_id: string; motivo: string; reclamado_por_nombre: string | null; creado_en: string;
+      resuelto_en: string | null; resuelto_por_nombre: string | null; resolucion: string | null;
+    }[]).map((r) => ({
+      id: r.id,
+      compraId: r.compra_id,
+      motivo: r.motivo,
+      reclamadoPor: r.reclamado_por_nombre,
+      creadoEn: r.creado_en,
+      resueltoEn: r.resuelto_en,
+      resueltoPor: r.resuelto_por_nombre,
+      resolucion: r.resolucion,
+    })),
   };
 }
 
@@ -210,6 +249,7 @@ function traducir(mensaje: string) {
   if (/row-level security|permission denied/i.test(mensaje)) return "Tu acceso no permite registrar esto en este contrato.";
   if (/duplicate key/i.test(mensaje)) return "Ya existe un documento con ese número.";
   if (/corregir_factura_oc/.test(mensaje) && /exist|schema cache/i.test(mensaje)) return "Falta aplicar la migración 0101 en la base.";
+  if (/recepcion_segun_factura|confirmada_en/.test(mensaje) && /exist|schema cache/i.test(mensaje)) return "Falta aplicar la migración 0163 en la base.";
   return mensaje;
 }
 
@@ -270,6 +310,21 @@ export async function registrarFacturaOC(datos: {
     p_iva: datos.iva,
     p_lineas: datos.lineas,
   });
+}
+
+/** «Sí, llegó»: quien pidió (o quien recibe en el contrato) confirma una recepción según factura (0163). */
+export async function confirmarRecepcionSegunFactura(recepcionId: string) {
+  await llamar<null>("confirmar_recepcion_segun_factura", { p_recepcion: recepcionId });
+}
+
+/** «No me llegó»: deshace la recepción según factura, la factura vuelve a quedar retenida y se avisa a quien hizo la OC (0163). */
+export async function reclamarRecepcionSegunFactura(recepcionId: string, motivo: string) {
+  return llamar<string>("reclamar_recepcion_segun_factura", { p_recepcion: recepcionId, p_motivo: motivo });
+}
+
+/** Cierra un reclamo «No me llegó» contando qué pasó; avisa a quien reclamó (0164). */
+export async function resolverReclamoRecepcion(reclamoId: string, resolucion: string) {
+  return llamar<string>("resolver_reclamo_recepcion", { p_reclamo: reclamoId, p_resolucion: resolucion });
 }
 
 /** Cambia las líneas, el N° y el monto de una factura ya registrada (0101), en la misma fila y con sus adjuntos. */
