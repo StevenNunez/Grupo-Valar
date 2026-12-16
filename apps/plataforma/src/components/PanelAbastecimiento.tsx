@@ -230,7 +230,7 @@ function Tablero({ datos: todo }: { datos: Datos }) {
 }
 
 function tonoDe(estado: EstadoSolped): Tono {
-  if (estado === "en-aprobacion" || estado === "parcial") return "aviso";
+  if (estado === "en-aprobacion" || estado === "parcial" || estado === "por-entregar") return "aviso";
   if (estado === "cerrada") return "bueno";
   if (estado === "rechazada") return "critico";
   if (estado === "borrador" || estado === "anulada") return "neutro";

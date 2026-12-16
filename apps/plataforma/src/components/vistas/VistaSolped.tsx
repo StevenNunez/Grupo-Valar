@@ -62,12 +62,13 @@ const tonos: Record<EstadoSolped, Tono> = {
   cotizada: "info",
   "en-compra": "info",
   parcial: "aviso",
+  "por-entregar": "aviso",
   cerrada: "bueno",
   rechazada: "critico",
   anulada: "neutro",
 };
 
-type Filtrado = "todas" | "por-aprobar" | "abiertas" | "incompletas" | "cerradas" | "por-cotizar" | "cotizadas";
+type Filtrado = "todas" | "por-aprobar" | "abiertas" | "incompletas" | "por-entregar" | "cerradas" | "por-cotizar" | "cotizadas";
 
 const opcionesPorTipo: Record<TipoSolicitud, { id: Filtrado; titulo: string }[]> = {
   solped: [
@@ -75,6 +76,7 @@ const opcionesPorTipo: Record<TipoSolicitud, { id: Filtrado; titulo: string }[]>
     { id: "por-aprobar", titulo: "Por aprobar" },
     { id: "abiertas", titulo: "Abiertas" },
     { id: "incompletas", titulo: "Faltan ítems por comprar" },
+    { id: "por-entregar", titulo: "Por entregar a quien pidió" },
     { id: "cerradas", titulo: "Cerradas" },
   ],
   solcot: [
@@ -253,6 +255,8 @@ export function VistaSolped({ tipo = "solped" }: { tipo?: TipoSolicitud }) {
             ? ["aprobada"]
             : filtro === "cotizadas"
               ? ["cotizada"]
+              : filtro === "por-entregar"
+                ? ["por-entregar"]
               : filtro === "cerradas"
                 ? cerradas
                 : null,
@@ -451,6 +455,7 @@ function Contenidos({
 }) {
   // Mandar a aprobar es de quien crea solicitudes; firmar, de quien aprueba.
   const permisos = { enviar: usePuede("solped.crear"), aprobar: usePuede("solped.aprobar") };
+  const yo = useUsuario().id;
   const { resumen, pendientes } = datos;
   const solcot = tipo === "solcot";
   const t = textos[tipo];
@@ -600,7 +605,7 @@ function Contenidos({
               enviando,
               alEnviar: (s) => void enviar(s),
               alConvertir,
-            })}
+            }, yo)}
             filas={lista.filas}
             claveDe={(s) => s.id}
             vacio={texto || mes || filtro !== "todas" ? "Ninguna solicitud con este filtro." : "Ninguna solicitud."}
@@ -638,6 +643,8 @@ const columnas = (
     alEnviar: (s: Solped) => void;
     alConvertir: (s: Solped) => void;
   },
+  /** Quien mira: en sus propias solicitudes, «Por entregar» se dice «Por recibir tú». */
+  yo: string | null = null,
 ): Columna<Solped>[] => [
   {
     clave: "numero",
@@ -733,7 +740,9 @@ const columnas = (
     titulo: "Estado",
     celda: (s) => (
       <>
-        <Chip tono={s.tipo === "solcot" && s.estado === "cotizada" ? "bueno" : tonos[s.estado]}>{nombreEstado(s)}</Chip>
+        <Chip tono={s.tipo === "solcot" && s.estado === "cotizada" ? "bueno" : tonos[s.estado]}>
+          {s.estado === "por-entregar" && yo && s.solicitanteId === yo ? "Por recibir tú" : nombreEstado(s)}
+        </Chip>
         {enCompraIncompleta(s, pendientes) && (
           <span className="mt-1 block text-xs font-semibold text-alerta">
             Faltan {pendientes[s.id]} de {s.items} ítems por comprar
@@ -760,6 +769,15 @@ const columnas = (
             className="rounded-full border border-mist-deep px-3 py-1.5 text-xs font-semibold text-ink-soft transition-colors hover:border-ink hover:text-ink"
           >
             {s.tipo === "solcot" && s.estado === "cotizada" ? "Ver precios" : "Cotizar"}
+          </button>
+        )}
+        {s.tipo === "solped" && yo && s.solicitanteId === yo && s.estado === "por-entregar" && (
+          <button
+            type="button"
+            onClick={() => alVerExpediente(s)}
+            className="whitespace-nowrap rounded-full bg-cyan-deep px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-cyan-hondo"
+          >
+            ¿Te llegó?
           </button>
         )}
         {/* SOLCOT: con precios en la mano, se puede pasar a comprar. */}

@@ -14,6 +14,8 @@ export type EstadoSolped =
   | "cotizada"
   | "en-compra"
   | "parcial"
+  /** Llegó a Valar; falta que quien pidió confirme que se lo entregaron (0166). */
+  | "por-entregar"
   | "cerrada"
   | "rechazada"
   | "anulada";
@@ -27,6 +29,7 @@ export const etapasSolped: EstadoSolped[] = [
   "cotizada",
   "en-compra",
   "parcial",
+  "por-entregar",
   "cerrada",
 ];
 
@@ -38,6 +41,7 @@ export const nombreEstadoSolped: Record<EstadoSolped, string> = {
   cotizada: "Cotizada",
   "en-compra": "En compra",
   parcial: "Recepción parcial",
+  "por-entregar": "Por entregar",
   cerrada: "Cerrada",
   rechazada: "Rechazada",
   anulada: "Anulada",
@@ -129,6 +133,8 @@ export type Solped = {
   solpedGeneradaNumero: string | null;
   cotizacionesRecibidas: number;
   motivoCierre: string | null;
+  /** Quien la pidió (0166): para decirle «Por recibir tú». Nulo antes de la 0166 o sin cuenta. */
+  solicitanteId: string | null;
 };
 
 type FilaSolped = {
@@ -139,6 +145,7 @@ type FilaSolped = {
   solped_generada_numero?: string | null;
   cotizaciones_recibidas?: number | null;
   motivo_cierre?: string | null;
+  solicitante_id?: string | null;
   anexo_id?: string | null;
   id: string;
   numero: string;
@@ -388,6 +395,7 @@ function mapearSolped(f: FilaSolped): Solped {
     solpedGeneradaNumero: f.solped_generada_numero ?? null,
     cotizacionesRecibidas: Number(f.cotizaciones_recibidas ?? 0),
     motivoCierre: f.motivo_cierre ?? null,
+    solicitanteId: f.solicitante_id ?? null,
     anexoId: (f.anexo_id as string | null | undefined) ?? null,
     id: f.id,
     numero: f.numero,

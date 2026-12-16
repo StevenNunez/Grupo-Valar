@@ -5,6 +5,8 @@ import { useEffect, useState } from "react";
 import { Chip, type Tono } from "./ui/Chip";
 import { CicloOrden } from "./CicloOrden";
 import { cargarOrdenesPorRecibirDeSolped, type Orden } from "@/lib/ordenes";
+import { EntregaSolped, quienLoRecibio } from "./EntregaSolped";
+import { cargarEntrega, type Entrega } from "@/lib/abastecimiento/entrega";
 import { Dialogo } from "./ui/Formulario";
 import { useConsulta } from "@/lib/consulta";
 import {
@@ -68,7 +70,8 @@ const queFalta: Record<EstadoSolped, string> = {
   "en-cotizacion": "Falta la respuesta del proveedor: carga sus precios y elige a quién comprarle (botón «Cotizar»).",
   cotizada: "Falta generar la orden de compra desde la cotización elegida (botón «Cotizar»).",
   "en-compra": "Falta registrar la recepción: en Órdenes de compra, «Registrar recepción» en cada orden cuando llegue a faena o se retire del proveedor. Con todas recibidas, la solicitud se cierra sola.",
-  parcial: "Llegó una parte. Falta registrar la recepción del resto en Órdenes de compra; con todo recibido, la solicitud se cierra sola.",
+  parcial: "Llegó una parte. Falta registrar la recepción del resto en Órdenes de compra, y que quien pidió confirme lo que le entregaron.",
+  "por-entregar": "Todo llegó a Valar. Falta que quien pidió confirme que se lo entregaron: con su confirmación, la solicitud se cierra.",
   cerrada: "Terminada: no queda nada por hacer.",
   rechazada: "Fue rechazada: no sigue.",
   anulada: "Fue anulada: no sigue.",
@@ -84,7 +87,7 @@ const queFaltaSolcot: Partial<Record<EstadoSolped, string>> = {
 };
 
 /** Desde que está aprobada y mientras no termine, una persona puede darla por terminada. */
-const SE_PUEDE_TERMINAR: EstadoSolped[] = ["aprobada", "en-cotizacion", "cotizada", "en-compra", "parcial"];
+const SE_PUEDE_TERMINAR: EstadoSolped[] = ["aprobada", "en-cotizacion", "cotizada", "en-compra", "parcial", "por-entregar"];
 const SE_PUEDE_TERMINAR_SOLCOT: EstadoSolped[] = ["aprobada", "en-cotizacion"];
 
 export function ExpedienteSolped({
@@ -462,6 +465,20 @@ function CuerpoSolped({
     };
   }, [recibeDirecto, enCompra, exp.id, itemIds, vuelta]);
 
+  /* La entrega a quien pidió (0166): qué llegó a Valar, quién lo recibió y qué
+     falta que el solicitante confirme. Sin la 0166 aplicada, viene nula. */
+  const [entrega, setEntrega] = useState<Entrega | null>(null);
+  const [vueltaEntrega, setVueltaEntrega] = useState(0);
+  useEffect(() => {
+    let vigente = true;
+    cargarEntrega(exp.id)
+      .then((e) => vigente && setEntrega(e))
+      .catch(() => vigente && setEntrega(null));
+    return () => {
+      vigente = false;
+    };
+  }, [exp.id, exp.estado, vueltaEntrega]);
+
   async function terminar() {
     setGuardando(true);
     setError(null);
@@ -520,11 +537,27 @@ function CuerpoSolped({
       {/* Qué falta: lo primero que necesita leer quien llega desde un aviso */}
       <div className="mt-5 rounded-xl border border-mist-deep bg-mist/30 p-4">
         <p className="text-xs font-semibold uppercase tracking-[0.12em] text-ink-soft">Qué falta</p>
-        <p className="mt-1 text-sm text-ink">{queFalta[exp.estado]}</p>
+        <p className="mt-1 text-sm text-ink">
+          {entrega?.esSolicitante && entrega.porEntregar > 0
+            ? "Lo que pediste ya llegó a Valar. Cuando te lo entreguen, confírmalo aquí abajo."
+            : queFalta[exp.estado]}
+        </p>
+
+        {entrega && (
+          <EntregaSolped
+            solpedId={exp.id}
+            solicitanteNombre={exp.solicitanteNombre}
+            entrega={entrega}
+            alCambiar={() => {
+              setVueltaEntrega((v) => v + 1);
+              alTerminada();
+            }}
+          />
+        )}
 
         {recibeDirecto && enCompra && (
           <div className="mt-4 rounded-lg border border-mist-deep bg-white p-3">
-            <p className="text-sm font-semibold text-ink">¿Ya te llegó?</p>
+            <p className="text-sm font-semibold text-ink">¿Lo retiraste tú?</p>
             <p className="mt-0.5 text-xs text-ink-soft">
               Si lo retiraste tú en el proveedor o te lo entregaron directo en faena, dalo por recibido aquí y cuenta por qué
               no pasó por logística.
@@ -563,7 +596,7 @@ function CuerpoSolped({
           <CicloOrden orden={recibiendo} modoInicial="directa" soloRecibir
             alRecibido={(a) => setAvisoRecibido(a ?? { tono: "info", texto: `Listo: ${recibiendo.numero} quedó como recibida por ti.` })}
             alCerrar={() => setRecibiendo(null)}
-            alCambiar={() => { setVuelta((v) => v + 1); alTerminada(); }} />
+            alCambiar={() => { setVuelta((v) => v + 1); setVueltaEntrega((v) => v + 1); alTerminada(); }} />
         )}
 
         <div className="mt-3 flex flex-wrap items-center gap-3">
@@ -630,24 +663,27 @@ function CuerpoSolped({
         )}
       </div>
 
-      {/* Las cinco etapas del ciclo */}
-      <ol className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      {/* Las cinco etapas del ciclo, hasta que le llega a quien pidió */}
+      <ol className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <Etapa
-          titulo="Solicitud"
+          titulo="Aprobación"
           hecho={exp.aprobaciones > 0}
+          alerta={exp.estado === "en-aprobacion"}
           lineas={[
             `${exp.items} ${exp.items === 1 ? "ítem" : "ítems"} · ${formatearNumero(exp.cantidadPedida)} un`,
             exp.aprobaciones > 0
               ? `${exp.aprobaciones} ${exp.aprobaciones === 1 ? "firma" : "firmas"}`
-              : "Sin firmar",
+              : exp.estado === "en-aprobacion"
+                ? "Por aprobar"
+                : "Sin firmar",
           ]}
         />
         <Etapa
           titulo="Cotización"
-          hecho={exp.cotizacionesRecibidas > 0}
+          hecho={exp.cotizacionesRecibidas > 0 || exp.ordenes > 0}
           lineas={[
             exp.cotizaciones === 0
-              ? "Sin cotizaciones"
+              ? exp.estado === "aprobada" ? "Por cotizar" : "Sin cotizaciones"
               : `${exp.cotizacionesRecibidas} de ${exp.cotizaciones} recibidas`,
             elegida ? `Elegido: ${elegida.proveedor}` : "Sin proveedor elegido",
           ]}
@@ -659,19 +695,41 @@ function CuerpoSolped({
             exp.ordenes === 0
               ? "Sin órdenes"
               : `${exp.ordenes} ${exp.ordenes === 1 ? "orden" : "órdenes"}`,
+            ...(entrega && entrega.ordenes.length > 0
+              ? [entrega.ordenes.slice(0, 2).map((o) => `${o.numero} · ${o.proveedor}`).join(" · ")]
+              : []),
             formatearPesos(exp.compradoNeto),
           ]}
         />
         <Etapa
-          titulo="Recepción"
-          hecho={exp.items > 0 && exp.itemsRecibidos === exp.items}
-          alerta={exp.itemsComprados > 0 && exp.itemsRecibidos < exp.itemsComprados}
+          titulo="Llegó a Valar"
+          hecho={exp.cantidadComprada > 0 && exp.cantidadRecibida >= exp.cantidadComprada}
+          alerta={exp.cantidadComprada > 0 && exp.cantidadRecibida < exp.cantidadComprada}
           lineas={[
             `${formatearNumero(exp.cantidadRecibida)} de ${formatearNumero(exp.cantidadComprada)} compradas`,
-            exp.itemsRecibidos === exp.items && exp.items > 0
-              ? "Todo recibido"
-              : `${exp.items - exp.itemsRecibidos} ítems por llegar`,
+            entrega && entrega.llegadas.length > 0
+              ? `${entrega.llegadas[0].numero}: ${quienLoRecibio(entrega.llegadas[0])}`
+              : entrega?.ordenes.find((o) => o.retira?.trim())
+                ? `Retira: ${entrega.ordenes.find((o) => o.retira?.trim())!.retira}`
+                : exp.cantidadComprada > 0 ? "Aún no llega" : "—",
           ]}
+        />
+        <Etapa
+          titulo={entrega?.esSolicitante ? "Entregado a ti" : "Entregado a quien pidió"}
+          hecho={!!entrega && entrega.tieneSolicitante && entrega.porEntregar === 0 && exp.cantidadRecibida > 0 && exp.cantidadRecibida >= exp.cantidadComprada}
+          alerta={!!entrega && entrega.porEntregar > 0}
+          lineas={
+            !entrega || !entrega.tieneSolicitante
+              ? ["—", "Sin solicitante con cuenta"]
+              : entrega.porEntregar > 0
+                ? [
+                    entrega.esSolicitante ? "Pendiente de tu recepción" : `Falta que confirme ${exp.solicitanteNombre}`,
+                    ((n) => `${n} ${n === 1 ? "ítem" : "ítems"} por confirmar`)(entrega.items.filter((i) => i.porEntregar > 0).length),
+                  ]
+                : exp.cantidadRecibida > 0
+                  ? [entrega.esSolicitante ? "Recibido por ti" : "Confirmado", entrega.reclamosAbiertos.length > 0 ? "Con un reclamo abierto" : "Sin pendientes"]
+                  : ["Aún no llega", entrega.esSolicitante ? "Te avisamos cuando llegue" : "—"]
+          }
         />
       </ol>
 
@@ -693,6 +751,7 @@ function CuerpoSolped({
                 <th className="w-24 py-2 pr-3 text-right">Comprado</th>
                 <th className="w-24 py-2 pr-3 text-right">Recibido</th>
                 <th className="w-24 py-2 pr-3 text-right">Falta</th>
+                {entrega?.tieneSolicitante && <th className="w-24 py-2 pr-3 text-right">Entregado</th>}
                 <th className="w-40 py-2">Estado</th>
               </tr>
             </thead>
@@ -719,6 +778,16 @@ function CuerpoSolped({
                       <span className="text-ink-soft">—</span>
                     )}
                   </td>
+                  {entrega?.tieneSolicitante && (
+                    <td className="py-2.5 pr-3 text-right tabular-nums">
+                      {(() => {
+                        const e = entrega.items.find((x) => x.id === i.id);
+                        const dado = e ? e.entregado + e.recibidoPorTi : 0;
+                        if (e && e.porEntregar > 0) return <span className="font-semibold text-alerta">{formatearNumero(dado)}</span>;
+                        return <span className="text-ink-soft">{dado > 0 ? formatearNumero(dado) : "—"}</span>;
+                      })()}
+                    </td>
+                  )}
                   <td className="py-2.5">
                     <Chip tono={tonoItem[i.estado] ?? "neutro"}>
                       {nombreEstadoItem[i.estado]}
@@ -728,7 +797,7 @@ function CuerpoSolped({
               ))}
               {datos.items.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="py-8 text-center text-ink-soft">
+                  <td colSpan={entrega?.tieneSolicitante ? 8 : 7} className="py-8 text-center text-ink-soft">
                     Esta solicitud todavía no tiene ítems.
                   </td>
                 </tr>
@@ -886,7 +955,7 @@ function Etapa({
       </div>
       {lineas.map((l, i) => (
         <p
-          key={l}
+          key={`${i}-${l}`}
           className={i === 0 ? "mt-2 text-sm font-semibold text-ink" : "mt-0.5 text-xs text-ink-soft"}
         >
           {l}
