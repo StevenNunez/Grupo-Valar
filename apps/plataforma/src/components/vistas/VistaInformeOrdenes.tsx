@@ -23,7 +23,7 @@ import {
   type OrdenInforme,
   type Persona,
 } from "@/lib/informe-ordenes";
-import { abrirPdfDeOrden, estadosOrden, type EstadoOrden } from "@/lib/ordenes";
+import { abrirPdfDeOrden, tituloEstadoOrden, type EstadoOrden } from "@/lib/ordenes";
 import { useUsuario } from "@/lib/sesion";
 
 type Modo = "mes" | "anio" | "rango";
@@ -40,7 +40,7 @@ const estadosDe: Record<FiltroEstado, EstadoOrden[]> = {
 
 const hoy = () => new Date().toISOString().slice(0, 10);
 const ultimoDia = (anio: number, mes: number) => new Date(anio, mes, 0).getDate();
-const tituloEstado = (e: EstadoOrden) => estadosOrden.find((x) => x.id === e)?.titulo ?? e;
+
 
 /** El período elegido, como rango de fechas y como texto para el informe. */
 function rangoDe(modo: Modo, mes: string, anio: string, desde: string, hasta: string) {
@@ -292,7 +292,7 @@ function Resultado({
           o.numero,
           o.fecha,
           o.fecha.slice(0, 7),
-          tituloEstado(o.estado),
+          tituloEstadoOrden(o.estado),
           o.emisor,
           o.contratoId,
           nombreContrato(o.contratoId),
@@ -359,7 +359,7 @@ function Resultado({
     {
       clave: "estado",
       titulo: "Estado",
-      celda: (o) => <Chip tono={o.estado === "anulada" ? "critico" : o.estado === "borrador" ? "neutro" : "info"}>{tituloEstado(o.estado)}</Chip>,
+      celda: (o) => <Chip tono={o.estado === "anulada" ? "critico" : o.estado === "borrador" ? "neutro" : "info"}>{tituloEstadoOrden(o.estado)}</Chip>,
     },
     { clave: "neto", titulo: "Neto", derecha: true, celda: (o) => formatearMonto(o.neto) },
     { clave: "total", titulo: "Total", derecha: true, celda: (o) => formatearMonto(o.total) },

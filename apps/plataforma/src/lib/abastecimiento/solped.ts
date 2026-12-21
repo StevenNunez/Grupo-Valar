@@ -197,6 +197,8 @@ export type FiltrosSolped = {
   excluir: EstadoSolped[] | null;
   /** «Faltan ítems por comprar»: al menos algo ya comprado. */
   conCompra: boolean;
+  /** «Solo las mías»: el id de quien mira. Nulo = de todos. */
+  solicitante: string | null;
   /** Id del contrato, o vacío para todos. */
   contrato: string;
   /** Un anexo elegido: sus ids (el anexo y sus adendas). Nulo = todo el contrato. */
@@ -226,6 +228,7 @@ async function paginaSolped(f: FiltrosSolped, desde: number, cuantos: number, po
   if (f.estados) q = q.in("estado", f.estados);
   if (f.excluir) q = q.not("estado", "in", `(${f.excluir.join(",")})`);
   if (f.conCompra) q = q.gt("cantidad_comprada", 0);
+  if (f.solicitante) q = q.eq("solicitante_id", f.solicitante);
   if (f.contrato) q = q.eq("contrato_id", f.contrato);
   if (f.anexos) q = q.in("anexo_id", f.anexos);
   if (f.mes) {
@@ -266,14 +269,36 @@ export type ResumenSolped = {
   trabadas: number;
   urgentes: number;
   meses: string[];
+  /** Lo justo de cada solicitud para contar cuántas caen en cada filtro, sin otra consulta. */
+  filas: FilaParaContar[];
+};
+
+export type FilaParaContar = {
+  id: string;
+  estado: EstadoSolped;
+  solicitanteId: string | null;
+  contratoId: string;
+  anexoId: string | null;
+  mes: string;
+  cantidadComprada: number;
 };
 
 /** Las cifras de arriba de la pantalla, sobre TODAS las solicitudes de ese tipo. */
 export async function cargarResumenSolped(tipo: TipoSolicitud = "solped"): Promise<ResumenSolped> {
-  type Fila = { estado: EstadoSolped; prioridad: Prioridad; dias_abierta: number; fecha_emision: string };
+  type Fila = {
+    id: string;
+    estado: EstadoSolped;
+    prioridad: Prioridad;
+    dias_abierta: number;
+    fecha_emision: string;
+    solicitante_id: string | null;
+    contrato_id: string;
+    anexo_id: string | null;
+    cantidad_comprada: number | null;
+  };
   const traer = (porTipo: boolean) =>
     traerTodo<Fila>((desde, hasta) => {
-      let q = supabase.from("solped_resumen").select("estado, prioridad, dias_abierta, fecha_emision");
+      let q = supabase.from("solped_resumen").select("id, estado, prioridad, dias_abierta, fecha_emision, solicitante_id, contrato_id, anexo_id, cantidad_comprada");
       if (porTipo) q = q.eq("tipo", tipo);
       return q.order("id").range(desde, hasta) as unknown as PromiseLike<{ data: Fila[] | null; error: { message: string } | null }>;
     });
@@ -295,6 +320,15 @@ export async function cargarResumenSolped(tipo: TipoSolicitud = "solped"): Promi
     trabadas: abiertas.filter((s) => Number(s.dias_abierta) > 7).length,
     urgentes: abiertas.filter((s) => s.prioridad === "urgente").length,
     meses: [...new Set(filas.map((s) => s.fecha_emision.slice(0, 7)))].sort().reverse(),
+    filas: filas.map((s) => ({
+      id: s.id,
+      estado: s.estado,
+      solicitanteId: s.solicitante_id ?? null,
+      contratoId: s.contrato_id,
+      anexoId: s.anexo_id ?? null,
+      mes: s.fecha_emision.slice(0, 7),
+      cantidadComprada: Number(s.cantidad_comprada ?? 0),
+    })),
   };
 }
 

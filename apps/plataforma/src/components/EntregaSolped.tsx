@@ -11,6 +11,7 @@ import {
 } from "@/lib/abastecimiento/entrega";
 import { mensajeParaPersona } from "@/lib/errores";
 import { formatearFecha, formatearNumero } from "@/lib/formato";
+import { useUsuario } from "@/lib/sesion";
 
 /**
  * «¿Te llegó lo que pediste?» (0166): el segundo paso de la recepción.
@@ -20,6 +21,9 @@ import { formatearFecha, formatearNumero } from "@/lib/formato";
  * avisa que no. La solicitud se cierra recién con su confirmación.
  *
  * Quien no es el solicitante ve en qué va y, si puede, resuelve los reclamos.
+ * Soporte y el administrador general pueden además abrir «Ver como lo ve…»:
+ * el mismo recuadro, con los formularios para mirarlos pero sin guardar nada
+ * (confirmar es solo de quien pidió, y la base lo exige igual).
  */
 
 type Modo = "nada" | "parte" | "no";
@@ -56,8 +60,13 @@ export function EntregaSolped({
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
+  const [comoSolicitante, setComoSolicitante] = useState(false);
+  const general = useUsuario().general !== null;
 
   if (!entrega.tieneSolicitante) return null;
+  const quien = solicitanteNombre || "quien pidió";
+  // Vista previa: soporte mira el recuadro de quien pidió, sin poder confirmar por él.
+  const previa = !entrega.esSolicitante && comoSolicitante;
 
   const pendientes = entrega.items.filter((i) => i.porEntregar > 0);
   const llegadas = entrega.llegadas.slice(0, 3);
@@ -102,8 +111,18 @@ export function EntregaSolped({
       ))}
 
       {/* Quien pidió: ¿te llegó? */}
-      {entrega.esSolicitante && pendientes.length > 0 && (
+      {(entrega.esSolicitante || previa) && pendientes.length > 0 && (
         <section className="rounded-xl border-2 border-cyan/40 bg-white p-4" aria-labelledby="te-llego">
+          {previa && (
+            <div className="-mx-4 -mt-4 mb-3 flex flex-wrap items-center justify-between gap-2 rounded-t-[0.6rem] bg-ink px-4 py-2 text-xs text-white">
+              <span>
+                Vista previa: así le aparece a <strong>{quien}</strong>. Los botones se pueden abrir, pero solo {quien} puede confirmar.
+              </span>
+              <button type="button" onClick={() => { setComoSolicitante(false); setModo("nada"); }} className="font-semibold underline">
+                Cerrar vista previa
+              </button>
+            </div>
+          )}
           <h4 id="te-llego" className="font-display text-base font-semibold text-ink">
             ¿Te llegó lo que pediste?
           </h4>
@@ -152,7 +171,8 @@ export function EntregaSolped({
             <div className="mt-3 flex flex-wrap gap-2">
               <button
                 type="button"
-                disabled={guardando}
+                disabled={guardando || previa}
+                title={previa ? `Solo ${quien} puede confirmar` : undefined}
                 onClick={() => void ejecutar(() => confirmarEntrega(solpedId, null, ""), "Listo: quedó registrado que te llegó todo.")}
                 className={primario}
               >
@@ -182,7 +202,7 @@ export function EntregaSolped({
               <div className="mt-3 flex flex-wrap gap-2">
                 <button
                   type="button"
-                  disabled={guardando || !parteValida}
+                  disabled={guardando || previa || !parteValida}
                   onClick={() => void ejecutar(() => confirmarEntrega(solpedId, lineasParte, texto), "Listo: quedó registrado lo que te llegó.")}
                   className={primario}
                 >
@@ -212,7 +232,7 @@ export function EntregaSolped({
               <div className="mt-3 flex flex-wrap gap-2">
                 <button
                   type="button"
-                  disabled={guardando || texto.trim().length < 5}
+                  disabled={guardando || previa || texto.trim().length < 5}
                   onClick={() => void ejecutar(() => reclamarEntrega(solpedId, texto), "Avisamos que no te llegó. Te contamos cuando se resuelva.")}
                   className={primario}
                 >
@@ -234,11 +254,22 @@ export function EntregaSolped({
       )}
 
       {/* Los demás: qué falta para cerrar */}
-      {!entrega.esSolicitante && pendientes.length > 0 && (
-        <p className="rounded-lg bg-alerta-suave px-3 py-2 text-sm text-alerta">
-          Falta que {solicitanteNombre || "quien pidió"} confirme que se lo entregaron:{" "}
-          {pendientes.map((i) => `${formatearNumero(i.porEntregar)} ${i.unidad} ${i.descripcion}`).join(" · ")}.
-        </p>
+      {!entrega.esSolicitante && !previa && pendientes.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-alerta-suave px-3 py-2 text-sm text-alerta">
+          <p>
+            Falta que {quien} confirme que se lo entregaron:{" "}
+            {pendientes.map((i) => `${formatearNumero(i.porEntregar)} ${i.unidad} ${i.descripcion}`).join(" · ")}.
+          </p>
+          {general && (
+            <button
+              type="button"
+              onClick={() => setComoSolicitante(true)}
+              className="rounded-full border border-alerta-borde bg-white px-3 py-1 text-xs font-semibold text-alerta hover:border-alerta"
+            >
+              Ver cómo le aparece a {quien}
+            </button>
+          )}
+        </div>
       )}
 
       {/* Lo ya confirmado */}

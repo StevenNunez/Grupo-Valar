@@ -68,28 +68,71 @@ const tonos: Record<EstadoSolped, Tono> = {
   anulada: "neutro",
 };
 
-type Filtrado = "todas" | "por-aprobar" | "abiertas" | "incompletas" | "por-entregar" | "cerradas" | "por-cotizar" | "cotizadas";
+type Filtrado =
+  | "todas"
+  | "por-aprobar"
+  | "abiertas"
+  | "en-cotizacion"
+  | "en-compra"
+  | "incompletas"
+  | "por-entregar"
+  | "cerradas"
+  | "por-cotizar"
+  | "cotizadas";
 
+/* En el orden del camino de una solicitud: lo que se usa a diario primero y
+   «Todas» al final, porque mirar las cerradas mezcladas casi nunca sirve. */
 const opcionesPorTipo: Record<TipoSolicitud, { id: Filtrado; titulo: string }[]> = {
   solped: [
-    { id: "todas", titulo: "Todas" },
-    { id: "por-aprobar", titulo: "Por aprobar" },
     { id: "abiertas", titulo: "Abiertas" },
-    { id: "incompletas", titulo: "Faltan ítems por comprar" },
-    { id: "por-entregar", titulo: "Por entregar a quien pidió" },
+    { id: "por-aprobar", titulo: "Por aprobar" },
+    { id: "en-cotizacion", titulo: "En cotización" },
+    { id: "en-compra", titulo: "En compra" },
+    { id: "incompletas", titulo: "Faltan ítems" },
+    { id: "por-entregar", titulo: "Por entregar" },
     { id: "cerradas", titulo: "Cerradas" },
+    { id: "todas", titulo: "Todas" },
   ],
   solcot: [
-    { id: "todas", titulo: "Todas" },
-    { id: "por-cotizar", titulo: "Por cotizar" },
     { id: "abiertas", titulo: "Abiertas" },
+    { id: "por-cotizar", titulo: "Por cotizar" },
     { id: "cotizadas", titulo: "Cotizadas" },
+    { id: "todas", titulo: "Todas" },
   ],
 };
 
 const CERRADAS: EstadoSolped[] = ["cerrada", "rechazada", "anulada"];
 /** En una SOLCOT, «cotizada» es el final del camino. */
 const CERRADAS_SOLCOT: EstadoSolped[] = ["cotizada", "anulada"];
+/**
+ * Qué estados deja ver cada filtro. Lo usan la consulta a la base y el número
+ * de cada chip, así los dos nunca dicen cosas distintas.
+ */
+function reglaDeFiltro(filtro: Filtrado, tipo: TipoSolicitud) {
+  const cerradas = tipo === "solcot" ? CERRADAS_SOLCOT : CERRADAS;
+  const estados: EstadoSolped[] | null =
+    filtro === "por-aprobar"
+      ? ["en-aprobacion"]
+      : filtro === "por-cotizar"
+        ? ["aprobada"]
+        : filtro === "cotizadas"
+          ? ["cotizada"]
+          : filtro === "en-cotizacion"
+            ? ["aprobada", "en-cotizacion", "cotizada"]
+            : filtro === "en-compra"
+              ? ["en-compra", "parcial"]
+              : filtro === "por-entregar"
+                ? ["por-entregar"]
+                : filtro === "cerradas"
+                  ? cerradas
+                  : null;
+  return {
+    estados,
+    excluir: filtro === "abiertas" || filtro === "incompletas" ? cerradas : null,
+    conCompra: filtro === "incompletas",
+  };
+}
+
 const terminada = (s: Solped) => (s.tipo === "solcot" ? CERRADAS_SOLCOT : CERRADAS).includes(s.estado);
 
 /** Lo que cambia entre la pantalla de SOLPED y la de SOLCOT. */
@@ -226,7 +269,12 @@ export function VistaSolped({ tipo = "solped" }: { tipo?: TipoSolicitud }) {
   const [cotizando, setCotizando] = useState<Solped | null>(null);
   const [convirtiendo, setConvirtiendo] = useState<Solped | null>(null);
 
-  const [filtro, setFiltro] = useFiltro<Filtrado>(`${tipo}:estado`, "todas");
+  /* La clave cambió (16-12-2026) para que todos partan en «Abiertas»: con la
+     anterior, quien alguna vez tocó «Todas» seguía abriendo ahí. */
+  const [filtroGuardado, setFiltro] = useFiltro<Filtrado>(`${tipo}:estado-v2`, "abiertas");
+  // Un filtro que ya no existe en esta pantalla vuelve a «Abiertas».
+  const filtro = opcionesPorTipo[tipo].some((o) => o.id === filtroGuardado) ? filtroGuardado : "abiertas";
+  const [mias, setMias] = useFiltro(`${tipo}:mias`, false);
   const [mes, setMes] = useFiltro(`${tipo}:mes`, "");
   const [contrato, setContrato] = useFiltro(`${tipo}:contrato`, "");
   const [texto, setTexto] = useState("");
@@ -245,32 +293,48 @@ export function VistaSolped({ tipo = "solped" }: { tipo?: TipoSolicitud }) {
         ? anexos.filter((a) => a.contratoId === madre && anexoRaiz(anexos, a.id) === raiz).map((a) => a.id)
         : [raiz]
       : null;
-    const cerradas = tipo === "solcot" ? CERRADAS_SOLCOT : CERRADAS;
     return {
       tipo,
-      estados:
-        filtro === "por-aprobar"
-          ? ["en-aprobacion"]
-          : filtro === "por-cotizar"
-            ? ["aprobada"]
-            : filtro === "cotizadas"
-              ? ["cotizada"]
-              : filtro === "por-entregar"
-                ? ["por-entregar"]
-              : filtro === "cerradas"
-                ? cerradas
-                : null,
-      excluir: filtro === "abiertas" || filtro === "incompletas" ? cerradas : null,
-      conCompra: filtro === "incompletas",
+      ...reglaDeFiltro(filtro, tipo),
+      solicitante: mias ? usuario.id : null,
       contrato: madre ?? "",
       anexos: delAnexo,
       mes,
       texto: buscado,
       orden,
     };
-  }, [tipo, filtro, contrato, mes, buscado, orden, anexos]);
+  }, [tipo, filtro, mias, usuario.id, contrato, mes, buscado, orden, anexos]);
 
   const pendientes = estado.estado === "listo" ? estado.datos.pendientes : null;
+
+  /* Cuántas hay detrás de cada chip, con el contrato, el mes y «Solo las mías»
+     puestos (la búsqueda por texto no cuenta: cambia a cada letra). Sale de las
+     filas livianas del resumen, sin otra consulta. */
+  const filasResumen = estado.estado === "listo" ? estado.datos.resumen.filas : null;
+  const conteos = useMemo(() => {
+    if (!filasResumen) return null;
+    const [madre, raiz] = contrato.split("#");
+    const delAnexo =
+      raiz && anexos ? new Set(anexos.filter((a) => a.contratoId === madre && anexoRaiz(anexos, a.id) === raiz).map((a) => a.id)) : null;
+    const visibles = filasResumen.filter(
+      (f) =>
+        (!madre || f.contratoId === madre) &&
+        (!raiz || (delAnexo ? delAnexo.has(f.anexoId ?? "") : f.anexoId === raiz)) &&
+        (!mes || f.mes === mes) &&
+        (!mias || f.solicitanteId === usuario.id),
+    );
+    const cuenta = {} as Record<Filtrado, number>;
+    for (const o of opcionesPorTipo[tipo]) {
+      const r = reglaDeFiltro(o.id, tipo);
+      cuenta[o.id] = visibles.filter(
+        (f) =>
+          (!r.estados || r.estados.includes(f.estado)) &&
+          (!r.excluir || !r.excluir.includes(f.estado)) &&
+          (!r.conCompra || (f.cantidadComprada > 0 && (pendientes?.[f.id] ?? 0) > 0)),
+      ).length;
+    }
+    return cuenta;
+  }, [filasResumen, pendientes, contrato, anexos, mes, mias, usuario.id, tipo]);
   const soloIncompletas = useMemo(
     () => (filtro === "incompletas" && pendientes ? (s: Solped) => enCompraIncompleta(s, pendientes) : null),
     [filtro, pendientes],
@@ -311,6 +375,9 @@ export function VistaSolped({ tipo = "solped" }: { tipo?: TipoSolicitud }) {
               lista={lista}
               filtro={filtro}
               alFiltrar={setFiltro}
+              conteos={conteos}
+              mias={mias}
+              alCambiarMias={setMias}
               contratos={datos.contratos}
               contrato={contrato}
               alElegirContrato={setContrato}
@@ -417,6 +484,9 @@ function Contenidos({
   lista,
   filtro,
   alFiltrar,
+  conteos,
+  mias,
+  alCambiarMias,
   mes,
   contratos,
   contrato,
@@ -439,6 +509,10 @@ function Contenidos({
   lista: ReturnType<typeof useListaServidor<Solped, FiltrosSolped>>;
   filtro: Filtrado;
   alFiltrar: (f: Filtrado) => void;
+  /** Cuántas hay en cada chip; nulo mientras carga. */
+  conteos: Record<Filtrado, number> | null;
+  mias: boolean;
+  alCambiarMias: (v: boolean) => void;
   contratos: ContratoBreve[];
   contrato: string;
   alElegirContrato: (c: string) => void;
@@ -538,7 +612,17 @@ function Contenidos({
       <Panel
         titulo="Detalle"
         nota={`${lista.filas.length}${lista.hayMas ? "+" : ""} mostradas · ${resumen.cantidad} en total`}
-        filtros={<Filtro etiqueta="Estado" opciones={opcionesPorTipo[tipo]} valor={filtro} alCambiar={alFiltrar} />}
+        filtros={
+          <Filtro
+            etiqueta="Estado"
+            opciones={opcionesPorTipo[tipo].map((o) => ({
+              id: o.id,
+              titulo: conteos ? `${o.titulo} (${formatearNumero(conteos[o.id])})` : o.titulo,
+            }))}
+            valor={filtro}
+            alCambiar={alFiltrar}
+          />
+        }
       >
         <div className="flex flex-wrap items-center gap-3 border-b border-mist px-6 py-4 lg:px-8">
           <input
@@ -549,6 +633,16 @@ function Contenidos({
             aria-label="Buscar solicitudes"
             className="min-w-[16rem] flex-1 rounded-full border border-mist-deep bg-white px-4 py-2 text-sm text-ink outline-none transition-colors placeholder:text-ink-soft/60 focus:border-cyan focus:ring-2 focus:ring-cyan/20"
           />
+          <button
+            type="button"
+            onClick={() => alCambiarMias(!mias)}
+            aria-pressed={mias}
+            className={`rounded-full border px-4 py-2 text-sm font-semibold transition-colors ${
+              mias ? "border-ink bg-ink text-white" : "border-mist-deep bg-white text-ink-soft hover:text-ink"
+            }`}
+          >
+            Solo las mías
+          </button>
           <select
             value={contrato}
             onChange={(e) => alElegirContrato(e.target.value)}
@@ -608,7 +702,7 @@ function Contenidos({
             }, yo)}
             filas={lista.filas}
             claveDe={(s) => s.id}
-            vacio={texto || mes || filtro !== "todas" ? "Ninguna solicitud con este filtro." : "Ninguna solicitud."}
+            vacio={texto || mes || mias || filtro !== "todas" ? "Ninguna solicitud con este filtro." : "Ninguna solicitud."}
           />
         )}
 

@@ -20,14 +20,21 @@ export type EstadoOrden =
   | "cerrada"
   | "anulada";
 
+/**
+ * Los nombres dicen lo que falta, no solo lo que pasó: «Cerrada» se leía como
+ * «terminada y pagada», y una OC recibida y facturada todavía puede deberse.
+ * El pago no es un estado de la OC: vive en sus facturas (ver pagoDeOrden).
+ */
 export const estadosOrden: { id: EstadoOrden; titulo: string }[] = [
   { id: "borrador", titulo: "Borrador" },
-  { id: "emitida", titulo: "Emitida" },
-  { id: "parcial", titulo: "Recepción parcial" },
-  { id: "recibida", titulo: "Recibida" },
-  { id: "cerrada", titulo: "Cerrada" },
+  { id: "emitida", titulo: "Emitida · por recibir" },
+  { id: "parcial", titulo: "Recibida en parte" },
+  { id: "recibida", titulo: "Recibida · por facturar" },
+  { id: "cerrada", titulo: "Recibida y facturada" },
   { id: "anulada", titulo: "Anulada" },
 ];
+
+export const tituloEstadoOrden = (e: EstadoOrden) => estadosOrden.find((x) => x.id === e)?.titulo ?? e;
 
 export type Orden = {
   /** El anexo al que se carga (0059); nulo = contrato base. */
@@ -82,6 +89,8 @@ export type Orden = {
   facturadoReal: number;
   /** Lo ya pagado de esas facturas, entero o en cuotas. */
   pagadoReal: number;
+  /** El vencimiento más próximo de sus facturas por pagar (de Pagos), o nulo. */
+  venceElPago: string | null;
   /** N.º de la cotización del proveedor en que se basa la OC (0104). */
   numeroCotizacion: string | null;
   /** Si es una OC de valor estimado, su período y si ya se liquidó con el EDP (0153). */
@@ -255,6 +264,7 @@ function mapear(f: FilaOrden): Orden {
     solicitarNc: f.solicitar_nc ?? false,
     facturadoReal: 0,
     pagadoReal: 0,
+    venceElPago: null,
     numeroCotizacion: null,
     estimado: null,
   };
@@ -296,8 +306,10 @@ async function cotizacionesPorOrden(ids?: string[]): Promise<Map<string, string>
  * cuotas. La vista de resumen calcula a precio de la orden y no sabe de cuotas.
  * Si la consulta falla, las órdenes salen sin marca de pago y nada se rompe.
  */
-async function pagosPorOrden(ids?: string[]): Promise<Map<string, { facturado: number; pagado: number }>> {
-  const mapa = new Map<string, { facturado: number; pagado: number }>();
+type PagoDeOrden = { facturado: number; pagado: number; vence: string | null };
+
+async function pagosPorOrden(ids?: string[]): Promise<Map<string, PagoDeOrden>> {
+  const mapa = new Map<string, PagoDeOrden>();
   type Fila = {
     orden_id: string;
     total: number;
@@ -325,8 +337,41 @@ async function pagosPorOrden(ids?: string[]): Promise<Map<string, { facturado: n
   for (const c of filas) {
     const facturado = Number(c.total) - (c.notas_credito ?? []).reduce((t, nc) => t + Number(nc.total), 0);
     const pagado = c.estado_pago === "pagada" ? facturado : Math.min(Number(c.pagado ?? 0), facturado);
-    const previo = mapa.get(c.orden_id) ?? { facturado: 0, pagado: 0 };
-    mapa.set(c.orden_id, { facturado: previo.facturado + facturado, pagado: previo.pagado + pagado });
+    const previo = mapa.get(c.orden_id) ?? { facturado: 0, pagado: 0, vence: null };
+    mapa.set(c.orden_id, { ...previo, facturado: previo.facturado + facturado, pagado: previo.pagado + pagado });
+  }
+  // El vencimiento lo calcula Pagos (plazo de la OC o del proveedor): se lee de
+  // ahí para que Órdenes diga lo mismo. Si falla, la marca sale sin fecha.
+  try {
+    const pendientes = [...mapa].filter(([, p]) => p.pagado < p.facturado).map(([id]) => id);
+    if (pendientes.length > 0) {
+      type Venc = { orden_id: string; vencimiento: string | null };
+      const vencs = await traerTodo<Venc>((desde, hasta) => {
+        // Sin los tipos de la vista: encadenar filtros sobre ella revienta al compilador.
+        type Consulta = {
+          eq(c: string, v: string): Consulta;
+          in(c: string, v: string[]): Consulta;
+          not(c: string, op: string, v: string | null): Consulta;
+          order(c: string): Consulta;
+          range(d: number, h: number): Consulta;
+        };
+        let consulta = (supabase.from("cuentas_por_pagar").select("orden_id, vencimiento") as unknown as Consulta)
+          .eq("origen", "factura")
+          .not("estado_pago", "in", "(pagada,anulada)")
+          .not("vencimiento", "is", null)
+          .order("id")
+          .range(desde, hasta);
+        if (ids) consulta = consulta.in("orden_id", pendientes);
+        else consulta = consulta.not("orden_id", "is", null);
+        return consulta as unknown as PromiseLike<{ data: Venc[] | null; error: { message: string } | null }>;
+      });
+      for (const v of vencs) {
+        const p = mapa.get(v.orden_id);
+        if (p && v.vencimiento && (!p.vence || v.vencimiento < p.vence)) p.vence = v.vencimiento;
+      }
+    }
+  } catch (e) {
+    console.warn("No se pudo leer el vencimiento de las órdenes:", e instanceof Error ? e.message : e);
   }
   return mapa;
 }
@@ -335,11 +380,16 @@ async function pagosPorOrden(ids?: string[]): Promise<Map<string, { facturado: n
  * El pago de una OC, para la marca del estado. Nada si no hay facturas; "total"
  * cuando todo lo facturado está pagado; "parcial" con el porcentaje si no.
  */
-export function pagoDeOrden(o: Orden): { tipo: "total" } | { tipo: "parcial"; pct: number } | null {
+export function pagoDeOrden(
+  o: Orden,
+): { tipo: "total" } | { tipo: "parcial"; pct: number; saldo: number; vence: string | null } | { tipo: "pendiente"; saldo: number; vence: string | null } | null {
   if (o.estado === "borrador" || o.estado === "anulada") return null;
-  if (o.facturadoReal <= 0 || o.pagadoReal <= 0) return null;
+  if (o.facturadoReal <= 0) return null;
   if (o.pagadoReal >= o.facturadoReal) return { tipo: "total" };
-  return { tipo: "parcial", pct: Math.floor((o.pagadoReal / o.facturadoReal) * 100) };
+  const saldo = o.facturadoReal - o.pagadoReal;
+  // Facturada y sin pagar: aunque la OC esté «Cerrada» (todo recibido y facturado), se debe.
+  if (o.pagadoReal <= 0) return { tipo: "pendiente", saldo, vence: o.venceElPago };
+  return { tipo: "parcial", pct: Math.floor((o.pagadoReal / o.facturadoReal) * 100), saldo, vence: o.venceElPago };
 }
 
 export async function cargarOrdenes(): Promise<Orden[]> {
@@ -360,6 +410,7 @@ export async function cargarOrdenes(): Promise<Orden[]> {
     if (p) {
       o.facturadoReal = p.facturado;
       o.pagadoReal = p.pagado;
+      o.venceElPago = p.vence;
     }
     o.numeroCotizacion = cotizaciones.get(o.id) ?? null;
     o.estimado = estimadas.get(o.id) ?? null;
@@ -449,6 +500,7 @@ export async function cargarPaginaOrdenes(f: FiltrosOrdenes, desde: number, cuan
       if (p) {
         o.facturadoReal = p.facturado;
         o.pagadoReal = p.pagado;
+        o.venceElPago = p.vence;
       }
       o.numeroCotizacion = cotizaciones.get(o.id) ?? null;
       o.estimado = estimadas.get(o.id) ?? null;
@@ -516,6 +568,7 @@ export async function cargarOrden(id: string): Promise<Orden> {
   if (p) {
     orden.facturadoReal = p.facturado;
     orden.pagadoReal = p.pagado;
+    orden.venceElPago = p.vence;
   }
   orden.numeroCotizacion = cotizaciones.get(id) ?? null;
   orden.estimado = estimadas.get(id) ?? null;

@@ -18,7 +18,7 @@ import { cargarProveedores, type Proveedor } from "@/lib/abastecimiento";
 import { useConsulta } from "@/lib/consulta";
 import { cargarAnexos, etiquetaAnexo, type Anexo } from "@/lib/anexos";
 import { cargarContratosBreve, opcionesDeContrato, type ContratoBreve } from "@/lib/contratos";
-import { formatearFecha, formatearMonto } from "@/lib/formato";
+import { diasHastaFecha, formatearFecha, formatearMonto } from "@/lib/formato";
 import {
   cargarEnvios,
   cargarDescuentoDeOrden,
@@ -28,6 +28,7 @@ import {
   cargarPaginaOrdenes,
   cargarResumenOrdenes,
   pagoDeOrden,
+  tituloEstadoOrden,
   type EnvioOrden as Envio,
   type EstadoOrden,
   type FiltrosOrdenes,
@@ -44,13 +45,14 @@ import { usePuede, useUsuario } from "@/lib/sesion";
 import { cargarEstadosAutorizacion, type EstadoAutorizacion } from "@/lib/abastecimiento/autorizacion";
 import { supabase } from "@/lib/supabase";
 
-const estados: Record<EstadoOrden, { titulo: string; tono: Tono }> = {
-  borrador: { titulo: "Borrador", tono: "neutro" },
-  emitida: { titulo: "Emitida", tono: "info" },
-  parcial: { titulo: "Recepción parcial", tono: "aviso" },
-  recibida: { titulo: "Recibida", tono: "bueno" },
-  cerrada: { titulo: "Cerrada", tono: "neutro" },
-  anulada: { titulo: "Anulada", tono: "critico" },
+// Los nombres salen de estadosOrden (una sola fuente); acá solo el color.
+const tonosEstado: Record<EstadoOrden, Tono> = {
+  borrador: "neutro",
+  emitida: "info",
+  parcial: "aviso",
+  recibida: "aviso",
+  cerrada: "info",
+  anulada: "critico",
 };
 
 type Categoria = { id: string; nombre: string; contratoId: string };
@@ -98,9 +100,9 @@ type Filtrado = "todas" | "abiertas" | "recibidas" | "borrador" | "cerradas" | "
 const opciones: { id: Filtrado; titulo: string }[] = [
   { id: "todas", titulo: "Todas" },
   { id: "abiertas", titulo: "Abiertas" },
-  { id: "recibidas", titulo: "Recibidas" },
+  { id: "recibidas", titulo: "Por facturar" },
   { id: "borrador", titulo: "Borradores" },
-  { id: "cerradas", titulo: "Cerradas" },
+  { id: "cerradas", titulo: "Facturadas y anuladas" },
   { id: "porLiquidar", titulo: "Estimadas por liquidar" },
 ];
 
@@ -656,7 +658,12 @@ const columnas = (
       const pago = pagoDeOrden(o);
       return (
       <div className="flex flex-col items-start gap-1">
-        <Chip tono={estados[o.estado].tono}>{estados[o.estado].titulo}</Chip>
+        {/* Recibida, facturada y pagada: no queda nada pendiente, una sola marca. */}
+        {o.estado === "cerrada" && pago?.tipo === "total" ? (
+          <Chip tono="bueno">Terminada · pagada</Chip>
+        ) : (
+          <Chip tono={tonosEstado[o.estado]}>{tituloEstadoOrden(o.estado)}</Chip>
+        )}
         <ChipAutorizacion estado={autorizaciones[o.id]} alAbrir={() => alAutorizar(o)} />
         {/* OC de valor estimado (0153): su período y si ya se liquidó con el EDP. */}
         {o.estimado && (
@@ -665,8 +672,9 @@ const columnas = (
             <span className="text-xs text-ink-soft">{detalleEstimado(o.estimado, formatearFecha, formatearMonto)}</span>
           </span>
         )}
-        {pago?.tipo === "total" && <Chip tono="bueno">Pagada</Chip>}
-        {pago?.tipo === "parcial" && <Chip tono="info">Pagada {pago.pct} %</Chip>}
+        {pago?.tipo === "total" && o.estado !== "cerrada" && <Chip tono="bueno">Pagada</Chip>}
+        {/* Facturada y no pagada: el estado habla de recepción y factura, no del pago. */}
+        {(pago?.tipo === "pendiente" || pago?.tipo === "parcial") && <MarcaPorPagar pago={pago} />}
         {/* Lo último que pasó con el envío al proveedor. */}
         {envios[o.id]?.[0] && <EstadoEnvio envio={envios[o.id][0]} />}
         {o.reembolsable > 0 && <Etiqueta destacada>Con reembolsables</Etiqueta>}
@@ -724,6 +732,30 @@ const columnas = (
 ];
 
 /** En un borrador que necesita firmas: cómo va, y el botón para abrirla. */
+/** Lo que se debe de una OC facturada y cuándo vence, con el plazo que calcula Pagos. */
+function MarcaPorPagar({ pago }: { pago: { tipo: "pendiente" | "parcial"; saldo: number; vence: string | null; pct?: number } }) {
+  const dias = pago.vence ? diasHastaFecha(pago.vence) : null;
+  const tono: Tono = dias === null ? "aviso" : dias < 0 ? "critico" : dias <= 7 ? "aviso" : "neutro";
+  const titulo = pago.tipo === "parcial" ? `Pagada ${pago.pct} % · saldo por pagar` : "Por pagar";
+  const cuando =
+    dias === null
+      ? null
+      : dias < 0
+        ? `vencida hace ${-dias} ${-dias === 1 ? "día" : "días"}`
+        : dias === 0
+          ? "vence hoy"
+          : `vence el ${formatearFecha(pago.vence)} (en ${dias} ${dias === 1 ? "día" : "días"})`;
+  return (
+    <span className="flex max-w-56 flex-col items-start gap-0.5">
+      <Chip tono={tono}>{titulo}</Chip>
+      <span className="text-xs text-ink-soft">
+        {formatearMonto(pago.saldo)}
+        {cuando ? ` · ${cuando}` : ""}
+      </span>
+    </span>
+  );
+}
+
 function ChipAutorizacion({ estado, alAbrir }: { estado: EstadoAutorizacion | undefined; alAbrir: () => void }) {
   if (!estado?.requiere) return null;
   const [texto, clase] = estado.completa
