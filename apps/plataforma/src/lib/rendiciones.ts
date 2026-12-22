@@ -63,7 +63,20 @@ export type Rendicion = {
   /** Solo sin caja chica: lo que falta reembolsarle. Con caja chica lo dice el saldo del fondo. */
   porReembolsar: number;
   creadoEn: string;
+  /** Para no pisar lo que otra persona guardó mientras tanto. */
+  actualizadoEn: string;
 };
+
+/**
+ * La rendición en curso de una caja chica: «Rendir» sigue sumando documentos en
+ * ella en vez de abrir otra (pedido del usuario, 22-12-2026). La que ya tiene su
+ * reembolso pagado no cuenta: su total no se puede cambiar (0165).
+ */
+export function rendicionEnCurso(rendiciones: Rendicion[], fondoId: string): Rendicion | null {
+  return rendiciones
+    .filter((r) => r.fondoId === fondoId && r.reembolsoEntregado === 0)
+    .sort((a, b) => b.id.localeCompare(a.id))[0] ?? null;
+}
 
 export const documentoVacio = (fecha: string): DocumentoRendicion => ({
   centro: "", categoria: "", centro_costo: "", fecha, comercio: "", rut: "",
@@ -98,6 +111,7 @@ export async function cargarRendiciones(): Promise<Rendicion[]> {
     reembolsoEntregado: Number(r.reembolso_entregado),
     porReembolsar: Number(r.por_reembolsar),
     creadoEn: r.creado_en,
+    actualizadoEn: r.actualizado_en,
   }));
 }
 
@@ -109,7 +123,17 @@ export async function guardarRendicion(r: {
   fecha: string;
   observaciones: string;
   documentos: DocumentoRendicion[];
+  /** La versión que se abrió: si cambió desde entonces, no se guarda encima. */
+  actualizadoEn?: string;
 }): Promise<string> {
+  if (r.id && r.actualizadoEn) {
+    const { data: ahora, error: e } = await supabase.from("rendiciones").select("actualizado_en").eq("id", r.id).maybeSingle();
+    if (e) throw new Error(e.message);
+    if (!ahora) throw new Error(`La rendición ${r.id} ya no existe: alguien la eliminó. Cierra y vuelve a abrir.`);
+    if (ahora.actualizado_en !== r.actualizadoEn) {
+      throw new Error(`Alguien más cambió la rendición ${r.id} mientras la tenías abierta. Cierra y vuelve a abrirla para no borrar lo que agregó.`);
+    }
+  }
   const { data, error } = await supabase.rpc("guardar_rendicion", {
     p_id: r.id,
     p_persona_rut: r.personaRut,

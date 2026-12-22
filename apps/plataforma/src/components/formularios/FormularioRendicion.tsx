@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Boton } from "../ui/Boton";
 import { CampoFecha, CampoSeleccion, CampoTexto, Campos, Dialogo, Pie, useFormulario } from "../ui/Formulario";
 import { useConsulta } from "@/lib/consulta";
@@ -19,6 +19,7 @@ import {
   emparejarCentro,
   guardarRendicion,
   leerPlanillaRendicion,
+  rendicionEnCurso,
   type DocumentoRendicion,
   type Rendicion,
   type TipoDocumentoRendicion,
@@ -28,6 +29,9 @@ import {
  * Una rendición: la persona presenta sus documentos y cada uno queda como gasto
  * en su centro de costo (un contrato u Oficina Central), en el mes de su fecha
  * (0159). Se escriben a mano o se pegan desde la planilla de Excel.
+ *
+ * Una caja chica se rinde en UNA rendición que se va completando: al rendir se
+ * sigue en la que está en curso (`rendicionEnCurso`), no se abre otra.
  *
  * Contra una caja chica, lo rendido se descuenta de ella; si pasa de lo
  * entregado, la caja chica ofrece «Reembolsar». Sin caja chica (pagó de su
@@ -72,6 +76,8 @@ export function FormularioRendicion(props: {
   rendicion: Rendicion | null;
   /** Abrir una rendición por su código (desde un gasto que salió de ella). */
   rendicionId?: string;
+  /** «Rendir»: abre con una fila en blanco al final, lista para seguir ingresando. */
+  seguir?: boolean;
   /** La persona ya elegida. fondoId: su caja chica; null = sin caja chica; sin indicar = la que tenga abierta. */
   inicial?: { personaRut: string; personaNombre: string; fondoId?: string | null };
   alCerrar: () => void;
@@ -86,7 +92,9 @@ export function FormularioRendicion(props: {
       </Dialogo>
     );
   }
-  const rendicion = props.rendicion ?? (props.rendicionId ? estado.datos.rendiciones.find((r) => r.id === props.rendicionId) ?? null : null);
+  // Siempre la versión recién leída: la de la pantalla puede haber quedado vieja.
+  const id = props.rendicionId ?? props.rendicion?.id;
+  const rendicion = (id ? estado.datos.rendiciones.find((r) => r.id === id) : null) ?? props.rendicion;
   return <Formulario {...props} rendicion={rendicion} apoyo={estado.datos} titulo={rendicion ? `Rendición ${rendicion.id}` : titulo} />;
 }
 
@@ -101,8 +109,9 @@ function categoriaEsActivo(apoyo: Apoyo, centro: string, categoria: string): boo
 let siguienteClave = 1;
 const conClave = (d: DocumentoRendicion, centroTexto = ""): Fila => ({ ...d, clave: siguienteClave++, centroTexto });
 
-function Formulario({ rendicion, inicial, alCerrar, alGuardado, apoyo, titulo }: {
+function Formulario({ rendicion, seguir = false, inicial, alCerrar, alGuardado, apoyo, titulo }: {
   rendicion: Rendicion | null;
+  seguir?: boolean;
   inicial?: { personaRut: string; personaNombre: string; fondoId?: string | null };
   alCerrar: () => void;
   alGuardado: (id: string) => void;
@@ -140,11 +149,25 @@ function Formulario({ rendicion, inicial, alCerrar, alGuardado, apoyo, titulo }:
     ? d.fondoId
     : d.fondoId === SIN_CAJA ? SIN_CAJA : cajas[0]?.id ?? SIN_CAJA;
   const caja = cajas.find((c) => c.id === fondoId) ?? null;
+  /* Una rendición nueva contra una caja que ya tiene una en curso se suma a esa. */
+  const enCurso = !rendicion && caja ? rendicionEnCurso(apoyo.rendiciones, caja.id) : null;
 
-  const [filas, setFilas] = useState<Fila[]>(() =>
-    rendicion?.documentos.length
-      ? rendicion.documentos.map((x) => conClave({ ...x, es_activo: x.es_activo ?? categoriaEsActivo(apoyo, x.centro, x.categoria) }))
-      : [conClave({ ...documentoVacio(hoy), es_activo: false })]);
+  const [filas, setFilas] = useState<Fila[]>(() => {
+    const ya = (rendicion?.documentos ?? []).map((x) => conClave({ ...x, es_activo: x.es_activo ?? categoriaEsActivo(apoyo, x.centro, x.categoria) }));
+    return ya.length && !seguir ? ya : [...ya, conClave({ ...documentoVacio(hoy), es_activo: false })];
+  });
+  const agregarFila = () => setFilas((fs) => [...fs, conClave(documentoVacio(fs.at(-1)?.fecha || hoy))]);
+  /* Al seguir una rendición larga, directo a la fila en blanco. */
+  useEffect(() => {
+    if (!seguir) return;
+    const marco = requestAnimationFrame(() => {
+      const celdas = document.querySelectorAll<HTMLInputElement>("[data-fecha-documento]");
+      const ultima = celdas[celdas.length - 1];
+      ultima?.focus({ preventScroll: true });
+      ultima?.scrollIntoView({ block: "center" });
+    });
+    return () => cancelAnimationFrame(marco);
+  }, [seguir]);
   const [pegando, setPegando] = useState(false);
   const [pegado, setPegado] = useState("");
   const [avisoPegado, setAvisoPegado] = useState<string | null>(null);
@@ -277,15 +300,19 @@ function Formulario({ rendicion, inicial, alCerrar, alGuardado, apoyo, titulo }:
     const rut = d.persona === OTRA ? (() => { const { numero, dv } = partirRutBch(d.rut); return `${numero}-${dv}`; })() : persona.rut;
     const nombre = d.persona === OTRA ? limpiarTexto(d.nombre) : persona.nombre;
     const sinCaja = fondoId === SIN_CAJA;
+    // Nueva contra una caja con rendición en curso: lo ya rendido más lo de ahora, en la misma.
+    const previos = (enCurso?.documentos ?? []).map((x) => ({ ...x, es_activo: x.es_activo ?? categoriaEsActivo(apoyo, x.centro, x.categoria) }));
+    const base = rendicion ?? enCurso;
     void f.enviar(async () => {
       const id = await guardarRendicion({
-        id: rendicion?.id ?? null,
+        id: base?.id ?? null,
+        actualizadoEn: base?.actualizadoEn,
         personaRut: rut,
         personaNombre: nombre,
         fondoId: sinCaja ? null : fondoId,
         fecha: d.fecha,
-        observaciones: d.observaciones,
-        documentos: docs.map((x) => ({
+        observaciones: d.observaciones || (enCurso?.observaciones ?? ""),
+        documentos: [...previos, ...docs].map((x) => ({
           centro: x.centro, categoria: x.categoria, centro_costo: x.centro_costo, fecha: x.fecha, comercio: x.comercio, rut: x.rut,
           tipo_documento: x.tipo_documento, documento: x.documento, detalle: x.detalle, monto: x.monto, observaciones: x.observaciones,
           es_activo: !!x.es_activo,
@@ -311,6 +338,28 @@ function Formulario({ rendicion, inicial, alCerrar, alGuardado, apoyo, titulo }:
             <span className="font-semibold">El reembolso de esta rendición ya se pagó.</span> Puedes corregir cada documento
             (N°, RUT, detalle, fecha, centro de costo, categoría, activo) siempre que el total siga en {formatearPesos(totalPagado)}.
             Quién rinde y la caja chica no se cambian. Si faltan boletas, van en una rendición nueva.
+          </p>
+        )}
+        {caja && (
+          <dl className="mx-6 mt-5 grid grid-cols-3 gap-3 rounded-xl bg-mist/40 px-4 py-3 text-sm">
+            <div>
+              <dt className="text-xs text-ink-soft">Entregado{caja.reembolsado ? " y reembolsado" : ""}</dt>
+              <dd className="font-semibold tabular-nums text-ink">{formatearPesos(caja.monto + caja.reembolsado)}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-ink-soft">Rendido</dt>
+              <dd className="font-semibold tabular-nums text-ink">{formatearPesos(caja.monto + caja.reembolsado - saldoDespues)}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-ink-soft">{saldoDespues >= 0 ? "Falta rendir" : "Hay que reembolsarle"}</dt>
+              <dd className={`font-semibold tabular-nums ${saldoDespues < 0 ? "text-peligro" : "text-ink"}`}>{formatearPesos(Math.abs(saldoDespues))}</dd>
+            </div>
+          </dl>
+        )}
+        {enCurso && (
+          <p role="status" className="mx-6 mt-3 rounded-xl bg-realce-suave px-4 py-3 text-sm text-ink">
+            Esta caja chica ya tiene la rendición <strong>{enCurso.id}</strong> ({enCurso.documentos.length} documento{enCurso.documentos.length === 1 ? "" : "s"},{" "}
+            {formatearPesos(enCurso.total)}): lo que ingreses acá se suma a ella.
           </p>
         )}
         <Campos>
@@ -342,7 +391,7 @@ function Formulario({ rendicion, inicial, alCerrar, alGuardado, apoyo, titulo }:
                 Descargar formato Excel
               </a>
               <Boton tamano="chico" variante="secundario" onClick={() => setPegando((v) => !v)}>Pegar desde Excel</Boton>
-              <Boton tamano="chico" variante="secundario" onClick={() => setFilas((fs) => [...fs, conClave(documentoVacio(fs.at(-1)?.fecha || hoy))])}>
+              <Boton tamano="chico" variante="secundario" onClick={agregarFila}>
                 Agregar documento
               </Boton>
             </div>
@@ -406,7 +455,7 @@ function Formulario({ rendicion, inicial, alCerrar, alGuardado, apoyo, titulo }:
                   return (
                     <tr key={x.clave} className="align-top">
                       <td className="py-1 pr-2 pt-3 text-xs text-ink-soft">{i + 1}</td>
-                      <td className="py-1 pr-2"><input type="date" className={celda} value={x.fecha} onChange={(e) => cambiarFila(x.clave, { fecha: e.target.value })} aria-label={`Fecha del documento ${i + 1}`} /></td>
+                      <td className="py-1 pr-2"><input type="date" data-fecha-documento className={celda} value={x.fecha} onChange={(e) => cambiarFila(x.clave, { fecha: e.target.value })} aria-label={`Fecha del documento ${i + 1}`} /></td>
                       <td className="py-1 pr-2"><input className={celda} value={x.comercio} onChange={(e) => cambiarFila(x.clave, { comercio: e.target.value })} aria-label={`Comercio del documento ${i + 1}`} /></td>
                       <td className="py-1 pr-2"><input className={celda} value={x.rut} onChange={(e) => cambiarFila(x.clave, { rut: e.target.value })} aria-label={`RUT del documento ${i + 1}`} /></td>
                       <td className="py-1 pr-2">
@@ -458,6 +507,7 @@ function Formulario({ rendicion, inicial, alCerrar, alGuardado, apoyo, titulo }:
               </tbody>
             </table>
           </div>
+          <Boton tamano="chico" variante="secundario" onClick={agregarFila} className="mt-3">Agregar documento</Boton>
 
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <div className="rounded-xl bg-mist/40 px-4 py-3 text-sm">
@@ -477,7 +527,7 @@ function Formulario({ rendicion, inicial, alCerrar, alGuardado, apoyo, titulo }:
               {caja ? (
                 <>
                   <p className="flex justify-between gap-4"><span>Disponible en {caja.id}</span><span className="tabular-nums">{formatearPesos(saldoAntes)}</span></p>
-                  <p className="flex justify-between gap-4"><span>Esta rendición</span><span className="tabular-nums">−{formatearPesos(total)}</span></p>
+                  <p className="flex justify-between gap-4"><span>{enCurso ? "Lo que agregas" : "Esta rendición"}</span><span className="tabular-nums">−{formatearPesos(total)}</span></p>
                   <p className={`mt-1 flex justify-between gap-4 border-t border-mist-deep pt-1 font-semibold ${saldoDespues < 0 ? "text-peligro" : ""}`}>
                     <span>{saldoDespues >= 0 ? "Le queda por rendir" : "Hay que reembolsarle"}</span>
                     <span className="tabular-nums">{formatearPesos(Math.abs(saldoDespues))}</span>

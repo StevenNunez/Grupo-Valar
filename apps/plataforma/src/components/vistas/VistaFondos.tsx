@@ -3,8 +3,9 @@
 import { useState, type FormEvent } from "react";
 import { Chip, type Tono } from "../ui/Chip";
 import { Boton } from "../ui/Boton";
-import { CampoDinero, CampoFecha, CampoNumero, CampoSeleccion, CampoTexto, Campos, Dialogo, Pie, useFormulario } from "../ui/Formulario";
+import { CampoDinero, CampoFecha, CampoNumero, CampoSeleccion, CampoTexto, Campos, Confirmacion, Dialogo, Pie, useFormulario } from "../ui/Formulario";
 import { Contenido, Encabezado } from "../ui/Vista";
+import { DetalleCajaChica } from "../DetalleCajaChica";
 import { FormularioRendicion } from "../formularios/FormularioRendicion";
 import { useConsulta } from "@/lib/consulta";
 import { mensajeParaPersona } from "@/lib/errores";
@@ -22,7 +23,9 @@ import {
   type EstadoFondo,
   type FondoPorRendir,
 } from "@/lib/nominas";
-import { cargarRendiciones, crearReembolso, eliminarRendicion, type Rendicion } from "@/lib/rendiciones";
+import { cargarCategorias } from "@/lib/categorias";
+import { cargarCatalogoOficina } from "@/lib/oficina-central";
+import { cargarRendiciones, crearReembolso, eliminarRendicion, rendicionEnCurso, type Rendicion } from "@/lib/rendiciones";
 
 /**
  * Pagos → Cajas chicas y rendiciones (0137, 0159), por persona.
@@ -32,13 +35,22 @@ import { cargarRendiciones, crearReembolso, eliminarRendicion, type Rendicion } 
  *   costo (un contrato u Oficina Central), en el mes de su fecha.
  * - REEMBOLSO: lo que se le paga cuando rindió más de lo que tenía, o pagó de
  *   su bolsillo. Es solo un pago y va en una nómina.
+ *
+ * Cada caja chica se despliega con todos sus documentos rendidos y su saldo; sus
+ * rendiciones no van como filas sueltas. «Rendir» sigue la que está en curso.
  */
 
-type Datos = { fondos: FondoPorRendir[]; rendiciones: Rendicion[]; contratos: ContratoBreve[] };
+type Datos = { fondos: FondoPorRendir[]; rendiciones: Rendicion[]; contratos: ContratoBreve[]; categorias: Map<string, string> };
 
 async function cargar(): Promise<Datos> {
-  const [fondos, rendiciones, contratos] = await Promise.all([cargarFondos(), cargarRendiciones(), cargarContratosBreve({ conOficina: true })]);
-  return { fondos, rendiciones, contratos };
+  const [fondos, rendiciones, contratos, deContratos, oficina] = await Promise.all([
+    cargarFondos(), cargarRendiciones(), cargarContratosBreve({ conOficina: true }), cargarCategorias(), cargarCatalogoOficina(),
+  ]);
+  const categorias = new Map<string, string>([
+    ...deContratos.map((c) => [c.id, c.nombre] as const),
+    ...oficina.categorias.map((c) => [c.id, c.titulo] as const),
+  ]);
+  return { fondos, rendiciones, contratos, categorias };
 }
 
 const estados: Record<EstadoFondo, { titulo: string; tono: Tono }> = {
@@ -49,7 +61,7 @@ const estados: Record<EstadoFondo, { titulo: string; tono: Tono }> = {
   cerrado: { titulo: "Cerrado", tono: "neutro" },
 };
 
-type Rindiendo = { rendicion: Rendicion | null; inicial?: { personaRut: string; personaNombre: string; fondoId?: string | null } };
+type Rindiendo = { rendicion: Rendicion | null; seguir?: boolean; inicial?: { personaRut: string; personaNombre: string; fondoId?: string | null } };
 
 export function VistaFondos() {
   const { estado, recargar } = useConsulta<Datos>(cargar);
@@ -58,6 +70,13 @@ export function VistaFondos() {
   /* «Reponer»: el formulario de siempre, prellenado con el fondo que se agota (0152). */
   const [reponiendo, setReponiendo] = useState<FondoPorRendir | null>(null);
   const [rindiendo, setRindiendo] = useState<Rindiendo | null>(null);
+  /* Las cajas chicas desplegadas. Vive acá para que sigan abiertas al recargar los datos. */
+  const [abiertas, setAbiertas] = useState<ReadonlySet<string>>(new Set());
+  const alternar = (id: string) => setAbiertas((s) => {
+    const n = new Set(s);
+    if (!n.delete(id)) n.add(id);
+    return n;
+  });
 
   return (
     <>
@@ -74,15 +93,22 @@ export function VistaFondos() {
       <Contenido consulta={estado}>
         {(datos) => (
           <>
-            <Lista datos={datos} recargar={recargar} alReponer={setReponiendo} alRendir={setRindiendo} />
+            <Lista datos={datos} recargar={recargar} alReponer={setReponiendo} alRendir={setRindiendo} abiertas={abiertas} alAlternar={alternar} />
             {(creando || reponiendo) && (
               <FormularioFondo contratos={datos.contratos.filter((c) => !esOficina(c.id))} fondos={datos.fondos} repone={reponiendo}
                 alCerrar={() => { setCreando(false); setReponiendo(null); }}
                 alGuardado={() => { setCreando(false); setReponiendo(null); recargar(); }} />
             )}
             {rindiendo && (
-              <FormularioRendicion rendicion={rindiendo.rendicion} inicial={rindiendo.inicial}
-                alCerrar={() => setRindiendo(null)} alGuardado={() => { setRindiendo(null); recargar(); }} />
+              <FormularioRendicion rendicion={rindiendo.rendicion} seguir={rindiendo.seguir} inicial={rindiendo.inicial}
+                alCerrar={() => setRindiendo(null)}
+                alGuardado={() => {
+                  // Al volver, la caja chica queda desplegada con lo recién ingresado.
+                  const caja = rindiendo.rendicion?.fondoId ?? rindiendo.inicial?.fondoId;
+                  if (caja) setAbiertas((s) => new Set(s).add(caja));
+                  setRindiendo(null);
+                  recargar();
+                }} />
             )}
           </>
         )}
@@ -128,16 +154,21 @@ function agrupar(datos: Datos): Persona[] {
   return [...m.values()].sort((a, b) => b.ultimo.localeCompare(a.ultimo) || a.nombre.localeCompare(b.nombre, "es"));
 }
 
-function Lista({ datos, recargar, alReponer, alRendir }: {
+function Lista({ datos, recargar, alReponer, alRendir, abiertas, alAlternar }: {
   datos: Datos;
   recargar: () => void;
   alReponer: (f: FondoPorRendir) => void;
   alRendir: (r: Rindiendo) => void;
+  abiertas: ReadonlySet<string>;
+  alAlternar: (id: string) => void;
 }) {
   const puedeProgramar = usePuede("pagos.programar");
   const puedeMarcar = usePuede("pagos.marcar");
   const [cerrando, setCerrando] = useState<FondoPorRendir | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [eliminando, setEliminando] = useState<Rendicion | null>(null);
+  const [borrando, setBorrando] = useState(false);
+  const [errorBorrado, setErrorBorrado] = useState<string | null>(null);
   const contrato = (id: string) => {
     if (esOficina(id)) return "Oficina Central";
     const c = datos.contratos.find((x) => x.id === id);
@@ -164,6 +195,7 @@ function Lista({ datos, recargar, alReponer, alRendir }: {
 
   const agotandose = datos.fondos.filter((f) => f.porAgotarse);
   const personas = agrupar(datos);
+  const cajas = new Set(datos.fondos.filter((f) => f.tipo === "caja_chica").map((f) => f.id));
 
   /* Reembolsar lo que una caja chica rindió de más: va enlazado a su última rendición. */
   function reembolsarCaja(f: FondoPorRendir) {
@@ -179,6 +211,22 @@ function Lista({ datos, recargar, alReponer, alRendir }: {
     for (const f of pendientes) await eliminarFondo(f.id);
     await eliminarRendicion(r.id);
   }
+
+  async function confirmarBorrado() {
+    if (!eliminando) return;
+    setErrorBorrado(null);
+    setBorrando(true);
+    try {
+      await borrarRendicion(eliminando);
+      setEliminando(null);
+      recargar();
+    } catch (e) {
+      setErrorBorrado(mensajeParaPersona(e, "eliminar rendición"));
+    } finally {
+      setBorrando(false);
+    }
+  }
+  const pedirBorrado = (r: Rendicion) => { setErrorBorrado(null); setEliminando(r); };
 
   return (
     <>
@@ -216,10 +264,17 @@ function Lista({ datos, recargar, alReponer, alRendir }: {
 
             <ul className="divide-y divide-mist">
               {p.fondos.map((f) => (
-                <li key={f.id} className="flex flex-wrap items-center gap-4 px-5 py-3.5">
+                <li key={f.id}>
+                <div className="flex flex-wrap items-center gap-4 px-5 py-3.5">
                   <div className="min-w-0 flex-1">
                     <p className="font-semibold text-ink">
-                      {f.tipo === "reembolso" ? "Reembolso" : f.concepto}
+                      {f.tipo === "reembolso" ? "Reembolso" : f.entregadoEn ? (
+                        <button type="button" onClick={() => alAlternar(f.id)} aria-expanded={abiertas.has(f.id)}
+                          className="inline-flex items-center gap-1.5 text-left hover:underline underline-offset-2">
+                          <span aria-hidden className={`text-lg leading-none text-ink-soft transition-transform ${abiertas.has(f.id) ? "rotate-90" : ""}`}>›</span>
+                          {f.concepto}
+                        </button>
+                      ) : f.concepto}
                       <span className="ml-2 text-xs font-normal text-ink-soft">{f.id}</span>
                     </p>
                     <p className="text-xs text-ink-soft">
@@ -266,16 +321,29 @@ function Lista({ datos, recargar, alReponer, alRendir }: {
                         )}
                         {f.porAgotarse && <Boton tamano="chico" onClick={() => alReponer(f)}>Reponer</Boton>}
                         <Boton tamano="chico" variante={f.porAgotarse || f.saldo < 0 ? "secundario" : "primario"}
-                          onClick={() => alRendir({ rendicion: null, inicial: { personaRut: f.personaRut, personaNombre: f.personaNombre, fondoId: f.id } })}>
+                          onClick={() => alRendir({ rendicion: rendicionEnCurso(datos.rendiciones, f.id), seguir: true, inicial: { personaRut: f.personaRut, personaNombre: f.personaNombre, fondoId: f.id } })}>
                           Rendir
                         </Boton>
                         <Boton tamano="chico" variante="secundario" onClick={() => setCerrando(f)}>Cerrar</Boton>
                       </>
                     )}
+                    {f.tipo === "caja_chica" && f.entregadoEn && (
+                      <Boton tamano="chico" variante="secundario" onClick={() => alAlternar(f.id)} aria-expanded={abiertas.has(f.id)}>
+                        {abiertas.has(f.id) ? "Ocultar detalle" : "Ver detalle"}
+                      </Boton>
+                    )}
                   </div>
+                </div>
+                {f.tipo === "caja_chica" && abiertas.has(f.id) && (
+                  <DetalleCajaChica fondo={f} rendiciones={datos.rendiciones.filter((r) => r.fondoId === f.id)}
+                    entregadasDesde={datos.fondos.filter((h) => h.desdeFondo === f.id)}
+                    nombreCentro={contrato} categorias={datos.categorias} puedeEditar={puedeProgramar}
+                    alAbrir={(r) => alRendir({ rendicion: r })} alEliminar={pedirBorrado} />
+                )}
                 </li>
               ))}
-              {p.rendiciones.map((r) => (
+              {/* Las de una caja chica van en su detalle; acá, solo lo que pagó de su bolsillo. */}
+              {p.rendiciones.filter((r) => !r.fondoId || !cajas.has(r.fondoId)).map((r) => (
                 <li key={r.id} className="flex flex-wrap items-center gap-4 bg-mist/20 px-5 py-3.5">
                   <div className="min-w-0 flex-1">
                     <p className="font-semibold text-ink">
@@ -305,7 +373,7 @@ function Lista({ datos, recargar, alReponer, alRendir }: {
                     )}
                     <Boton tamano="chico" variante="secundario" onClick={() => alRendir({ rendicion: r })}>{puedeProgramar ? "Abrir" : "Ver"}</Boton>
                     {puedeProgramar && r.reembolsoEntregado === 0 && (
-                      <Boton tamano="chico" variante="secundario" onClick={() => void hacer(() => borrarRendicion(r))}>Eliminar</Boton>
+                      <Boton tamano="chico" variante="secundario" onClick={() => pedirBorrado(r)}>Eliminar</Boton>
                     )}
                   </div>
                 </li>
@@ -314,6 +382,11 @@ function Lista({ datos, recargar, alReponer, alRendir }: {
           </section>
         ))}
       </div>
+      <Confirmacion abierto={!!eliminando} titulo={`Eliminar la rendición ${eliminando?.id ?? ""}`}
+        detalle={eliminando
+          ? `Se borran sus ${eliminando.documentos.length} documentos por ${formatearPesos(eliminando.total)} y los gastos que dejaron en cada centro de costo. Para quitar solo uno, ábrela y usa la × de su fila.`
+          : ""}
+        error={errorBorrado} procesando={borrando} alCancelar={() => setEliminando(null)} alConfirmar={() => void confirmarBorrado()} />
       {cerrando && (
         <DialogoCerrar fondo={cerrando} alCerrar={() => setCerrando(null)}
           alConfirmar={(nota) => hacer(() => cerrarFondo(cerrando.id, enChile().hoy, nota)).then(() => setCerrando(null))} />
