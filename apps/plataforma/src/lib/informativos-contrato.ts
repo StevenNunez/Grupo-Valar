@@ -9,8 +9,9 @@ import { supabase } from "./supabase";
  *
  *   porCobrar          estados de pago presentados, aprobados o facturados que aún no se pagan (neto)
  *   porPagar           facturas y servicios de proveedores sin pagar, con IVA, menos las cuotas ya transferidas
- *   activos            valor neto de los activos del contrato: la suma de sus activos con valor
- *                      cargado o, mientras no lo tengan, el valor de referencia anotado en el contrato
+ *   activos            valor de compra (neto) de los activos propios comprados para el contrato. Sale de
+ *                      `activos_vista`, la misma fuente que la pantalla Activos, para que las dos cuadren.
+ *                      Si el contrato tiene un valor de referencia anotado (Salar de Atacama), manda ese
  */
 
 export type InformativosContrato = {
@@ -19,11 +20,18 @@ export type InformativosContrato = {
   activos: number;
   /** De dónde sale `activos`: el detalle de cada activo o el valor anotado en el contrato. */
   activosFuente: "detalle" | "referencia" | null;
+  /** La parte de `activos` que es un valor total anotado en el contrato, sin detalle. */
+  activosAnotados: number;
+  /** Cuántos activos propios tiene y cuántos de ellos todavía no tienen valor (no suman). */
+  activosCantidad: number;
+  activosSinValor: number;
+  /** No se pudieron leer: la tarjeta lo dice, en vez de mostrar un $0 que parece un dato. */
+  activosSinLeer: boolean;
   /** Lo que se debe, por proveedor, de mayor a menor. */
   deudaPorProveedor: { proveedor: string; monto: number }[];
 };
 
-const vacio = (): InformativosContrato => ({ porCobrar: 0, porPagar: 0, activos: 0, activosFuente: null, deudaPorProveedor: [] });
+const vacio = (): InformativosContrato => ({ porCobrar: 0, porPagar: 0, activos: 0, activosFuente: null, activosAnotados: 0, activosCantidad: 0, activosSinValor: 0, activosSinLeer: false, deudaPorProveedor: [] });
 
 export async function cargarInformativos(): Promise<Record<string, InformativosContrato>> {
   /* Completas, por tandas: con más de 1000 facturas pendientes o cuotas pagadas,
@@ -41,7 +49,9 @@ export async function cargarInformativos(): Promise<Record<string, InformativosC
     todasLasFilas((d, h) => supabase.from("pagos_factura").select("id, compra_id, monto").not("fecha_pago", "is", null).order("id").range(d, h)),
     todasLasFilas((d, h) => supabase.from("contratos").select("id, valor_activos_referencia").order("id").range(d, h)),
     todasLasFilas((d, h) =>
-      supabase.from("activos_valar").select("id, contrato_origen_id, valor").not("contrato_origen_id", "is", null).order("id").range(d, h),
+      /* La vista y no la tabla `activos_valar`: lo comprado toma su valor de la compra, y la tabla
+         solo guarda el que alguien escribió a mano. `suma_patrimonio` = propio, ni de baja ni extraviado. */
+      supabase.from("activos_vista").select("clave, origen, valor").eq("suma_patrimonio", true).not("origen", "is", null).order("clave").range(d, h),
     ),
   ]);
   /* Los datos de EDP y de compras son la base: si fallan, se avisa. El resto es un extra
@@ -81,18 +91,20 @@ export async function cargarInformativos(): Promise<Record<string, InformativosC
     deber(s.contrato_id as string, (s.contratista as string | null) ?? "Sin proveedor", Number(s.total ?? 0));
   }
 
-  /* Activos: primero el detalle; si no hay valores cargados, el valor anotado en el contrato. */
-  const deDetalle = new Map<string, number>();
+  /* Activos: el detalle, salvo que el contrato tenga un valor total anotado. */
   for (const a of activos.error ? [] : activos.data ?? []) {
-    const id = a.contrato_origen_id as string;
-    deDetalle.set(id, (deDetalle.get(id) ?? 0) + Number(a.valor ?? 0));
+    const f = de(a.origen as string);
+    const valor = Number(a.valor ?? 0);
+    f.activosCantidad += 1;
+    if (valor > 0) f.activos += valor;
+    else f.activosSinValor += 1;
+    f.activosFuente = "detalle";
   }
   for (const c of contratos.error ? [] : contratos.data ?? []) {
-    const id = c.id as string;
-    const detalle = deDetalle.get(id) ?? 0;
+    const f = de(c.id as string);
     const referencia = Number(c.valor_activos_referencia ?? 0);
-    if (detalle > 0) Object.assign(de(id), { activos: detalle, activosFuente: "detalle" });
-    else if (referencia > 0) Object.assign(de(id), { activos: referencia, activosFuente: "referencia" });
+    if (referencia > 0) Object.assign(f, { activos: referencia, activosFuente: "referencia", activosAnotados: referencia, activosCantidad: 0, activosSinValor: 0 });
+    else f.activosSinLeer = activos.error !== null;
   }
 
   /* Objeto plano, no Map: useConsulta lo guarda como JSON y un Map volvería vacío. */
@@ -109,6 +121,10 @@ export function sumarInformativos(mapa: Record<string, InformativosContrato>, id
     total.porCobrar += f.porCobrar;
     total.porPagar += f.porPagar;
     total.activos += f.activos;
+    total.activosAnotados += f.activosAnotados;
+    total.activosCantidad += f.activosCantidad;
+    total.activosSinValor += f.activosSinValor;
+    total.activosSinLeer ||= f.activosSinLeer;
     for (const d of f.deudaPorProveedor) {
       const previo = total.deudaPorProveedor.find((x) => x.proveedor === d.proveedor);
       if (previo) previo.monto += d.monto;
