@@ -6,6 +6,8 @@ import { Chip } from "./ui/Chip";
 import { DialogoAdjuntos } from "./ui/Adjuntos";
 import { Ancho, CampoDinero, CampoFecha, CampoTexto, Campos, Confirmacion, Dialogo, Pie, ResumenIva, ivaDe, useFormulario } from "./ui/Formulario";
 import { ConfirmarSegunFactura } from "./ConfirmarSegunFactura";
+import { AvisoPagoPorRevisar } from "./PagosPorRevisar";
+import { cargarPagosPorRevisar } from "@/lib/pagos-por-revisar";
 import { anularRecepcionConPagnol, anunciarOrdenAPagnol, estadoDeOrdenEnPagnol, informarRecepcionAPagnol, listarPanolesDePagnol, type AnuncioDeOrden } from "@/lib/pagnol/navegador";
 import { PanelPagnolDeOrden } from "./PanelPagnolDeOrden";
 import type { PanolPagnol } from "@/lib/pagnol/tipos";
@@ -247,6 +249,8 @@ function Resumen({ orden, ciclo, alModo, alCorregir, alAdjuntos, puedeRecibir, r
   const [trabajando, setTrabajando] = useState<string | null>(null);
   const [anulando, setAnulando] = useState<string | null>(null);
   const [errorAnular, setErrorAnular] = useState<string | null>(null);
+  /* Pagada de más o sin factura (0169): lo mismo que Pagos › Por revisar, de esta orden. */
+  const porRevisar = useConsulta(() => cargarPagosPorRevisar(orden.id));
   const deLaOrdenEnPagnol = new Set(ciclo.lineas.filter((l) => l.pagnolMaterialId).map((l) => l.id));
 
   async function reintentar(id: string) {
@@ -313,6 +317,9 @@ function Resumen({ orden, ciclo, alModo, alCorregir, alAdjuntos, puedeRecibir, r
 
         <div className="mt-4 flex flex-col gap-2">
           {avisoPagnol && <Aviso tono={avisoPagnol.tono}>{avisoPagnol.texto}</Aviso>}
+          {porRevisar.estado.estado === "listo" && porRevisar.estado.datos.map((c) => (
+            <AvisoPagoPorRevisar key={c.clave} caso={c} alCambiar={() => { porRevisar.recargar(); alCambio(); }} />
+          ))}
           {sinRecibir > 0 && (
             <Aviso tono={orden.solicitarNc ? "critico" : "aviso"}>
               {formatearPesos(Math.round(sinRecibir))} facturados que no han llegado. La factura queda retenida hasta que llegue o

@@ -3,7 +3,7 @@
 import { mensajeParaPersona } from "@/lib/errores";
 
 import { useFiltro } from "@/lib/vista-guardada";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useAvisoParecidos } from "../ui/AvisoParecidos";
 import { Chip, type Tono } from "../ui/Chip";
@@ -26,6 +26,8 @@ import { FacturasSii } from "../FacturasSii";
 import { PagosDeFactura } from "../PagosDeFactura";
 import { ParametrosDePago } from "../ParametrosDePago";
 import { PagosMensuales } from "../PagosMensuales";
+import { PagosPorRevisar } from "../PagosPorRevisar";
+import { cargarPagosPorRevisar, type PagoPorRevisar } from "@/lib/pagos-por-revisar";
 import { useConsulta } from "@/lib/consulta";
 import { formatearFecha, formatearMonto, formatearPesos } from "@/lib/formato";
 import { formatearRut } from "@/lib/abastecimiento";
@@ -81,20 +83,23 @@ type Datos = {
   cuentas: CuentaPorPagar[];
   proveedores: ProveedorPorPagar[];
   parametros: ParametrosPago;
+  /** Pagado de más o sin factura (0169), también los ya resueltos. */
+  porRevisar: PagoPorRevisar[];
 };
 
 async function cargar(): Promise<Datos> {
-  const [cuentas, proveedores, parametros] = await Promise.all([
+  const [cuentas, proveedores, parametros, porRevisar] = await Promise.all([
     cargarCuentasPorPagar(),
     cargarFlujoDePagos(),
     cargarParametrosPago(),
+    cargarPagosPorRevisar(),
   ]);
-  return { cuentas, proveedores, parametros };
+  return { cuentas, proveedores, parametros, porRevisar };
 }
 
-type Pestana = "vencimiento" | "proveedor" | "semana" | "sii";
+type Pestana = "vencimiento" | "proveedor" | "semana" | "sii" | "revisar";
 
-const pestanas: { id: Pestana; titulo: string }[] = [
+const pestanasFijas: { id: Pestana; titulo: string }[] = [
   { id: "vencimiento", titulo: "Por vencimiento" },
   { id: "proveedor", titulo: "Por proveedor" },
   { id: "semana", titulo: "Cuadro de la semana" },
@@ -145,6 +150,23 @@ export function VistaPagos() {
 function Tablero({ datos, recargar }: { datos: Datos; recargar: () => void }) {
   const [pestana, setPestana] = useFiltro<Pestana>("pagos:pestana", "vencimiento");
   const [facturando, setFacturando] = useState<CuentaPorPagar | null>(null);
+  /* La orden abierta desde «Por revisar». */
+  const [viendoOrden, setViendoOrden] = useState<{ id: string; modo: "ver" | "facturar" } | null>(null);
+  const sinResolver = datos.porRevisar.filter((c) => !c.resuelto);
+  const deMas = sinResolver.filter((c) => c.tipo === "de_mas");
+  const sinFactura = sinResolver.filter((c) => c.tipo === "sin_factura");
+  const pestanas: { id: Pestana; titulo: string }[] = [
+    ...pestanasFijas,
+    { id: "revisar", titulo: sinResolver.length > 0 ? `Por revisar (${sinResolver.length})` : "Por revisar" },
+  ];
+  /* El correo de alerta llega con ?vista=revisar. */
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("vista") !== "revisar") return;
+    setPestana("revisar");
+    url.searchParams.delete("vista");
+    window.history.replaceState(null, "", url);
+  }, [setPestana]);
   const emiteOrdenes = usePuede("ordenes.emitir");
   const cargaGestion = usePuede("gestion.editar");
   const puedeCargarSii = emiteOrdenes || cargaGestion;
@@ -172,7 +194,7 @@ function Tablero({ datos, recargar }: { datos: Datos; recargar: () => void }) {
       c.estadoDocumento !== "anulado",
   );
 
-  if (datos.cuentas.length === 0) {
+  if (datos.cuentas.length === 0 && datos.porRevisar.length === 0) {
     return (
       <div className="rounded-2xl border border-dashed border-mist-deep bg-white p-10 text-center">
         <p className="font-display text-lg font-semibold text-ink">
@@ -206,7 +228,7 @@ function Tablero({ datos, recargar }: { datos: Datos; recargar: () => void }) {
             etiqueta: "Bloqueado sin factura",
             valor: formatearMonto(bloqueado),
             nota: sinFacturaVencidas > 0
-              ? `${sinFacturaVencidas} orden${sinFacturaVencidas === 1 ? "" : "es"} vencida${sinFacturaVencidas === 1 ? "" : "s"} sin factura: pide la factura o págala sin factura en la nómina`
+              ? `${sinFacturaVencidas} ${sinFacturaVencidas === 1 ? "orden" : "órdenes"} vencida${sinFacturaVencidas === 1 ? "" : "s"} sin factura: pide la factura o págala sin factura en la nómina`
               : "Comprometido, todavía no pagable",
             acento: sinFacturaVencidas > 0 ? "critico" : bloqueado > 0 ? "aviso" : undefined,
           },
@@ -220,9 +242,35 @@ function Tablero({ datos, recargar }: { datos: Datos; recargar: () => void }) {
         ]}
       />
 
+      {sinResolver.length > 0 && pestana !== "revisar" && (
+        <button type="button" onClick={() => setPestana("revisar")}
+          className={`mb-6 flex w-full flex-wrap items-center justify-between gap-2 rounded-2xl px-5 py-3.5 text-left text-sm font-medium hover:brightness-95 ${deMas.length > 0 ? "bg-peligro-suave text-peligro" : "bg-alerta-suave text-alerta"}`}>
+          <span>
+            {[
+              deMas.length > 0 && `${deMas.length} ${deMas.length === 1 ? "pago" : "pagos"} de más por ${formatearPesos(deMas.reduce((t, c) => t + c.monto, 0))}`,
+              sinFactura.length > 0 && `${sinFactura.length} ${sinFactura.length === 1 ? "orden pagada" : "órdenes pagadas"} sin factura por ${formatearPesos(sinFactura.reduce((t, c) => t + c.monto, 0))}`,
+            ].filter(Boolean).join(" · ")}
+          </span>
+          <span className="font-semibold">Revisar →</span>
+        </button>
+      )}
+
+      {pestana === "revisar" && (
+        <PagosPorRevisar
+          casos={datos.porRevisar}
+          filtros={<Filtro etiqueta="Vista" opciones={pestanas} valor={pestana} alCambiar={setPestana} />}
+          alVerOrden={(id, modo) => setViendoOrden({ id, modo })}
+          alCambiar={recargar}
+        />
+      )}
+      {viendoOrden && (
+        <FacturaDeOrden ordenId={viendoOrden.id} modo={viendoOrden.modo} alCerrar={() => setViendoOrden(null)} alCambiar={recargar} />
+      )}
+
       {pestana === "vencimiento" && (
         <PorVencimiento
           datos={datos}
+          pestanas={pestanas}
           semana={semana}
           fechas={fechas}
           alCambiarSemana={setSemana}
@@ -349,6 +397,7 @@ const filtrosEstado: { id: FiltroEstado; titulo: string }[] = [
 
 function PorVencimiento({
   datos,
+  pestanas,
   semana,
   fechas,
   alCambiarSemana,
@@ -358,6 +407,7 @@ function PorVencimiento({
   recargar,
 }: {
   datos: Datos;
+  pestanas: { id: Pestana; titulo: string }[];
   semana: string;
   fechas: string[];
   alCambiarSemana: (v: string) => void;
@@ -1155,15 +1205,15 @@ function sumarDias(iso: string, dias: number) {
  * parte, y la orden puede tener varias. Se abre el ciclo de la orden directo en
  * "Agregar factura", el mismo que se usa desde Compras y desde Órdenes.
  */
-function FacturaDeOrden({ ordenId, alCerrar, alCambiar }: { ordenId: string; alCerrar: () => void; alCambiar: () => void }) {
+function FacturaDeOrden({ ordenId, modo = "facturar", alCerrar, alCambiar }: { ordenId: string; modo?: "ver" | "facturar"; alCerrar: () => void; alCambiar: () => void }) {
   const { estado } = useConsulta(() => cargarOrden(ordenId));
   if (estado.estado === "error") {
     return (
-      <Dialogo titulo="Registrar factura" abierto alCerrar={alCerrar}>
+      <Dialogo titulo={modo === "ver" ? "Orden de compra" : "Registrar factura"} abierto alCerrar={alCerrar}>
         <p className="px-6 py-10 text-center text-sm text-peligro">{estado.mensaje}</p>
       </Dialogo>
     );
   }
   if (estado.estado !== "listo") return null;
-  return <CicloOrden orden={estado.datos} modoInicial="facturar" alCerrar={alCerrar} alCambiar={alCambiar} />;
+  return <CicloOrden orden={estado.datos} modoInicial={modo} alCerrar={alCerrar} alCambiar={alCambiar} />;
 }

@@ -149,7 +149,7 @@ export function cuerpoAlerta(
   urlBase: string,
 ) {
   const enlace = `${urlBase.replace(/\/$/, "")}${v.url}`;
-  const etiqueta = { caja_chica: "Caja chica", oc_estimada: "OC por liquidar", arriendo: "Arriendo", oc_vencida: "OC vencidas sin factura" }[v.tipo] ?? "Alerta";
+  const etiqueta = { caja_chica: "Caja chica", oc_estimada: "OC por liquidar", arriendo: "Arriendo", oc_vencida: "OC vencidas sin factura", pago_revisar: "Pagos por revisar" }[v.tipo] ?? "Alerta";
   const aviso = c.recordatorio
     ? `Este es el aviso n.º ${c.numero}: el caso sigue sin resolverse. Te volveremos a escribir cada ${DIAS_ENTRE_RECORDATORIOS} días hasta que cambie.`
     : `Te volveremos a avisar cada ${DIAS_ENTRE_RECORDATORIOS} días mientras siga igual. Al resolverlo, dejamos de escribir.`;
