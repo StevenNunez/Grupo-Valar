@@ -74,3 +74,7 @@ scripts/
 
 # Documentación interna (contrato con Pagnol, etc.): no va al repo
 docs/
+
+# Migraciones de la base: se aplican desde Supabase y no hacen falta para
+# compilar ni desplegar. Viven en local, con respaldo fuera del repo.
+supabase/migraciones/

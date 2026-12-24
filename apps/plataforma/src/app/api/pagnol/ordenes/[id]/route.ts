@@ -14,7 +14,8 @@ import { anuncioDeOrden, anunciarOrden, cancelarOrdenEnPagnol, modoDeRecepcion }
 
 type Contexto = { params: Promise<{ id: string }> };
 
-const IDORDEN = /^[\w.\-]{1,80}$/;
+/* Con espacios: el id lleva el código del contrato («OCP-FC 001-001278»). */
+const IDORDEN = /^[\w. \-]{1,80}$/;
 
 const falla = (e: unknown, estado = 500) =>
   Response.json({ ok: false, error: e instanceof Error ? e.message : String(e) }, { status: estado });

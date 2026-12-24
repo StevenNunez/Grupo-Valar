@@ -16,8 +16,9 @@ import { deshacerCompraEnPagnol, estadoDeCompra, informarCompra, type LineaPorIn
 type Contexto = { params: Promise<{ id: string }> };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/* Los ids de compra son texto ("C-MISC-2026-08-01"); los de Oficina Central, uuid. */
-const IDCOMPRA = /^[\w.\-]{1,80}$/;
+/* Los ids de compra son texto y llevan el código del contrato, que puede tener
+   espacios ("CO-FC 001-2026-12-1"); los de Oficina Central, uuid. */
+const IDCOMPRA = /^[\w. \-]{1,80}$/;
 
 const falla = (e: unknown, estado = 500) =>
   Response.json({ ok: false, error: e instanceof Error ? e.message : String(e) }, { status: estado });
