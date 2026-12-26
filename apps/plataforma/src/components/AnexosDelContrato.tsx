@@ -14,8 +14,10 @@ import {
   Pie,
   useFormulario,
 } from "./ui/Formulario";
+import { SeccionRespaldos, useRespaldos } from "./ui/Respaldos";
 import { useConsulta } from "@/lib/consulta";
 import {
+  anexoRaiz,
   anexosEnArbol,
   cargarAnexos,
   etiquetaAnexo,
@@ -122,9 +124,10 @@ function Lista({
   // Ver los anexos es de quien ve contratos; crearlos y corregirlos, de quien los administra.
   const puedeEditar = usePuede("contratos.editar");
   const vigentes = anexos.filter((a) => a.estado === "vigente");
-  /* Un anexo es un contrato nuevo: su monto no mueve el del contrato. Solo un
-     adicional se le suma. */
-  const montoVigente = vigentes.filter((a) => a.sumaAlContrato).reduce((t, a) => t + a.monto, 0);
+  /* Un anexo es un contrato nuevo: su monto no mueve el del contrato, y tampoco
+     los adicionales de ese anexo. Solo suma lo que cuelga del contrato mismo. */
+  const sumanAlContrato = vigentes.filter((a) => anexos.find((x) => x.id === anexoRaiz(anexos, a.id))?.sumaAlContrato);
+  const montoVigente = sumanAlContrato.reduce((t, a) => t + a.monto, 0);
   const diasVigentes = vigentes.reduce((t, a) => t + a.diasPlazo, 0);
 
   return (
@@ -189,7 +192,7 @@ function Lista({
               >
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-ink">
-                    {nivel > 0 ? "↳ Adenda " : ""}N° {a.numero} · {a.nombre ? `${a.nombre} · ` : ""}{nombreTipoAnexo[a.tipo]}
+                    {nivel > 0 ? "↳ " : ""}N° {a.numero} · {a.nombre ? `${a.nombre} · ` : ""}{nombreTipoAnexo[a.tipo]}
                     {a.documento ? ` · ${a.documento}` : ""}
                   </p>
                   <p className="mt-0.5 text-sm text-ink-soft">{a.descripcion}</p>
@@ -205,15 +208,15 @@ function Lista({
                   {a.monto !== 0 && (
                     <p
                       className={`text-sm font-semibold tabular-nums ${
-                        a.monto < 0 && a.sumaAlContrato ? "text-peligro" : "text-ink"
+                        a.monto < 0 ? "text-peligro" : "text-ink"
                       }`}
                     >
-                      {a.sumaAlContrato ? (a.monto > 0 ? "+" : "−") : ""}
+                      {a.sumaAlContrato || nivel > 0 ? (a.monto > 0 ? "+" : "−") : ""}
                       {formatearPesos(Math.abs(a.monto))}
                     </p>
                   )}
                   <span className="mt-1 flex justify-end gap-1.5">
-                    <Chip tono={a.sumaAlContrato ? "aviso" : "info"}>{a.sumaAlContrato ? "Adicional" : "Contrato nuevo"}</Chip>
+                    <Chip tono={a.sumaAlContrato || nivel > 0 ? "aviso" : "info"}>{a.sumaAlContrato || nivel > 0 ? "Adicional" : "Anexo"}</Chip>
                   </span>
                   <span className="mt-1 inline-block">
                     {(() => {
@@ -229,8 +232,8 @@ function Lista({
       )}
 
       <p className="mt-5 text-xs leading-relaxed text-ink-soft">
-        Un <strong className="text-ink-soft">anexo</strong> es un contrato nuevo y no mueve el valor del
-        contrato; un <strong className="text-ink-soft">adicional</strong> sí se le suma. Solo los
+        Un <strong className="text-ink-soft">anexo</strong> es un contrato más, con su propia venta; un{" "}
+        <strong className="text-ink-soft">adicional</strong> se suma a la venta del contrato o del anexo que modifica. Solo los
         <strong className="text-ink-soft"> vigentes</strong> cuentan. Los que quedan en negociación o anulados se conservan igual: saber qué
         se pidió y no prosperó también sirve.
       </p>
@@ -284,8 +287,6 @@ type Borrador = {
   inicio: string;
   /** "anexo" = contrato nuevo; "adicional" = suma al valor del contrato (0089). */
   efecto: "anexo" | "adicional";
-  /** "estados" = venta por estados de pago; "valor" = el valor del contrato (por avance). */
-  venta: "estados" | "valor";
   /** "" = anexo directo del contrato. */
   padre: string;
   condiciones: Condiciones;
@@ -296,18 +297,22 @@ export function FormularioAnexo({
   anexo,
   existentes,
   padreInicial = "",
+  adicional = false,
   alCerrar,
   alGuardado,
 }: {
   contrato: Contrato;
   anexo: Anexo | null;
   existentes: Anexo[];
-  /** Al agregar una adenda desde su anexo. */
+  /** El anexo al que se le agrega un adicional. */
   padreInicial?: string;
+  /** Abre como adicional: suma a la venta vigente. */
+  adicional?: boolean;
   alCerrar: () => void;
   alGuardado: () => void;
 }) {
   const editando = anexo !== null;
+  const respaldos = useRespaldos("anexos", anexo?.id ?? null);
 
   const f = useFormulario<Borrador>(
     anexo
@@ -326,7 +331,6 @@ export function FormularioAnexo({
           observaciones: anexo.observaciones ?? "",
           inicio: anexo.inicio ?? "",
           efecto: anexo.sumaAlContrato ? "adicional" : "anexo",
-          venta: anexo.ventaPorValor ? "valor" : "estados",
           padre: anexo.padreId ?? "",
           condiciones: condicionesDe(anexo.condiciones, contrato.forma),
         }
@@ -343,8 +347,7 @@ export function FormularioAnexo({
           estado: "vigente",
           observaciones: "",
           inicio: "",
-          efecto: "anexo",
-          venta: "estados",
+          efecto: adicional || padreInicial ? "adicional" : "anexo",
           padre: padreInicial,
           condiciones: condicionesVacias(contrato.forma),
         },
@@ -352,8 +355,11 @@ export function FormularioAnexo({
 
   const ayudaTipo = tiposAnexo.find((t) => t.id === f.datos.tipo)?.ayuda ?? "";
   const esPlazo = f.datos.tipo === "extension_plazo";
+  /* Lo que cuelga de otro anexo siempre se suma a ese anexo. */
+  const esAdicional = f.datos.padre !== "" || f.datos.efecto === "adicional";
+  const padre = existentes.find((a) => a.id === f.datos.padre);
 
-  // Puede ser adenda de cualquier otro anexo del contrato, salvo de sí mismo o de una adenda suya.
+  // Puede modificar a cualquier otro anexo del contrato, salvo a sí mismo o a uno que cuelga de él.
   const descendientes = new Set<string>();
   if (anexo) {
     for (let cambio = true; cambio; ) {
@@ -386,17 +392,18 @@ export function FormularioAnexo({
       estado: d.estado,
       observaciones: d.observaciones.trim() || null,
       inicio: d.inicio || null,
-      suma_al_contrato: d.efecto === "adicional",
-      venta_por_valor: d.venta === "valor",
+      suma_al_contrato: esAdicional,
       anexo_padre_id: d.padre || null,
       condiciones: condicionesParaGuardar(d.condiciones, contrato.forma),
     };
 
     f.enviar(
-      () =>
-        editando
-          ? actualizar("anexos", anexo.id, fila)
-          : crear("anexos", { ...fila, id: idDeAnexo(contrato.id, d.numero) }),
+      async () => {
+        if (editando) return actualizar("anexos", anexo.id, fila);
+        const id = idDeAnexo(contrato.id, d.numero);
+        await crear("anexos", { ...fila, id });
+        await respaldos.subirA(id);
+      },
       () => {
         alGuardado();
         alCerrar();
@@ -406,11 +413,13 @@ export function FormularioAnexo({
 
   return (
     <Dialogo
-      titulo={editando ? `Anexo N° ${anexo.numero}` : f.datos.padre ? "Nueva adenda" : "Nuevo anexo"}
+      titulo={editando ? `${esAdicional ? "Adicional" : "Anexo"} N° ${anexo.numero}` : esAdicional ? "Agregar adicional" : "Nuevo anexo"}
       descripcion={
         editando
-          ? "El contrato original no cambia: lo que cambia es lo que este anexo le suma o le resta."
-          : `${contrato.id} · lo que modifica el contrato original, sin editarlo.`
+          ? "El monto original no cambia: se ve por separado lo que se le suma o se le resta."
+          : esAdicional
+            ? `Se suma a la venta vigente de ${padre ? etiquetaAnexo(padre) : contrato.nombreCorto || contrato.nombre}.`
+            : `${contrato.id} · un contrato más, con su propia venta y su propio resultado.`
       }
       abierto
       alCerrar={alCerrar}
@@ -436,12 +445,12 @@ export function FormularioAnexo({
 
           {posiblesPadres.length > 0 && (
             <CampoSeleccion
-              etiqueta="Es adenda de"
+              etiqueta="Modifica a"
               opciones={[
-                { id: "", titulo: "Ninguno: anexo del contrato" },
+                { id: "", titulo: "El contrato directamente" },
                 ...posiblesPadres.map((a) => ({ id: a.id, titulo: etiquetaAnexo(a) })),
               ]}
-              ayuda="Si modifica a otro anexo y no al contrato directamente."
+              ayuda="Si es de un anexo, el monto se suma a ese anexo y no al contrato."
               {...f.campo("padre")}
             />
           )}
@@ -462,34 +471,23 @@ export function FormularioAnexo({
             />
           </Ancho>
 
-          <CampoSeleccion
-            etiqueta="Efecto en el valor del contrato"
+          {f.datos.padre === "" && <CampoSeleccion
+            etiqueta="Qué es"
             requerido
             opciones={[
-              { id: "anexo", titulo: "Anexo: contrato nuevo, no mueve el valor" },
-              { id: "adicional", titulo: "Adicional: se suma al valor del contrato" },
+              { id: "anexo", titulo: "Anexo: un contrato más, con su propia venta" },
+              { id: "adicional", titulo: "Adicional: se suma a la venta del contrato" },
             ]}
-            ayuda="Un anexo tiene su propio valor y su propio resultado. Un adicional cambia el valor inicial del contrato."
+            ayuda="Un anexo se controla aparte. Un adicional aumenta la venta vigente del contrato."
             {...f.campo("efecto")}
-          />
-
-          <CampoSeleccion
-            etiqueta="Cómo se cuenta la venta"
-            requerido
-            opciones={[
-              { id: "estados", titulo: "Por estados de pago" },
-              { id: "valor", titulo: "Por el valor del contrato (por avance)" },
-            ]}
-            ayuda="En un contrato por avance, la venta es el valor del contrato y los estados de pago son solo el cobro."
-            {...f.campo("venta")}
-          />
+          />}
 
           <CampoDinero
-            etiqueta={f.datos.tipo === "menor_obra" ? "Monto que se descuenta" : f.datos.efecto === "anexo" ? "Valor del anexo" : "Monto que se agrega"}
+            etiqueta={f.datos.tipo === "menor_obra" ? "Monto que se descuenta" : !esAdicional ? "Monto del anexo" : "Monto que se agrega"}
             ayuda={
               f.datos.tipo === "menor_obra"
                 ? "Escríbelo positivo: se guarda como resta."
-                : "Déjalo en cero si el anexo no mueve el monto."
+                : "Neto. Déjalo en cero si no cambia el monto."
             }
             {...f.campo("monto")}
           />
@@ -541,19 +539,20 @@ export function FormularioAnexo({
             />
           </Ancho>
 
-          <CondicionesContrato
+          {!esAdicional && <CondicionesContrato
             forma={contrato.forma}
             moneda={contrato.moneda}
             condiciones={f.datos.condiciones}
             alCambiar={(c) => f.cambiar("condiciones", c)}
-          />
+          />}
         </Campos>
 
         <Pie
+          extra={<SeccionRespaldos respaldos={respaldos} />}
           error={f.error}
           guardando={f.guardando}
           alCancelar={alCerrar}
-          textoGuardar={editando ? "Guardar cambios" : "Crear anexo"}
+          textoGuardar={editando ? "Guardar cambios" : esAdicional ? "Agregar adicional" : "Crear anexo"}
         />
       </form>
     </Dialogo>

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { armarZip, crc32, nombreSeguro } from "./zip";
-import { cobradoPorContrato } from "./contratos";
 import { agruparPorCategoria, type OrdenInforme } from "./informe-ordenes";
 
 describe("crc32", () => {
@@ -29,18 +28,6 @@ describe("armarZip", () => {
 describe("nombreSeguro", () => {
   it("saca lo que Windows no acepta", () => {
     expect(nombreSeguro('OC 1/2: "Ferretería"')).toBe("OC 1 2 Ferretería");
-  });
-});
-
-describe("cobradoPorContrato", () => {
-  it("usa el monto cobrado y, si quedó en 0, el neto menos retenciones", () => {
-    const m = cobradoPorContrato([
-      { contrato_id: "A", monto_neto: 1000, monto_cobrado: 900, retenciones: 100 },
-      { contrato_id: "A", monto_neto: 500, monto_cobrado: 0, retenciones: 50 },
-      { contrato_id: "B", monto_neto: 300, monto_cobrado: 0, retenciones: 0 },
-    ]);
-    expect(m.get("A")).toBe(1350);
-    expect(m.get("B")).toBe(300);
   });
 });
 

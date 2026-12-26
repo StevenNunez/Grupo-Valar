@@ -1,10 +1,10 @@
 "use client";
-import { ivaDe } from "./iva";
 
 import { anexoRaiz, cargarAnexos, etiquetaAnexo } from "./anexos";
 import type { Datos } from "./campos";
 import type { PlantillaEdp } from "./plantillas-edp";
 import { resolverPlantillaEdp, resolverSeleccionEdp } from "./plantillas-edp";
+import { actualizar } from "./crud";
 import { supabase } from "./supabase";
 
 /**
@@ -21,14 +21,42 @@ export type EstadoEP = "presentado" | "aprobado" | "facturado" | "pagado" | "rec
 
 export type TipoEdp = "ordinario" | "extraordinario";
 
-/** Cómo se muestra cada estado. "Facturado" se lee "Pendiente de pago": lo que importa es que falta el pago. */
-export const nombreEstadoEP: Record<EstadoEP, string> = {
-  presentado: "Presentado",
-  aprobado: "Aprobado",
-  facturado: "Pendiente de pago",
+/** Los estados que guarda la base. En pantalla se leen como dos: ver `situacionEp`. */
+export type SituacionEp = "pendiente" | "pagado" | "rechazado";
+
+/**
+ * En qué está un estado de pago: pagado o pendiente de pago. Los pasos antiguos
+ * (presentado, aprobado, facturado) son todos «pendiente»: lo que importa es si
+ * el mandante ya pagó, y para eso no se exige orden de compra ni factura.
+ */
+export const situacionEp = (e: { estado: EstadoEP }): SituacionEp =>
+  e.estado === "pagado" ? "pagado" : e.estado === "rechazado" ? "rechazado" : "pendiente";
+
+export const nombreSituacion: Record<SituacionEp, string> = {
+  pendiente: "Pendiente de pago",
   pagado: "Pagado",
   rechazado: "Rechazado",
 };
+
+/** Lo que el mandante ya pagó, neto. La misma regla que `cifras_mensuales` (0170). */
+export const pagadoPorMandante = (e: { estado: EstadoEP; montoNeto: number; montoCobrado: number }) =>
+  e.estado === "rechazado" ? 0 : e.estado === "pagado" ? e.montoNeto : Math.min(Math.max(e.montoCobrado, 0), Math.max(e.montoNeto, 0));
+
+/** El mandante pagó este estado de pago. */
+export const marcarEpPagado = (e: Pick<EstadoPago, "id" | "montoNeto" | "retenciones">, fecha: string) =>
+  actualizar("estados_pago", e.id, {
+    estado: "pagado",
+    fecha_pago: fecha,
+    monto_cobrado: Math.max(0, e.montoNeto - e.retenciones),
+  });
+
+/** Se marcó por error: vuelve a pendiente, al paso en que iba. */
+export const volverEpPendiente = (e: Pick<EstadoPago, "id" | "fechaAprobacion">, conFactura: boolean) =>
+  actualizar("estados_pago", e.id, {
+    estado: conFactura ? "facturado" : e.fechaAprobacion ? "aprobado" : "presentado",
+    fecha_pago: null,
+    monto_cobrado: 0,
+  });
 
 /** "EP N° 26 extraordinario": el número solo no basta, el ordinario y el extraordinario se numeran aparte. */
 export function nombreEdp(numero: number, tipo: TipoEdp) {
@@ -78,6 +106,8 @@ export type EstadoPago = {
   estado: EstadoEP;
   fechaPresentacion: string;
   fechaAprobacion: string | null;
+  /** Cuándo pagó el mandante. Los pagados antes de la 0170 no la tienen. */
+  fechaPago: string | null;
   /* Lo que este contrato pide y ningun otro. Ver `lib/campos`. */
   datos: Datos;
 };
@@ -99,6 +129,7 @@ type FilaEP = {
   estado: EstadoEP;
   fecha_presentacion: string;
   fecha_aprobacion: string | null;
+  fecha_pago: string | null;
   datos: Datos | null;
   contratos: { nombre: string; cliente: string } | null;
 };
@@ -107,7 +138,7 @@ export async function cargarEstadosPago(): Promise<EstadoPago[]> {
   const { data, error } = await supabase
     .from("estados_pago")
     .select(
-      "id, contrato_id, anexo_id, numero, periodo, tipo_edp, avance_periodo, monto_neto, monto_uf, retenciones, monto_cobrado, estado, fecha_presentacion, fecha_aprobacion, datos, contratos(nombre, cliente)",
+      "id, contrato_id, anexo_id, numero, periodo, tipo_edp, avance_periodo, monto_neto, monto_uf, retenciones, monto_cobrado, estado, fecha_presentacion, fecha_aprobacion, fecha_pago, datos, contratos(nombre, cliente)",
     )
     .order("periodo", { ascending: false })
     .order("contrato_id");
@@ -131,6 +162,7 @@ export async function cargarEstadosPago(): Promise<EstadoPago[]> {
     estado: f.estado,
     fechaPresentacion: f.fecha_presentacion,
     fechaAprobacion: f.fecha_aprobacion,
+    fechaPago: f.fecha_pago,
     datos: f.datos ?? {},
   }));
 }
@@ -262,31 +294,11 @@ export async function cargarFacturas(): Promise<Factura[]> {
   }));
 }
 
-/* ── El ciclo del ingreso: EDP → OC → Factura ─────────────────────────────── */
+/* ── El estado de pago con lo que cuelga de él ────────────────────────────── */
 
 /**
- * La cadena que sigue todo lo que se cobra.
- *
- * Sin estado de pago no hay orden de compra, y sin orden no se factura. Las
- * tres cosas existían sueltas en la base; la vista `ciclo_ingreso` las junta y
- * dice en qué etapa va cada una, que es lo que decide qué se puede hacer.
- */
-export type Etapa = "edp" | "orden" | "factura" | "cobro" | "cerrado";
-
-export const etapas: { id: Etapa; titulo: string; falta: string }[] = [
-  { id: "edp", titulo: "Estado de pago", falta: "Falta que el mandante lo apruebe." },
-  {
-    id: "orden",
-    titulo: "Orden de compra",
-    falta: "Aprobado: ya se puede cargar la orden del mandante.",
-  },
-  { id: "factura", titulo: "Factura", falta: "Hay orden: ya se puede emitir la factura." },
-  { id: "cobro", titulo: "Pendiente de pago", falta: "Facturado: falta que paguen." },
-  { id: "cerrado", titulo: "Cerrado", falta: "Cobrado y cerrado." },
-];
-
-/**
- * Un estado de pago con su orden y su factura colgando.
+ * Un estado de pago con la orden y la factura del mandante, si las tiene. Son
+ * informativas: ya no se piden para marcarlo pagado.
  *
  * Es un `EstadoPago` completo mas los eslabones: asi la ficha desplegable puede
  * abrir el mismo formulario de edicion que la pantalla vieja, sin traducir el
@@ -322,53 +334,7 @@ export type Ciclo = EstadoPago & {
   facturaFecha: string | null;
   facturaVencimiento: string | null;
   estadoCobro: EstadoCobro | null;
-
-  etapa: Etapa;
 };
-
-/**
- * La orden y la factura del ciclo, con la forma que esperan sus formularios.
- *
- * Se reconstruyen en vez de escribir dos formularios nuevos: son los mismos
- * registros, y dos formularios para la misma tabla terminan divergiendo en qué
- * validan y qué dejan pasar.
- */
-export function ordenDelCiclo(c: Ciclo): OrdenCompra | null {
-  if (!c.ordenId) return null;
-  return {
-    id: c.ordenId,
-    contratoId: c.contratoId,
-    contrato: c.contrato,
-    numero: c.ordenNumero ?? "",
-    mandante: c.ordenMandante ?? c.cliente,
-    montoAutorizado: c.montoAutorizado ?? 0,
-    // El consumo se calcula en el listado; acá no se muestra.
-    consumido: 0,
-    edps: [],
-    fechaEmision: c.ordenFecha ?? "",
-    formaPago: c.ordenFormaPago,
-    fechaCobro: c.ordenFechaCobro,
-    estado: c.ordenEstado ?? "vigente",
-  };
-}
-
-export function facturaDelCiclo(c: Ciclo): Factura | null {
-  if (!c.facturaId) return null;
-  const neto = c.facturaNeto ?? 0;
-  return {
-    id: c.facturaId,
-    contratoId: c.contratoId,
-    contrato: c.contrato,
-    cliente: c.cliente,
-    edps: [],
-    neto,
-    iva: c.facturaIva ?? (c.facturaTotal ?? neto) - neto,
-    total: c.facturaTotal ?? neto,
-    fechaEmision: c.facturaFecha ?? "",
-    vencimiento: c.facturaVencimiento,
-    estadoCobro: c.estadoCobro ?? "emitida",
-  };
-}
 
 export async function cargarCiclo(contratoId?: string): Promise<Ciclo[]> {
   const delCiclo = supabase.from("ciclo_ingreso").select("*");
@@ -420,6 +386,7 @@ export async function cargarCiclo(contratoId?: string): Promise<Ciclo[]> {
     montoCobrado: Number(f.monto_cobrado),
     fechaPresentacion: f.fecha_presentacion as string,
     fechaAprobacion: (f.fecha_aprobacion as string | null) ?? null,
+    fechaPago: (f.fecha_pago as string | null) ?? null,
     datos: (f.datos as Datos | null) ?? {},
 
     ordenId: (f.orden_id as string | null) ?? null,
@@ -439,104 +406,6 @@ export async function cargarCiclo(contratoId?: string): Promise<Ciclo[]> {
     facturaFecha: (f.factura_fecha as string | null) ?? null,
     facturaVencimiento: (f.factura_vencimiento as string | null) ?? null,
     estadoCobro: (f.estado_cobro as EstadoCobro | null) ?? null,
-
-    etapa: f.etapa as Etapa,
     };
   });
-}
-
-/**
- * La orden de compra del mandante para uno o más estados de pago.
- *
- * El mandante emite UNA orden para el ordinario y el extraordinario del mes
- * (0067), así que la OC es un documento por contrato y número: si ese número
- * ya está cargado en el contrato, se usa esa y no se vuelve a pedir nada. El
- * mandante sale del contrato y la fecha de emisión es la de hoy; lo que se
- * pide es lo que sirve para cobrar: monto, forma de pago y fecha de cobro.
- *
- * Tener la orden es prueba de que el mandante aprobó: los EDP que siguen
- * "presentado" pasan a "aprobado".
- */
-export async function cargarOrdenEnEdps(
-  edps: Pick<Ciclo, "id" | "contratoId" | "cliente" | "estado">[],
-  datos: { numero: string; montoAutorizado: number; formaPago: FormaPago; fechaCobro: string },
-) {
-  const contratoId = edps[0].contratoId;
-  const numero = datos.numero.trim();
-  const hoy = new Date().toISOString().slice(0, 10);
-
-  const { data: existente, error: fallo } = await supabase
-    .from("ordenes_compra").select("id").eq("contrato_id", contratoId).eq("numero", numero).maybeSingle();
-  if (fallo) throw new Error(fallo.message);
-
-  let id = existente?.id as string | undefined;
-  if (!id) {
-    id = `OC-${contratoId.replace(/^C-/, "")}-${numero.replace(/\s+/g, "")}`;
-    const { error } = await supabase.from("ordenes_compra").insert({
-      id,
-      contrato_id: contratoId,
-      numero,
-      mandante: edps[0].cliente,
-      monto_autorizado: datos.montoAutorizado,
-      fecha_emision: hoy,
-      forma_pago: datos.formaPago,
-      fecha_cobro: datos.fechaCobro || null,
-      estado: "vigente",
-    });
-    if (error) throw new Error(error.message);
-  }
-
-  for (const edp of edps) {
-    const { error } = await supabase.from("estados_pago").update(
-      edp.estado === "presentado"
-        ? { orden_compra_id: id, estado: "aprobado", fecha_aprobacion: hoy }
-        : { orden_compra_id: id },
-    ).eq("id", edp.id);
-    if (error) throw new Error(error.message);
-  }
-  return id;
-}
-
-/**
- * La factura de uno o más estados de pago: una factura del SII puede cobrar
- * el ordinario y el extraordinario juntos. Si el folio ya está emitido en el
- * contrato, solo se le suman estos EDP. El estado de cada EDP lo mueve la base
- * (0067): queda "Pendiente de pago" hasta que la factura se marque pagada.
- */
-export async function facturarEdps(
-  edps: Pick<Ciclo, "id" | "contratoId">[],
-  datos: { folio: string; neto: number; fechaEmision: string; vencimiento: string },
-) {
-  const contratoId = edps[0].contratoId;
-  const folio = datos.folio.trim();
-
-  const { data: existente, error: fallo } = await supabase
-    .from("facturas").select("id, contrato_id").eq("id", folio).maybeSingle();
-  if (fallo) throw new Error(fallo.message);
-  if (existente && existente.contrato_id !== contratoId) {
-    throw new Error(`La factura ${folio} ya está emitida en otro contrato (${existente.contrato_id}).`);
-  }
-
-  if (!existente) {
-    const { error } = await supabase.from("facturas").insert({
-      id: folio,
-      contrato_id: contratoId,
-      neto: datos.neto,
-      iva: ivaDe(datos.neto),
-      fecha_emision: datos.fechaEmision,
-      vencimiento: datos.vencimiento || null,
-      estado_cobro: "emitida",
-    });
-    if (error) throw new Error(error.message);
-  }
-
-  const { error } = await supabase.from("estados_pago").update({ factura_id: folio }).in("id", edps.map((e) => e.id));
-  if (error) throw new Error(error.message);
-  return folio;
-}
-
-/** El mandante pagó: la factura queda pagada y sus EDP pasan a "pagado" (lo hace la base). */
-export async function marcarFacturaPagada(folio: string) {
-  const { error } = await supabase.from("facturas").update({ estado_cobro: "pagada" }).eq("id", folio);
-  if (error) throw new Error(error.message);
 }

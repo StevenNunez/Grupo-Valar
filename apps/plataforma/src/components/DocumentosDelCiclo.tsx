@@ -5,35 +5,15 @@ import { LogoMark } from "./Logo";
 import { camposDe, mostrarValor, type CampoContrato } from "@/lib/campos";
 import { useEmpresa } from "@/lib/empresa-cliente";
 import { formatearFecha, formatearPesos, formatearUf, mesLargo } from "@/lib/formato";
-import { nombreEdp, nombreEstadoEP, type Ciclo } from "@/lib/ingresos";
+import { type Ciclo } from "@/lib/ingresos";
 import { camposEdp, clavesEdp, comportamientoEdp } from "@/lib/plantillas-edp";
 
 /**
- * Los tres documentos del ciclo, listos para imprimir o guardar en PDF.
+ * El estado de pago, listo para imprimir o guardar en PDF. Lo emite Valar y se
+ * presenta al mandante: esta hoja es el documento.
  *
  * El PDF lo hace el navegador desde la vista previa, igual que el informe del
- * Dashboard y la orden de compra a proveedores: no hay librería de PDF ni
- * servidor que genere archivos, y por eso la hoja se puede diseñar con el mismo
- * HTML y las mismas fuentes que el resto de la plataforma.
- *
- * QUÉ ES CADA HOJA, que no es lo mismo en los tres casos:
- *
- *   · El ESTADO DE PAGO lo emite Valar y se presenta al mandante. Es un
- *     documento propio y esta hoja es el documento.
- *
- *   · La ORDEN DE COMPRA la emite el MANDANTE. Valar no la crea, la recibe. Por
- *     eso esta hoja es el comprobante de recepción —qué orden llegó, contra qué
- *     estado de pago y por cuánto—, y el documento original del mandante va
- *     adjunto en los respaldos.
- *
- *   · La FACTURA la emite el SII a través del facturador electrónico. El
- *     documento tributario es ese, no éste. Esta hoja es el detalle de
- *     facturación: de qué EDP y de qué orden salió el folio, que es lo que hay
- *     que poder reconstruir cuando el mandante pregunta o cuando se cobra.
- *
- * Confundir las tres cosas sería fácil y caro: una hoja que se parezca a una
- * factura del SII sin serlo termina en manos de alguien que la trata como si lo
- * fuera.
+ * Dashboard y la orden de compra a proveedores.
  */
 
 /* ── El estado de pago ────────────────────────────────────────────────────── */
@@ -182,191 +162,7 @@ export function EstadoPagoImprimible({ ciclo, campos }: { ciclo: Ciclo; campos: 
   );
 }
 
-/* ── La orden de compra del mandante ──────────────────────────────────────── */
-
-/**
- * La orden puede cubrir varios estados de pago (el ordinario y el
- * extraordinario del mes): la hoja los lista todos. `cubiertos` son los EDP que
- * apuntan a esta orden; si no se pasan, solo el de la ficha.
- */
-export function OrdenDelMandanteImprimible({ ciclo, cubiertos = [ciclo] }: { ciclo: Ciclo; cubiertos?: Ciclo[] }) {
-  const datos = useEmpresa();
-  const presentado = cubiertos.reduce((t, c) => t + c.montoNeto, 0);
-  const corta =
-    ciclo.montoAutorizado !== null && ciclo.montoAutorizado < presentado
-      ? presentado - ciclo.montoAutorizado
-      : 0;
-
-  return (
-    <Hoja titulo="ORDEN DE COMPRA" folio={`N° ${ciclo.ordenNumero ?? "—"}`}>
-      <p className="mt-4 rounded-lg border border-mist-deep bg-mist/40 px-4 py-3 text-xs leading-relaxed text-ink-soft">
-        Comprobante de recepción. La orden la emite el mandante; esta hoja deja constancia de cuál
-        llegó, contra qué estado de pago y por cuánto. El documento original va adjunto en los
-        respaldos de la orden.
-      </p>
-
-      <div className="mt-6 grid gap-8 sm:grid-cols-2">
-        <Bloque titulo="Emite la orden">
-          <Dato etiqueta="Mandante" valor={ciclo.cliente} />
-          <Dato etiqueta="Contrato" valor={ciclo.contrato} />
-          <Dato etiqueta="Código" valor={ciclo.contratoId} />
-        </Bloque>
-
-        <Bloque titulo="Recibe">
-          <Dato etiqueta="Razón social" valor={datos.razonSocial} />
-          <Dato etiqueta="Rut" valor={datos.rut} />
-          <Dato etiqueta="Dirección" valor={datos.direccion} />
-        </Bloque>
-      </div>
-
-      <div className="mt-6 grid grid-cols-2 gap-4 border-y border-mist-deep py-4 sm:grid-cols-4">
-        <Dato etiqueta="Forma de pago" valor={ciclo.ordenFormaPago === "contado" ? "AL CONTADO" : ciclo.ordenFormaPago === "credito" ? "A CRÉDITO" : "—"} destacado />
-        <Dato etiqueta="Fecha de cobro" valor={formatearFecha(ciclo.ordenFechaCobro)} destacado />
-        <Dato etiqueta="Período" valor={mesLargo(ciclo.periodo)} destacado />
-        <Dato etiqueta="Recibida el" valor={formatearFecha(ciclo.ordenFecha)} destacado />
-      </div>
-
-      <section className="mt-6">
-        <h2 className="mb-2 border-b-2 border-ink pb-1 text-xs font-semibold uppercase tracking-[0.12em]">
-          {cubiertos.length > 1 ? "Qué estados de pago cubre" : "De qué estado de pago sale"}
-        </h2>
-        <table className="w-full border-collapse text-sm">
-          <tbody>
-            {cubiertos.map((c) => (
-              <Fila
-                key={c.id}
-                etiqueta={`${nombreEdp(c.numero, c.tipoEdp)} · ${mesLargo(c.periodo)}`}
-                valor={formatearPesos(c.montoNeto)}
-              />
-            ))}
-            {cubiertos.length === 1 && <>
-              <Fila etiqueta="Presentado el" valor={formatearFecha(ciclo.fechaPresentacion)} />
-              <Fila etiqueta="Aprobado el" valor={formatearFecha(ciclo.fechaAprobacion)} />
-            </>}
-          </tbody>
-        </table>
-      </section>
-
-      <div className="mt-6 flex justify-end">
-        <dl className="w-full max-w-xs text-sm">
-          <Linea etiqueta={cubiertos.length > 1 ? "Presentado en los EDP" : "Presentado en el EDP"} valor={formatearPesos(presentado)} />
-          <div className="mt-2 flex justify-between border-t-2 border-ink pt-2">
-            <dt className="font-display font-semibold">AUTORIZADO</dt>
-            <dd className="font-display text-lg font-semibold tabular-nums">
-              {formatearPesos(ciclo.montoAutorizado ?? 0)}
-            </dd>
-          </div>
-        </dl>
-      </div>
-
-      {corta > 0 && (
-        <p className="mt-4 border-t border-mist-deep pt-3 text-xs leading-relaxed">
-          <strong>Diferencia:</strong> la orden autoriza {formatearPesos(corta)} menos de lo
-          presentado. No se puede facturar por sobre este monto.
-        </p>
-      )}
-
-      <Firmas
-        firmas={[
-          ["Recibe", datos.representante],
-          ["Cobro", ciclo.ordenFechaCobro ? formatearFecha(ciclo.ordenFechaCobro) : "—"],
-        ]}
-      />
-    </Hoja>
-  );
-}
-
-/* ── El detalle de facturación ────────────────────────────────────────────── */
-
-/** Una factura puede cobrar varios EDP: `incluidos` son todos los que apuntan a este folio. */
-export function FacturaImprimible({ ciclo, incluidos = [ciclo] }: { ciclo: Ciclo; incluidos?: Ciclo[] }) {
-  const datos = useEmpresa();
-  const neto = ciclo.facturaNeto ?? 0;
-  const total = ciclo.facturaTotal ?? 0;
-  const iva = total - neto;
-
-  return (
-    <Hoja titulo="DETALLE DE FACTURACIÓN" folio={`Folio ${ciclo.facturaId ?? "—"}`}>
-      <p className="mt-4 rounded-lg border border-mist-deep bg-mist/40 px-4 py-3 text-xs leading-relaxed text-ink-soft">
-        Documento interno. El documento tributario es la factura electrónica emitida ante el SII;
-        esta hoja acompaña el cobro y deja por escrito de qué estado de pago y de qué orden de
-        compra salió el folio.
-      </p>
-
-      <div className="mt-6 grid gap-8 sm:grid-cols-2">
-        <Bloque titulo="Factura">
-          <Dato etiqueta="Razón social" valor={datos.razonSocial} />
-          <Dato etiqueta="Rut" valor={datos.rut} />
-          <Dato etiqueta="Dirección" valor={datos.direccion} />
-          <Dato etiqueta="Correo" valor={datos.email} />
-        </Bloque>
-
-        <Bloque titulo="Se cobra a">
-          <Dato etiqueta="Cliente" valor={ciclo.cliente} />
-          <Dato etiqueta="Contrato" valor={ciclo.contrato} />
-          <Dato etiqueta="Código" valor={ciclo.contratoId} />
-        </Bloque>
-      </div>
-
-      <div className="mt-6 grid grid-cols-2 gap-4 border-y border-mist-deep py-4 sm:grid-cols-4">
-        <Dato etiqueta="Emitida" valor={formatearFecha(ciclo.facturaFecha)} destacado />
-        <Dato etiqueta="Vencimiento" valor={formatearFecha(ciclo.facturaVencimiento)} destacado />
-        <Dato
-          etiqueta="Estado de cobro"
-          valor={ciclo.estadoCobro === "pagada" ? "PAGADA" : ciclo.estadoCobro ? nombreEstadoEP.facturado.toUpperCase() : ""}
-          destacado
-        />
-        <Dato etiqueta="Período" valor={mesLargo(ciclo.periodo)} destacado />
-      </div>
-
-      <section className="mt-6">
-        <h2 className="mb-2 border-b-2 border-ink pb-1 text-xs font-semibold uppercase tracking-[0.12em]">
-          De dónde viene
-        </h2>
-        <table className="w-full border-collapse text-sm">
-          <tbody>
-            {incluidos.map((c) => (
-              <Fila
-                key={c.id}
-                etiqueta={`${nombreEdp(c.numero, c.tipoEdp)} · ${mesLargo(c.periodo)}`}
-                valor={formatearPesos(c.montoNeto)}
-              />
-            ))}
-            {[...new Map(incluidos.filter((c) => c.ordenId).map((c) => [c.ordenId, c])).values()].map((c) => (
-              <Fila
-                key={c.ordenId}
-                etiqueta={`Orden de compra N° ${c.ordenNumero ?? "—"}`}
-                valor={c.montoAutorizado === null ? "—" : formatearPesos(c.montoAutorizado)}
-              />
-            ))}
-          </tbody>
-        </table>
-      </section>
-
-      <div className="mt-6 flex justify-end">
-        <dl className="w-full max-w-xs text-sm">
-          <Linea etiqueta="Neto" valor={formatearPesos(neto)} />
-          <Linea etiqueta="IVA 19%" valor={formatearPesos(iva)} />
-          <div className="mt-2 flex justify-between border-t-2 border-ink pt-2">
-            <dt className="font-display font-semibold">TOTAL</dt>
-            <dd className="font-display text-lg font-semibold tabular-nums">
-              {formatearPesos(total)}
-            </dd>
-          </div>
-        </dl>
-      </div>
-
-      <Firmas
-        firmas={[
-          ["Emite", datos.representante],
-          ["Recibe conforme", ciclo.cliente],
-        ]}
-      />
-    </Hoja>
-  );
-}
-
-/* ── Las piezas que comparten las tres hojas ──────────────────────────────── */
+/* ── Las piezas de la hoja ────────────────────────────────────────────────── */
 
 function Hoja({
   titulo,

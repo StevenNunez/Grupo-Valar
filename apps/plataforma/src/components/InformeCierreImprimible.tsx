@@ -3,11 +3,10 @@
 import { CifraInforme as Cifra, HojaInforme, hoyIso, porcentajeDe, TituloInforme as Titulo } from "./ui/PiezasInforme";
 import { CuerpoInformeEgresos } from "./InformeEgresosImprimible";
 import { costoParadaDe, CuerpoInformePersonal } from "./InformePersonalImprimible";
-import { nombreEtapa } from "./CicloDeIngreso";
 import { partesInforme, type DatosCierre, type DetalleCierre, type ParteInforme } from "@/lib/cierre-contrato";
 import type { Contrato } from "@/lib/control-de-gestion";
 import { causalesFiniquito } from "@/lib/finiquitos";
-import { nombreEdp, type Ciclo } from "@/lib/ingresos";
+import { nombreEdp, nombreSituacion, pagadoPorMandante, situacionEp, type Ciclo } from "@/lib/ingresos";
 import { descargarCsv, nombreDeArchivo } from "@/lib/csv";
 import { formatearFecha, formatearPesos, mesLargo } from "@/lib/formato";
 import { estadosActivo, propiedades, sumaAlPatrimonio, type ActivoFila } from "@/lib/activos";
@@ -21,12 +20,12 @@ import { estadosActivo, propiedades, sumaAlPatrimonio, type ActivoFila } from "@
  * Cada parte empieza en una hoja nueva, y cada una trae sus totales y después
  * cada documento, para poder revisar una diferencia con el mandante.
  *
- * Los finiquitos no son costo mensual (0082), pero en el cierre sí restan: van
- * en lo general y, con su detalle, en la parte de sueldos.
+ * Los finiquitos están dentro del consumo (0170): van en Recursos humanos y, con
+ * su detalle, en la parte de sueldos.
  */
 
 /** Lo que se vendió: los estados de pago que no fueron rechazados. */
-const vigentes = (ciclos: Ciclo[]) => ciclos.filter((c) => c.estado !== "rechazado");
+const vigentes = (ciclos: Ciclo[]) => ciclos.filter((c) => situacionEp(c) !== "rechazado");
 
 export function InformeCierreImprimible({
   contrato,
@@ -88,7 +87,7 @@ export function InformeCierreImprimible({
       {partes.includes("sueldos") && (
         <Parte numero={numero++} titulo="Sueldos">
           <p className="mt-2 text-xs text-ink-soft">
-            Costo de personal del contrato, todos los meses. Los finiquitos no forman parte del costo mensual: en el cierre restan del resultado.
+            Costo de personal del contrato, todos los meses. Los finiquitos van aparte de la nómina y también son parte del consumo.
           </p>
           {detalle.personal.length === 0 && detalle.finiquitos.length === 0 ? (
             <SinDatos />
@@ -96,7 +95,7 @@ export function InformeCierreImprimible({
             <CuerpoInformePersonal
               registros={detalle.personal}
               finiquitos={detalle.finiquitos}
-              tituloFiniquitos="Finiquitos del contrato (restan en el resultado final)"
+              tituloFiniquitos="Finiquitos del contrato, dentro del consumo"
             />
           )}
         </Parte>
@@ -182,32 +181,19 @@ function SinDatos() {
 }
 
 function General({ cierre, observaciones, composicion }: { cierre: DatosCierre; observaciones: string; composicion: DetalleCierre | null }) {
-  const info = cierre.informativos;
+  const c = cierre.cifras;
   return (
     <>
       <section className="mt-5">
         <Titulo>Resultado</Titulo>
-        <div className="mt-3 grid grid-cols-5 gap-4 border-y border-mist-deep py-4">
-          <Cifra etiqueta="Ingresos" valor={formatearPesos(cierre.ingresos)} nota="Estados de pago" />
-          <Cifra
-            etiqueta="Costos"
-            valor={formatearPesos(cierre.costos)}
-            nota={cierre.reembolsable > 0 ? `${formatearPesos(cierre.reembolsable)} reembolsables aparte` : "Compras, servicios y personal"}
-          />
-          <Cifra etiqueta="Finiquitos" valor={formatearPesos(cierre.finiquitos)} nota={`${cierre.listaFiniquitos.length} en el contrato`} />
-          <Cifra etiqueta="Resultado" valor={formatearPesos(cierre.resultado)} nota="Ingresos − costos − finiquitos" />
-          <Cifra
-            etiqueta="Rentabilidad"
-            valor={cierre.rentabilidadPct === null ? "—" : `${cierre.rentabilidadPct.toLocaleString("es-CL")}%`}
-            nota={cierre.rentabilidadPct === null ? "Sin ventas" : "Sobre los ingresos"}
-          />
+        <div className="mt-3 grid grid-cols-3 gap-x-4 gap-y-5 border-y border-mist-deep py-4">
+          <Cifra etiqueta="Venta vigente" valor={c.ventaVigente === null ? "—" : formatearPesos(c.ventaVigente)} nota={c.porCobrar === null ? "Sin monto total" : `Por cobrar ${formatearPesos(c.porCobrar)}`} />
+          <Cifra etiqueta="Cobrado" valor={formatearPesos(c.cobrado)} nota={`El mandante pagó ${formatearPesos(c.pagadoMandante)}`} />
+          <Cifra etiqueta="Consumo" valor={formatearPesos(c.consumo)} nota={`Por pagar ${formatearPesos(c.porPagar)}${c.reembolsable > 0 ? ` · ${formatearPesos(c.reembolsable)} reembolsables aparte` : ""}`} />
+          <Cifra etiqueta="Resultado" valor={formatearPesos(cierre.resultado)} nota={`Cobrado menos consumo · ${porcentajeDe(cierre.resultado, c.cobrado)}`} />
+          <Cifra etiqueta="Activos capitalizados" valor={formatearPesos(c.activosCapitalizados.valor)} nota={c.activosCapitalizados.sinValor > 0 ? `${c.activosCapitalizados.sinValor} activos sin valor cargado` : "A valor de compra"} />
+          <Cifra etiqueta="Utilidad final" valor={formatearPesos(cierre.utilidad)} nota="Resultado más activos" />
         </div>
-        {info && (info.porCobrar > 0 || info.porPagar > 0 || info.activos > 0) && (
-          <p className="mt-3 text-xs text-ink-soft">
-            Informativo, no entra al resultado: por cobrar al mandante {formatearPesos(info.porCobrar)} · por pagar a proveedores{" "}
-            {formatearPesos(info.porPagar)} (con IVA) · activos {formatearPesos(info.activos)}.
-          </p>
-        )}
       </section>
 
       {cierre.meses.length > 0 && (
@@ -217,8 +203,8 @@ function General({ cierre, observaciones, composicion }: { cierre: DatosCierre; 
             <thead>
               <tr className="border-b-2 border-ink text-left text-[10px] font-semibold uppercase tracking-[0.1em]">
                 <th className="py-2">Mes</th>
-                <th className="py-2 text-right">Ingresos</th>
-                <th className="py-2 text-right">Costos</th>
+                <th className="py-2 text-right">Cobrado</th>
+                <th className="py-2 text-right">Consumo</th>
                 <th className="py-2 text-right">Resultado</th>
                 <th className="py-2 text-right">Margen</th>
               </tr>
@@ -235,18 +221,13 @@ function General({ cierre, observaciones, composicion }: { cierre: DatosCierre; 
               ))}
               <tr className="border-t-2 border-ink font-semibold">
                 <td className="py-2">Total</td>
-                <td className="py-2 text-right tabular-nums">{formatearPesos(cierre.ingresos)}</td>
-                <td className="py-2 text-right tabular-nums">{formatearPesos(cierre.costos)}</td>
-                <td className="py-2 text-right tabular-nums">{formatearPesos(cierre.ingresos - cierre.costos)}</td>
-                <td className="py-2 text-right tabular-nums">{porcentajeDe(cierre.ingresos - cierre.costos, cierre.ingresos)}</td>
+                <td className="py-2 text-right tabular-nums">{formatearPesos(c.cobrado)}</td>
+                <td className="py-2 text-right tabular-nums">{formatearPesos(c.consumo)}</td>
+                <td className="py-2 text-right tabular-nums">{formatearPesos(cierre.resultado)}</td>
+                <td className="py-2 text-right tabular-nums">{porcentajeDe(cierre.resultado, c.cobrado)}</td>
               </tr>
             </tbody>
           </table>
-          {cierre.finiquitos > 0 && (
-            <p className="mt-2 text-xs text-ink-soft">
-              Menos finiquitos {formatearPesos(cierre.finiquitos)}: resultado final {formatearPesos(cierre.resultado)}.
-            </p>
-          )}
         </div>
       )}
 
@@ -262,22 +243,24 @@ function General({ cierre, observaciones, composicion }: { cierre: DatosCierre; 
 
 /**
  * De qué se compone el costo del cierre: los gastos con terceros (sin lo
- * reembolsable, que se le cobra al mandante) más el personal. Si no cuadra con
- * el costo acumulado, se dice la diferencia en vez de esconderla.
+ * reembolsable, que se le cobra al mandante), el personal y los finiquitos. Si no
+ * cuadra con el consumo, se dice la diferencia en vez de esconderla.
  */
 function Composicion({ cierre, detalle }: { cierre: DatosCierre; detalle: DetalleCierre }) {
-  const terceros = detalle.gastos.reduce((t, f) => t + f.neto, 0) - cierre.reembolsable;
+  const c = cierre.cifras;
+  const terceros = detalle.gastos.reduce((t, f) => t + f.neto, 0) - c.reembolsable;
   const personal = detalle.personal.reduce((t, f) => t + f.costoTotal, 0);
-  const diferencia = cierre.costos - terceros - personal;
+  const diferencia = c.consumo - terceros - personal - c.finiquitos;
   const filas: [string, number, string][] = [
-    ["Pago a proveedores", terceros, cierre.reembolsable > 0 ? `Sin ${formatearPesos(cierre.reembolsable)} reembolsables` : "Compras, órdenes y servicios"],
+    ["Pago a proveedores", terceros, c.reembolsable > 0 ? `Sin ${formatearPesos(c.reembolsable)} reembolsables` : "Compras, órdenes y servicios"],
     ["Personal", personal, "Remuneraciones y leyes sociales"],
   ];
+  if (c.finiquitos > 0) filas.push(["Finiquitos", c.finiquitos, c.finiquitosProyectados > 0 ? `${formatearPesos(c.finiquitosProyectados)} todavía proyectados` : "Aparte de la nómina"]);
   // Normalmente es cero y no se ve. Si aparece, hay un documento que suma en una lista y no en la otra.
   if (Math.abs(diferencia) >= 1) filas.push(["Diferencia por revisar", diferencia, "Un documento que no cuadra entre el costo y el detalle"]);
   return (
     <section className="mt-7">
-      <Titulo>De qué se compone el costo</Titulo>
+      <Titulo>De qué se compone el consumo</Titulo>
       <table className="mt-3 w-full border-collapse text-sm">
         <tbody>
           {filas.map(([nombre, monto, nota]) => (
@@ -285,12 +268,12 @@ function Composicion({ cierre, detalle }: { cierre: DatosCierre; detalle: Detall
               <td className="py-1.5 pr-3">{nombre}</td>
               <td className="py-1.5 pr-3 text-xs text-ink-soft">{nota}</td>
               <td className="py-1.5 text-right tabular-nums">{formatearPesos(monto)}</td>
-              <td className="py-1.5 text-right font-semibold tabular-nums">{porcentajeDe(monto, cierre.costos)}</td>
+              <td className="py-1.5 text-right font-semibold tabular-nums">{porcentajeDe(monto, c.consumo)}</td>
             </tr>
           ))}
           <tr className="border-t-2 border-ink font-semibold">
-            <td className="py-2" colSpan={2}>Costos del contrato</td>
-            <td className="py-2 text-right tabular-nums">{formatearPesos(cierre.costos)}</td>
+            <td className="py-2" colSpan={2}>Consumo del contrato</td>
+            <td className="py-2 text-right tabular-nums">{formatearPesos(c.consumo)}</td>
             <td />
           </tr>
         </tbody>
@@ -303,13 +286,9 @@ function EstadosDePago({ ciclos }: { ciclos: Ciclo[] }) {
   if (ciclos.length === 0) return <SinDatos />;
   const vivos = vigentes(ciclos);
   const rechazados = ciclos.length - vivos.length;
-  /* Por el estado del EDP, que es lo que siempre está cargado: muchos EDP
-     antiguos se marcaron pagados sin su factura enlazada. */
-  const sumaDe = (ls: Ciclo[]) => ls.reduce((t, c) => t + c.montoNeto, 0);
-  const neto = sumaDe(vivos);
-  const porAprobar = vivos.filter((c) => c.estado === "presentado");
-  const porCobrar = vivos.filter((c) => c.estado === "aprobado" || c.estado === "facturado");
-  const pagados = vivos.filter((c) => c.estado === "pagado");
+  const neto = vivos.reduce((t, c) => t + c.montoNeto, 0);
+  const pago = vivos.reduce((t, c) => t + pagadoPorMandante(c), 0);
+  const pagados = vivos.filter((c) => situacionEp(c) === "pagado").length;
 
   const unidades = [...new Set(ciclos.map((c) => c.unidadNombre))];
   const variasUnidades = unidades.length > 1;
@@ -326,10 +305,10 @@ function EstadosDePago({ ciclos }: { ciclos: Ciclo[] }) {
           <Cifra
             etiqueta="Presentados"
             valor={formatearPesos(neto)}
-            nota={`${vivos.length} EDP · pagados ${formatearPesos(sumaDe(pagados))}${rechazados ? ` · ${rechazados} rechazados aparte` : ""}`}
+            nota={`${vivos.length} ${vivos.length === 1 ? "estado de pago" : "estados de pago"}${rechazados ? ` · ${rechazados} rechazados aparte` : ""}`}
           />
-          <Cifra etiqueta="Pendiente de aprobación" valor={formatearPesos(sumaDe(porAprobar))} nota={`${porAprobar.length} EDP ${porAprobar.length === 1 ? "presentado" : "presentados"} al mandante`} />
-          <Cifra etiqueta="Por cobrar" valor={formatearPesos(sumaDe(porCobrar))} nota={`${porCobrar.length} EDP ${porCobrar.length === 1 ? "aprobado o facturado" : "aprobados o facturados"}, sin pagar`} />
+          <Cifra etiqueta="Pagado por el mandante" valor={formatearPesos(pago)} nota={`${pagados} pagados`} />
+          <Cifra etiqueta="Pendiente de pago" valor={formatearPesos(neto - pago)} nota={`${vivos.length - pagados} pendientes`} />
         </div>
       </section>
 
@@ -367,8 +346,6 @@ function EstadosDePago({ ciclos }: { ciclos: Ciclo[] }) {
             <tr className="border-b-2 border-ink text-left text-[9px] font-semibold uppercase tracking-[0.1em]">
               <th className="py-1.5 pr-2">Mes</th>
               <th className="py-1.5 pr-2">Estado de pago</th>
-              <th className="py-1.5 pr-2">OC del mandante</th>
-              <th className="py-1.5 pr-2">Factura</th>
               <th className="py-1.5 pr-2">Estado</th>
               <th className="py-1.5 pl-3 text-right">Neto</th>
             </tr>
@@ -381,23 +358,15 @@ function EstadosDePago({ ciclos }: { ciclos: Ciclo[] }) {
                   <span className="block font-semibold">{nombreEdp(c.numero, c.tipoEdp)}</span>
                   {variasUnidades && <span className="block text-ink-soft">{c.unidadNombre}</span>}
                 </td>
-                <td className="py-1.5 pr-2">{c.ordenNumero ?? "—"}</td>
-                <td className="py-1.5 pr-2">
-                  {c.facturaId ? (
-                    <>
-                      <span className="block">N° {c.facturaId}</span>
-                      {c.facturaFecha && <span className="block text-ink-soft">{formatearFecha(c.facturaFecha)}</span>}
-                    </>
-                  ) : (
-                    "—"
-                  )}
+                <td className="py-1.5 pr-2 text-ink-soft">
+                  {nombreSituacion[situacionEp(c)]}
+                  {c.fechaPago && ` el ${formatearFecha(c.fechaPago)}`}
                 </td>
-                <td className="py-1.5 pr-2 text-ink-soft">{c.estado === "rechazado" ? "Rechazado" : nombreEtapa[c.etapa]}</td>
                 <td className="whitespace-nowrap py-1.5 pl-3 text-right tabular-nums">{formatearPesos(c.montoNeto)}</td>
               </tr>
             ))}
             <tr className="border-t-2 border-ink font-semibold">
-              <td className="py-2" colSpan={5}>Total (sin rechazados)</td>
+              <td className="py-2" colSpan={3}>Total (sin rechazados)</td>
               <td className="whitespace-nowrap py-2 pl-3 text-right tabular-nums">{formatearPesos(neto)}</td>
             </tr>
           </tbody>
@@ -430,23 +399,29 @@ export function descargarExcelCierre({
   };
 
   seccion("RESUMEN", ["Concepto", "Monto"], [
-    ["Ingresos (estados de pago netos)", cierre.ingresos],
-    ["Costos acumulados", cierre.costos],
-    ["Finiquitos", cierre.finiquitos],
-    ["Resultado final", cierre.resultado],
+    ["Venta vigente", cierre.cifras.ventaVigente ?? ""],
+    ["Cobrado (estados de pago presentados)", cierre.cifras.cobrado],
+    ["Pagado por el mandante", cierre.cifras.pagadoMandante],
+    ["Consumo", cierre.cifras.consumo],
+    ["De eso, finiquitos", cierre.cifras.finiquitos],
+    ["Pagado", cierre.cifras.pagado],
+    ["Por pagar", cierre.cifras.porPagar],
+    ["Resultado", cierre.resultado],
     ["Rentabilidad (%)", cierre.rentabilidadPct === null ? "" : cierre.rentabilidadPct.toLocaleString("es-CL")],
-    ["Reembolsable (aparte)", cierre.reembolsable],
+    ["Activos a valor de compra", cierre.cifras.activosCapitalizados.valor],
+    ["Utilidad final", cierre.utilidad],
+    ["Reembolsable (aparte)", cierre.cifras.reembolsable],
     ["Observaciones", observaciones.trim()],
   ]);
-  seccion("MES A MES", ["Mes", "Ingresos", "Costos", "Resultado"], cierre.meses.map((m) => [m.periodo.slice(0, 7), m.venta, m.costo, m.venta - m.costo]));
+  seccion("MES A MES", ["Mes", "Cobrado", "Consumo", "Resultado"], cierre.meses.map((m) => [m.periodo.slice(0, 7), m.venta, m.costo, m.venta - m.costo]));
 
   if (partes.includes("edp")) {
     seccion(
       "ESTADOS DE PAGO",
-      ["Mes", "Estado de pago", "Contrato / anexo", "Neto", "Retenciones", "OC del mandante", "Factura", "Fecha factura", "Neto factura", "Total factura", "Estado"],
+      ["Mes", "Estado de pago", "Contrato / anexo", "Neto", "Retenciones", "Estado", "Fecha de pago"],
       detalle.ciclos.map((c) => [
-        c.periodo.slice(0, 7), nombreEdp(c.numero, c.tipoEdp), c.unidadNombre, c.montoNeto, c.retenciones, c.ordenNumero, c.facturaId,
-        c.facturaFecha, c.facturaNeto, c.facturaTotal, c.estado === "rechazado" ? "Rechazado" : nombreEtapa[c.etapa],
+        c.periodo.slice(0, 7), nombreEdp(c.numero, c.tipoEdp), c.unidadNombre, c.montoNeto, c.retenciones,
+        nombreSituacion[situacionEp(c)], c.fechaPago,
       ]),
     );
   }
@@ -473,11 +448,11 @@ export function descargarExcelCierre({
         ]),
     );
     seccion(
-      "FINIQUITOS (restan en el resultado final)",
-      ["Período", "Contrato / anexo", "Trabajador", "RUT", "Cargo", "Causal", "Fecha de pago", "Años de servicio", "Aviso previo", "Feriado proporcional", "Otros", "Total", "Con reserva"],
+      "FINIQUITOS (dentro del consumo)",
+      ["Período", "Contrato / anexo", "Trabajador", "RUT", "Cargo", "Causal", "Estado", "Fecha de pago", "Años de servicio", "Aviso previo", "Feriado proporcional", "Otros", "Total", "Con reserva"],
       detalle.finiquitos.map((f) => [
         f.periodo.slice(0, 7), f.unidad, f.trabajador, f.rut, f.cargo, causalesFiniquito.find((c) => c.id === f.causal)?.titulo ?? "",
-        f.fechaPago, f.indemnizacionAnios, f.indemnizacionAviso, f.feriadoProporcional, f.otrosMontos, f.total, f.conReserva ? "Sí" : "No",
+        f.estado === "proyectado" ? "Proyectado" : "Pagado", f.fechaPago, f.indemnizacionAnios, f.indemnizacionAviso, f.feriadoProporcional, f.otrosMontos, f.total, f.conReserva ? "Sí" : "No",
       ]),
     );
   }

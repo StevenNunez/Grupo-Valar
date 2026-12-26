@@ -42,7 +42,7 @@ import { useListaServidor, useRetardado } from "@/lib/lista-servidor";
 import { cargarContratosBreve, opcionesDeContrato, type ContratoBreve } from "@/lib/contratos";
 import { anexoRaiz, cargarAnexos, type Anexo } from "@/lib/anexos";
 import { actualizar } from "@/lib/crud";
-import { cargarDashboard, type FilaCategoria } from "@/lib/dashboard";
+import { cargarCategorias, type Categoria } from "@/lib/categorias";
 import { formatearFecha, formatearNumero } from "@/lib/formato";
 import { puede, usePuede, useUsuario } from "@/lib/sesion";
 
@@ -174,7 +174,7 @@ type Datos = {
   contratos: ContratoBreve[];
   /** Para filtrar por anexo (Carpas): se controla como un contrato aparte. */
   anexos: Anexo[];
-  categorias: FilaCategoria[];
+  categorias: Categoria[];
   /** El maestro, para autocompletar los ítems al armar la solicitud. */
   articulos: Articulo[];
   /** Ítems que todavía faltan por comprar, por solicitud. */
@@ -186,11 +186,11 @@ type Datos = {
 };
 
 async function cargar(tipo: TipoSolicitud): Promise<Datos> {
-  const [contratos, anexos, dashboard, articulos, pendientes, numeros, resumen] = await Promise.all([
+  const [contratos, anexos, categorias, articulos, pendientes, numeros, resumen] = await Promise.all([
     cargarContratosBreve({ conOficina: true }),
     // Sin anexos, el filtro ofrece solo los contratos, como antes.
     cargarAnexos().catch(() => [] as Anexo[]),
-    cargarDashboard(),
+    cargarCategorias(),
     /* El catálogo no puede tumbar la pantalla: si la 0027 todavía no está
        aplicada, la solicitud se sigue armando escribiendo a mano. */
     cargarArticulos().catch(() => [] as Articulo[]),
@@ -199,7 +199,7 @@ async function cargar(tipo: TipoSolicitud): Promise<Datos> {
     cargarNumerosSolped(),
     cargarResumenSolped(tipo),
   ]);
-  return { contratos, anexos, categorias: dashboard.categorias, articulos, pendientes, numeros, resumen };
+  return { contratos, anexos, categorias, articulos, pendientes, numeros, resumen };
 }
 
 /**

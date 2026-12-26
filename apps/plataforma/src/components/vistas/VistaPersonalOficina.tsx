@@ -115,6 +115,7 @@ function Contenidos({ filas: todas, finiquitos: todosFiniquitos, edicion, alCamb
     visibles.reduce((t, f) => t + f[campo], 0);
   const costo = suma("costo_total");
   const finiquitos = finiquitosVisibles.reduce((t, f) => t + f.total, 0);
+  const proyectados = finiquitosVisibles.filter((f) => f.estado === "proyectado").reduce((t, f) => t + f.total, 0);
   const conReserva = finiquitosVisibles.filter((f) => f.conReserva);
   const horas = suma("horas_hombre");
   const costoHhExtra = suma("horas_extra_monto");
@@ -126,12 +127,12 @@ function Contenidos({ filas: todas, finiquitos: todosFiniquitos, edicion, alCamb
     <>
       <Resumen datos={[
         { etiqueta: "Pago de personal", valor: formatearMonto(costo),
-          nota: `${cuando} · haberes ${formatearMonto(suma("total_haberes"))} · aporte patronal ${formatearMonto(suma("aporte_patronal"))} · sin finiquitos` },
+          nota: `${cuando} · haberes ${formatearMonto(suma("total_haberes"))} · aporte patronal ${formatearMonto(suma("aporte_patronal"))} · los finiquitos van aparte` },
         { etiqueta: "Dotación actual", valor: formatearNumero(ultimo?.dotacion ?? 0), nota: ultimo ? `Personas en ${mesLargo(ultimo.periodo)}` : "Sin registro" },
         { etiqueta: "Horas hombre", valor: formatearNumero(horas),
           nota: costoHhExtra > 0 ? `${cuando} · HH extra ${formatearMonto(costoHhExtra)}` : `${cuando}, sin HH extra` },
         { etiqueta: "Finiquitos", valor: formatearMonto(finiquitos),
-          nota: `Informativo, no suma al costo · ${finiquitosVisibles.length} ${finiquitosVisibles.length === 1 ? "finiquito" : "finiquitos"}${conReserva.length > 0 ? ` · ${conReserva.length} con reserva de derechos` : ""}`,
+          nota: `${proyectados > 0 ? `${formatearMonto(proyectados)} proyectados · ` : ""}${finiquitosVisibles.length} ${finiquitosVisibles.length === 1 ? "finiquito" : "finiquitos"}${conReserva.length > 0 ? ` · ${conReserva.length} con reserva de derechos` : ""}`,
           acento: conReserva.length > 0 ? "aviso" : undefined },
       ]} />
 

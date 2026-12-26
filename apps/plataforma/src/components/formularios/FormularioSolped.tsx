@@ -32,7 +32,7 @@ import {
   type Prioridad,
   type Solped,
 } from "@/lib/abastecimiento";
-import type { FilaCategoria } from "@/lib/dashboard";
+import type { Categoria } from "@/lib/categorias";
 import { useUsuario } from "@/lib/sesion";
 import { CampoConPagnol, unidadDesdePagnol } from "../ui/CampoConPagnol";
 import { materialIdentico, useNombresDeMateriales } from "@/lib/pagnol/buscador-materiales";
@@ -123,7 +123,7 @@ export function FormularioSolped({
   solped: Solped | null;
   todas: NumeroDeSolped[];
   contratos: ContratoBreve[];
-  categorias: FilaCategoria[];
+  categorias: Categoria[];
   /** El maestro, para autocompletar y dejar el ítem enlazado. */
   articulos: Articulo[];
   alCerrar: () => void;
@@ -253,11 +253,10 @@ export function FormularioSolped({
       ]
     : [
         { id: "", titulo: "— Sin categoría —" },
-        // Una categoría aparece una vez, aunque la vista traiga una fila por mes.
-        ...[...new Map(delContrato.map((c) => [c.categoriaId, c])).values()].map((c) => ({
-          id: c.categoriaId,
-          titulo: c.categoria,
-        })),
+        // Las apagadas no se ofrecen, salvo la que el ítem ya tenía.
+        ...delContrato
+          .filter((c) => c.activa || lineas.some((l) => l.categoria_id === c.id))
+          .map((c) => ({ id: c.id, titulo: c.nombre })),
       ];
   const opcionesCentro = (catalogoOficina?.centros ?? [])
     .filter((c) => c.activo || c.id === centro)

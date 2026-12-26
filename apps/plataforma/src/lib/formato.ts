@@ -6,7 +6,8 @@ const clp = new Intl.NumberFormat("es-CL", {
   maximumFractionDigits: 0,
 });
 
-export const formatearPesos = (monto: number) => clp.format(monto);
+/** El signo va antes del peso: -$13.360.100 y no $-13.360.100, como lo escribe el navegador. */
+export const formatearPesos = (monto: number) => (monto < 0 ? `-${clp.format(-monto)}` : clp.format(monto));
 
 /**
  * El formato de las tablas y las tarjetas: millones cuando el número es grande,
@@ -21,7 +22,7 @@ export function formatearMonto(monto: number) {
 export function formatearMillones(monto: number) {
   const millones = monto / 1_000_000;
   const decimales = Math.abs(millones) >= 100 ? 0 : 1;
-  return `$${millones.toLocaleString("es-CL", {
+  return `${millones < 0 ? "-" : ""}$${Math.abs(millones).toLocaleString("es-CL", {
     minimumFractionDigits: decimales,
     maximumFractionDigits: decimales,
   })} M`;

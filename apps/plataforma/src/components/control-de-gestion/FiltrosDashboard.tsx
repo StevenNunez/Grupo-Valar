@@ -2,7 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import { CampoFiltro, Desplegable, Filtro } from "../ui/Vista";
-import { rangos, type Periodo } from "./periodo";
+
+/**
+ * Qué se está mirando: todo hasta hoy, con el mes en curso, o un mes concreto
+ * ("mes:2026-12-01"). Un solo control para las dos cosas.
+ */
+export type Periodo = "fecha" | `mes:${string}`;
 
 /* ── Filtros ──────────────────────────────────────────────────────────────── */
 
@@ -75,7 +80,7 @@ export function FiltrosDashboard({
             etiqueta="Período"
             valor={periodo}
             alCambiar={alCambiarPeriodo}
-            grupos={[{ opciones: rangos }, { titulo: "Un mes en particular", opciones: mesesDisponibles }]}
+            grupos={[{ opciones: [{ id: "fecha", titulo: "A la fecha" }] }, { titulo: "Un mes en particular", opciones: mesesDisponibles }]}
           />
         </CampoFiltro>
         {acciones && <div className="ml-auto">{acciones}</div>}

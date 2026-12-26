@@ -26,12 +26,10 @@ import type { CampoContrato, Datos } from "@/lib/campos";
 import { actualizar, crear } from "@/lib/crud";
 import { opcionesDeContrato, type ContratoBreve } from "@/lib/contratos";
 import { formatearPesos, formatearUf, mesLargo } from "@/lib/formato";
-import { edpRepetido, idEdp, nombreEdp, nombreEstadoEP, siguienteNumeroEdp, type EstadoEP, type EstadoPago, type TipoEdp } from "@/lib/ingresos";
+import { edpRepetido, idEdp, nombreEdp, nombreSituacion, siguienteNumeroEdp, situacionEp, type EstadoEP, type EstadoPago, type TipoEdp } from "@/lib/ingresos";
 import { camposEdp, clavesEdp, clavesRetencion, comportamientoEdp, montoUfTorres, resolverPlantillaEdp, resolverSeleccionEdp } from "@/lib/plantillas-edp";
 import { supabase } from "@/lib/supabase";
 
-const estados = (["presentado", "aprobado", "facturado", "pagado", "rechazado"] as EstadoEP[])
-  .map((id) => ({ id, titulo: nombreEstadoEP[id] }));
 
 const tipos: { id: TipoEdp; titulo: string }[] = [
   { id: "ordinario", titulo: "Ordinario" },
@@ -56,7 +54,7 @@ type Borrador = {
   monto_cobrado: number;
   estado: EstadoEP;
   fecha_presentacion: string;
-  fecha_aprobacion: string;
+  fecha_pago: string;
 };
 
 function borradorDe(ep: EstadoPago | null): Borrador {
@@ -74,7 +72,7 @@ function borradorDe(ep: EstadoPago | null): Borrador {
       monto_cobrado: 0,
       estado: "presentado",
       fecha_presentacion: hoy(),
-      fecha_aprobacion: "",
+      fecha_pago: "",
     };
   }
   return {
@@ -90,7 +88,7 @@ function borradorDe(ep: EstadoPago | null): Borrador {
     monto_cobrado: ep.montoCobrado,
     estado: ep.estado,
     fecha_presentacion: ep.fechaPresentacion,
-    fecha_aprobacion: ep.fechaAprobacion ?? "",
+    fecha_pago: ep.fechaPago ?? "",
   };
 }
 
@@ -121,6 +119,15 @@ export function FormularioEstadoPago({
   const [porSubir, setPorSubir] = useState<File[]>([]);
   const [adjuntando, setAdjuntando] = useState(false);
   const editando = estadoPago !== null;
+  /* Dos estados: pendiente o pagado. Un EP que venía aprobado o facturado
+     conserva ese paso en la base mientras siga pendiente. */
+  const pendiente: EstadoEP = estadoPago && situacionEp(estadoPago) === "pendiente" ? estadoPago.estado : "presentado";
+  const estados: { id: EstadoEP; titulo: string }[] = [
+    { id: pendiente, titulo: nombreSituacion.pendiente },
+    { id: "pagado", titulo: nombreSituacion.pagado },
+    { id: "rechazado", titulo: nombreSituacion.rechazado },
+  ];
+  const pagado = f.datos.estado === "pagado";
   const contrato = contratos.find((c) => c.id === f.datos.contrato_id);
   const plantilla = resolverPlantillaEdp(
     estadoPago?.contratoId === f.datos.contrato_id ? estadoPago.datos.plantilla_edp : null,
@@ -221,14 +228,17 @@ export function FormularioEstadoPago({
     const datosActivos = plantilla !== "general" && f.datos.tipo_edp === "ordinario"
       ? Object.fromEntries(Object.entries(propios).filter(([clave]) => clave !== "monto_gr"))
       : propios;
-    // La fecha de aprobación va nula si está vacía: una cadena vacía no es una
-    // fecha y Postgres la rechazaría.
+    const neto = comportamiento.usaUf ? (netoCalculado ?? 0) : resto.monto_neto;
+    const volvioAPendiente = estadoPago?.estado === "pagado" && !pagado;
     const fila = {
       ...resto,
-      monto_neto: comportamiento.usaUf ? netoCalculado : resto.monto_neto,
+      monto_neto: neto,
       anexo_id: resto.anexo_id || null,
       retenciones,
-      fecha_aprobacion: resto.fecha_aprobacion || null,
+      // Sin monto escrito, pagó todo menos la retención.
+      monto_cobrado: pagado ? resto.monto_cobrado || Math.max(0, neto - retenciones) : volvioAPendiente ? 0 : resto.monto_cobrado,
+      // Vacía va nula: una cadena vacía no es una fecha y Postgres la rechazaría.
+      fecha_pago: pagado ? resto.fecha_pago || null : null,
       // El monto en UF es opcional: cero significa "no se pactó en UF", no cero UF.
       monto_uf: comportamiento.usaUf ? ufTotal : resto.monto_uf > 0 ? resto.monto_uf : null,
       // Se guarda con qué plantilla (y qué campos, si es configurable) se emitió.
@@ -268,7 +278,7 @@ export function FormularioEstadoPago({
         descripcion={
           editando
             ? `${estadoPago.id} · cada cambio queda registrado con tu nombre y la hora.`
-            : "Lo que se apruebe acá es lo que después se puede facturar."
+            : "Al presentarlo ya cuenta como cobrado; cuando el mandante pague, se marca pagado."
         }
         abierto
         alCerrar={alCerrar}
@@ -369,26 +379,23 @@ export function FormularioEstadoPago({
               {...f.campo("retenciones")}
             />}
 
-            <CampoDinero
-              etiqueta="Cobrado"
-              ayuda="Lo efectivamente pagado por el mandante contra este EP."
-              {...f.campo("monto_cobrado")}
-            />
-
             <CampoSeleccion etiqueta="Estado" requerido opciones={estados}
-              ayuda="Pendiente de pago y Pagado los pone la factura al emitirla y al marcarla pagada."
+              ayuda="Se marca pagado cuando paga el mandante. No hace falta la orden ni la factura."
               {...f.campo("estado")} />
+
+            {pagado && <>
+              <CampoFecha etiqueta="Fecha de pago" ayuda="Cuándo pagó el mandante." {...f.campo("fecha_pago")} />
+              <CampoDinero
+                etiqueta="Monto que pagó el mandante"
+                ayuda="Déjalo en cero si pagó todo menos la retención."
+                {...f.campo("monto_cobrado")}
+              />
+            </>}
 
             <CampoFecha
               etiqueta="Fecha de presentación"
               requerido
               {...f.campo("fecha_presentacion")}
-            />
-
-            <CampoFecha
-              etiqueta="Fecha de aprobación"
-              ayuda="Se deja vacía mientras el mandante no lo apruebe."
-              {...f.campo("fecha_aprobacion")}
             />
 
             <Ancho>
@@ -475,7 +482,7 @@ export function FormularioEstadoPago({
       <Confirmacion
         abierto={borrado.confirmando}
         titulo="Eliminar estado de pago"
-        detalle={`Se va a eliminar ${estadoPago?.id ?? ""}. Si tiene una factura asociada, la factura queda sin su EP de origen.`}
+        detalle={`Se va a eliminar ${estadoPago?.id ?? ""}. Deja de contar en lo cobrado del contrato.`}
         error={borrado.error}
         procesando={borrado.borrando}
         alCancelar={borrado.cerrar}

@@ -14,8 +14,8 @@ import { formatearFecha, formatearNumero, formatearPesos, mesLargo } from "@/lib
  * qué se fueron las horas extra, los otros haberes y los finiquitos del período.
  * Sale con los filtros puestos en pantalla, como el de Compras y Servicios.
  *
- * Los finiquitos van aparte y no suman al costo: son informativos, igual que en
- * la pantalla y en el Dashboard.
+ * Los finiquitos van aparte de la nómina del mes, con su propio total. En el
+ * contrato suman a Recursos humanos (0170).
  */
 
 export type RegistroInforme = CostoPersonal & { unidad: string };
@@ -43,7 +43,7 @@ export function InformePersonalImprimible({
     <HojaInforme titulo="PERSONAL" unidad={unidad} periodo={periodo} origen="Personal" emitidoPor={emitidoPor}>
       <p className="mt-4 text-xs text-ink-soft">
         {registros.length} {registros.length === 1 ? "registro de nómina" : "registros de nómina"} (contrato y mes)
-        {filtros ? ` · ${filtros}` : ""} · Los finiquitos son informativos y no suman al costo · Emitido el {formatearFecha(hoyIso())} por {emitidoPor}
+        {filtros ? ` · ${filtros}` : ""} · Los finiquitos van aparte de la nómina · Emitido el {formatearFecha(hoyIso())} por {emitidoPor}
       </p>
 
       <CuerpoInformePersonal registros={registros} finiquitos={finiquitos} />
@@ -58,7 +58,7 @@ export function InformePersonalImprimible({
 export function CuerpoInformePersonal({
   registros,
   finiquitos,
-  tituloFiniquitos = "Finiquitos (informativo, no suman al costo)",
+  tituloFiniquitos = "Finiquitos, aparte de la nómina",
 }: {
   registros: RegistroInforme[];
   finiquitos: FiniquitoInforme[];
@@ -109,7 +109,7 @@ export function CuerpoInformePersonal({
         </div>
         {finiquitos.length > 0 && (
           <p className="mt-3 text-xs text-ink-soft">
-            Finiquitos del período: {formatearPesos(totalFiniquitos)} ({finiquitos.length}), aparte del costo.
+            Finiquitos del período: {formatearPesos(totalFiniquitos)} ({finiquitos.length}), aparte de la nómina. Con ellos, el gasto en recursos humanos es {formatearPesos(costo + totalFiniquitos)}.
           </p>
         )}
       </section>
@@ -204,7 +204,7 @@ export function CuerpoInformePersonal({
                     {f.conReserva && <span className="block font-semibold text-peligro">Con reserva de derechos{f.reservaDetalle ? `: ${f.reservaDetalle}` : ""}</span>}
                   </td>
                   <td className="py-1.5 pr-2 text-ink-soft">{causalesFiniquito.find((c) => c.id === f.causal)?.titulo ?? "—"}</td>
-                  <td className="whitespace-nowrap py-1.5 pr-2 text-ink-soft">{f.fechaPago ? formatearFecha(f.fechaPago) : mesLargo(f.periodo)}</td>
+                  <td className="whitespace-nowrap py-1.5 pr-2 text-ink-soft">{f.estado === "proyectado" ? `Proyectado, ${mesLargo(f.periodo)}` : f.fechaPago ? formatearFecha(f.fechaPago) : mesLargo(f.periodo)}</td>
                   <td className="whitespace-nowrap py-1.5 pl-2 text-right tabular-nums">{formatearPesos(f.indemnizacionAnios)}</td>
                   <td className="whitespace-nowrap py-1.5 pl-2 text-right tabular-nums">{formatearPesos(f.indemnizacionAviso)}</td>
                   <td className="whitespace-nowrap py-1.5 pl-2 text-right tabular-nums">{formatearPesos(f.feriadoProporcional)}</td>

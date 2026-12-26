@@ -43,10 +43,10 @@ una tarde a cruzarlas:
 
 | Sección | Qué hace |
 |---|---|
-| **Dashboard** | Venta, costo y margen por contrato y por mes, contra la meta. Real contra presupuesto por categoría. Cinco gráficos de la misma información y un informe listo para imprimir o guardar como PDF. |
-| **Contratos** | Cada contrato con sus anexos (monto y plazo), sus categorías de costo con presupuesto mensual y su **plantilla propia**: los campos que pide ese mandante y el formato de su Estado de Pago. |
-| **Ingresos** | El ciclo completo del ingreso: Estado de Pago → OC del mandante → factura. El EDP sale en PDF con el formato de cada contrato: Misceláneos (ordinarios, extraordinarios y HH), Torres (conceptos en UF convertidos con la UF del período), Carpas (avance real y programado, retenciones desglosadas). |
-| **Egresos** | Compras y servicios con terceros, costo de personal (haberes, HH extra, leyes sociales) y egresos de oficina central, separados de los contratos. |
+| **Dashboard** | Una sola cuenta por contrato: venta vigente, cobrado, por cobrar, consumo, pagado, por pagar, activos y margen. Contratos y anexos en tablas separadas que se abren para ver el detalle, en qué se gastó, la tendencia mensual y un informe listo para imprimir o guardar como PDF. |
+| **Contratos** | Cada contrato y cada anexo con su venta base, sus adicionales, su plazo y lo que lleva cobrado y consumido. Se cierran a mano, con su utilidad final y su informe. Cada uno tiene sus categorías de costo y su **plantilla propia**: los campos que pide ese mandante y el formato de su Estado de Pago. |
+| **Ingresos** | Los estados de pago de cada contrato: al presentarlos cuentan como cobrados, y se marcan pagados con la fecha en que pagó el mandante. El EDP sale en PDF con el formato de cada contrato: Misceláneos (ordinarios, extraordinarios y HH), Torres (conceptos en UF convertidos con la UF del período), Carpas (avance real y programado, retenciones desglosadas). |
+| **Egresos** | Compras y servicios con terceros, costo de personal (haberes, HH extra, leyes sociales), finiquitos pagados y proyectados, y egresos de oficina central, separados de los contratos. |
 
 ### Abastecimiento
 
@@ -119,7 +119,8 @@ bitácora. La app no puede firmar a nombre de otro, y los cambios hechos desde e
 Supabase también quedan registrados.
 
 **4. El Dashboard no guarda números propios.**
-Venta, costo y margen salen de vistas que suman lo cargado en Ingresos y Egresos. Si un
+Venta, consumo y margen salen de una sola cuenta que suma lo cargado en Contratos, Ingresos y
+Egresos, y es la misma que usan la ficha del contrato y su cierre. Si un
 total no cuadra, el error está donde se cargó el dato, y ahí se corrige una sola vez.
 
 **5. Cada contrato cobra a su manera.**

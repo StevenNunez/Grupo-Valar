@@ -88,8 +88,6 @@ export const seccionesGestion: Seccion[] = [
     base: `${RAIZ_GESTION}/ingresos`,
     subsecciones: [
       { titulo: "Estado de Pago", href: `${RAIZ_GESTION}/ingresos/estado-de-pago/`, permiso: "ingresos.ver" },
-      { titulo: "Órdenes de Compra", href: `${RAIZ_GESTION}/ingresos/oc/`, permiso: "ingresos.ver" },
-      { titulo: "Facturas", href: `${RAIZ_GESTION}/ingresos/facturas/`, permiso: "ingresos.ver" },
     ],
   },
   {

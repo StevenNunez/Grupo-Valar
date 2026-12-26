@@ -4,7 +4,6 @@ import { mensajeParaPersona } from "@/lib/errores";
 
 import { useState } from "react";
 import { PanelFiniquitos } from "./Finiquitos";
-import { InformativosDelContrato } from "./InformativosDelContrato";
 import { Dialogo } from "./ui/Formulario";
 import { Contenido } from "./ui/Vista";
 import { BotonExcel, BotonImprimir, Impresion } from "./ui/Impresion";
@@ -29,8 +28,8 @@ import { usePuede, useUsuario } from "@/lib/sesion";
  * Ficha de cierre económico de un contrato.
  *
  * Es otra pantalla que la ficha operativa: acá no se mide el mes, se cierra la
- * cuenta. Ingresos totales, costos acumulados y finiquitos pagados dan el
- * resultado y la rentabilidad finales. Cerrar solo cambia la vista del
+ * cuenta. Lo cobrado menos el consumo (finiquitos incluidos) da el resultado, y
+ * con los activos que quedaron, la utilidad final. Cerrar solo cambia la vista del
  * contrato: no borra ni mueve ningún registro, y su venta histórica sigue en
  * los informes.
  */
@@ -87,26 +86,21 @@ export function FichaCierre({
           {(d) => (
             <>
               <Cifras d={d} />
-              {d.informativos && (
-                <div className="mt-4">
-                  <InformativosDelContrato info={d.informativos} />
-                </div>
-              )}
 
               <section className="mt-6" aria-labelledby="cierre-meses">
                 <h3 id="cierre-meses" className="text-xs font-semibold uppercase tracking-[0.14em] text-ink-soft">
                   Mes a mes
                 </h3>
                 {d.meses.length === 0 ? (
-                  <p className="mt-2 text-sm text-ink-soft">Este contrato no tiene ventas ni costos cargados.</p>
+                  <p className="mt-2 text-sm text-ink-soft">Este contrato no tiene cobros ni consumo cargados.</p>
                 ) : (
                   <div className="mt-2 overflow-x-auto rounded-xl border border-mist-deep">
                     <table className="w-full text-sm">
                       <thead className="bg-mist/50 text-left text-xs text-ink-soft">
                         <tr>
                           <th className="px-4 py-2 font-semibold">Mes</th>
-                          <th className="px-4 py-2 text-right font-semibold">Ingresos</th>
-                          <th className="px-4 py-2 text-right font-semibold">Costos</th>
+                          <th className="px-4 py-2 text-right font-semibold">Cobrado</th>
+                          <th className="px-4 py-2 text-right font-semibold">Consumo</th>
                           <th className="px-4 py-2 text-right font-semibold">Resultado</th>
                         </tr>
                       </thead>
@@ -132,8 +126,8 @@ export function FichaCierre({
                   Finiquitos del contrato
                 </h3>
                 <p className="mb-3 text-sm text-ink-soft">
-                  Se imputan acá y restan del resultado final. No forman parte del costo mensual ni de la
-                  rentabilidad del Dashboard.
+                  Ya están dentro del consumo, en Recursos humanos. Si falta uno por pagar, agrégalo como
+                  proyectado para que el resultado lo considere antes de cerrar.
                 </p>
                 <PanelFiniquitos
                   de="contratos"
@@ -241,35 +235,42 @@ export function FichaCierre({
 }
 
 function Cifras({ d }: { d: DatosCierre }) {
+  const c = d.cifras;
   const pct = d.rentabilidadPct;
-  const tono = pct === null ? "" : pct < 0 ? "text-peligro" : "text-exito";
+  const activos = c.activosCapitalizados;
   const items: { etiqueta: string; valor: string; nota?: string; clase?: string }[] = [
-    { etiqueta: "Ingresos totales", valor: formatearMonto(d.ingresos), nota: "Estados de pago netos" },
+    { etiqueta: "Venta vigente", valor: c.ventaVigente === null ? "—" : formatearMonto(c.ventaVigente), nota: c.porCobrar === null ? "Sin monto total" : `Por cobrar ${formatearMonto(c.porCobrar)}` },
+    { etiqueta: "Cobrado", valor: formatearMonto(c.cobrado), nota: `El mandante pagó ${formatearMonto(c.pagadoMandante)}` },
     {
-      etiqueta: "Costos acumulados",
-      valor: formatearMonto(d.costos),
-      nota: d.reembolsable > 0 ? `${formatearMonto(d.reembolsable)} reembolsables aparte` : "Compras, servicios y personal",
+      etiqueta: "Consumo",
+      valor: formatearMonto(c.consumo),
+      nota: [
+        `Por pagar ${formatearMonto(c.porPagar)}`,
+        c.finiquitos > 0 && `incluye ${formatearMonto(c.finiquitos)} en finiquitos`,
+        c.reembolsable > 0 && `${formatearMonto(c.reembolsable)} reembolsables aparte`,
+      ].filter(Boolean).join(" · "),
     },
     {
-      etiqueta: "Finiquitos pagados",
-      valor: formatearMonto(d.finiquitos),
-      nota: `${d.listaFiniquitos.length} ${d.listaFiniquitos.length === 1 ? "finiquito" : "finiquitos"}`,
-    },
-    {
-      etiqueta: "Resultado económico",
+      etiqueta: "Resultado",
       valor: formatearMonto(d.resultado),
-      nota: "Ingresos − costos − finiquitos",
+      nota: `Cobrado menos consumo${pct === null ? "" : ` · ${pct.toLocaleString("es-CL")}% de lo cobrado`}`,
       clase: d.resultado < 0 ? "text-peligro" : "text-ink",
     },
     {
-      etiqueta: "Rentabilidad final",
-      valor: pct === null ? "—" : `${pct.toFixed(1)}%`,
-      nota: pct === null ? "Sin ventas" : "Sobre los ingresos",
-      clase: tono,
+      etiqueta: "Activos capitalizados",
+      valor: formatearMonto(activos.valor),
+      nota: activos.sinValor > 0 ? `${activos.sinValor} de ${activos.cantidad} sin valor cargado: no suman` : "A valor de compra",
+      clase: activos.sinValor > 0 ? "text-alerta" : "text-ink",
+    },
+    {
+      etiqueta: "Utilidad final",
+      valor: formatearMonto(d.utilidad),
+      nota: "Resultado más activos",
+      clase: d.utilidad < 0 ? "text-peligro" : "text-ink",
     },
   ];
   return (
-    <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+    <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {items.map((i) => (
         <div key={i.etiqueta} className="rounded-2xl border border-mist-deep bg-white p-4">
           <dt className="text-xs font-semibold uppercase tracking-[0.14em] text-ink-soft">{i.etiqueta}</dt>

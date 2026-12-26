@@ -1,19 +1,20 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { AnexosDelContrato } from "../AnexosDelContrato";
+import { AnexosDelContrato, FormularioAnexo } from "../AnexosDelContrato";
+import { CifrasUnidad } from "../control-de-gestion/CifrasUnidad";
 import { FichaCierre } from "../FichaCierre";
 import { CategoriasDelContrato } from "../CategoriasDelContrato";
 import { PlantillaDelContrato } from "../PlantillaDelContrato";
 import { FormularioContrato } from "../formularios/FormularioContrato";
-import { AnexosDesplegados, DetalleContrato } from "../FichaContrato";
+import { AnexosDesplegados, ChipEstadoAnexo, DetalleContrato } from "../FichaContrato";
 import { Chip, type Tono } from "../ui/Chip";
 import { DialogoAdjuntos } from "../ui/Adjuntos";
 import { AccionesFila, BotonNuevo, DialogoHistorial, useEdicion } from "../ui/Historial";
 import { Contenido, Encabezado, Resumen } from "../ui/Vista";
 import { useConsulta } from "@/lib/consulta";
-import { cargarAnexos, estadoVisibleAnexo, montoConSigno, type Anexo } from "@/lib/anexos";
-import { cargarContratos } from "@/lib/contratos";
+import { estadoVisibleAnexo, type Anexo } from "@/lib/anexos";
+import { cargarCifras, resultadoDe, textoPlazo, type DatosContratos, type FilaCifras, type Resultado, type Unidad } from "@/lib/cifras";
 import { usePuede } from "@/lib/sesion";
 import { diasHastaFecha, formatearFecha, formatearMonto, formatearUf } from "@/lib/formato";
 import {
@@ -54,7 +55,7 @@ const enVista: Record<Vista, (c: Contrato) => boolean> = {
 const textosVista: Record<Vista, { titulo: string; descripcion: string; vacio: string }> = {
   vigentes: {
     titulo: "Contratos vigentes",
-    descripcion: "La base del módulo: todo lo demás —estados de pago, facturas, compras y personal— cuelga de un contrato. El costo real no se escribe acá, se deduce de sus egresos.",
+    descripcion: "La base del módulo: todo lo demás —estados de pago, facturas, compras y personal— cuelga de un contrato. La venta se ingresa a mano; lo cobrado y el consumo salen de lo que se carga.",
     vacio: "No hay contratos vigentes.",
   },
   "por-cerrar": {
@@ -64,7 +65,7 @@ const textosVista: Record<Vista, { titulo: string; descripcion: string; vacio: s
   },
   cerrados: {
     titulo: "Contratos cerrados",
-    descripcion: "Cierre económico: ingresos, costos acumulados y finiquitos de cada contrato que terminó. Cerrar no borra nada; la venta histórica sigue en los informes.",
+    descripcion: "Cierre económico: lo cobrado, el consumo y la utilidad final de cada contrato que terminó. Cerrar no borra nada; la venta histórica sigue en los informes.",
     vacio: "Ningún contrato cerrado todavía.",
   },
 };
@@ -73,49 +74,23 @@ const textosVista: Record<Vista, { titulo: string; descripcion: string; vacio: s
 const porEstado = (a: Contrato, b: Contrato) =>
   ordenVigencia[a.vigencia] - ordenVigencia[b.vigencia] || a.nombre.localeCompare(b.nombre, "es");
 
-/**
- * Cuánto del monto contratado se lleva gastado.
- *
- * Antes esto comparaba el consumo contra el avance físico informado. Ese avance
- * dejó de existir —no había forma de mantenerlo al día y terminaba en cero—, y
- * una desviación contra cero no dice nada. Ahora es lo directo: qué proporción
- * del monto vigente ya se consumió.
- *
- * Los contratos recurrentes no tienen monto total, y ahí devuelve `null`: su
- * control es el margen del mes, no el consumo de un presupuesto que no existe.
- */
-function consumoPct(c: Contrato): number | null {
-  if (!c.montoVigente) return null;
-  return (c.costoReal / c.montoVigente) * 100;
-}
-
-/** Qué parte del monto vigente ya se cobró. Igual que el consumo: sin monto total no hay porcentaje. */
-function cobradoPct(c: Contrato): number | null {
-  if (!c.montoVigente) return null;
-  return (c.cobrado / c.montoVigente) * 100;
-}
+/** Qué parte de la venta vigente representa un monto. Nulo si no hay monto total contra qué medir. */
+const parteDeLaVenta = (r: Resultado, monto: number) => (r.ventaVigente ? (monto / r.ventaVigente) * 100 : null);
 
 const tonoConsumo = (pct: number) => (pct > 100 ? "peligro" : pct > 85 ? "alerta" : "exito");
 
 /**
- * Un indicador con su porcentaje y su barra: «Consumo del monto vigente» o
- * «Ingreso monto cobrado». El consumo se pinta por semáforo (pasarse es malo);
+ * Un porcentaje de la venta vigente con su barra. El consumo se pinta por semáforo (pasarse es malo);
  * lo cobrado va siempre en el color de la marca, porque cobrar más es bueno.
  */
 function Indicador({
   titulo,
   pct,
-  monto,
-  leyenda,
   tono,
-  grande = false,
 }: {
   titulo: string;
   pct: number;
-  monto: number;
-  leyenda: string;
   tono: "exito" | "alerta" | "peligro" | "marca";
-  grande?: boolean;
 }) {
   const texto = { exito: "text-exito", alerta: "text-alerta", peligro: "text-peligro", marca: "text-cyan-deep" }[tono];
   const barra = { exito: "bg-exito", alerta: "bg-alerta-vivo", peligro: "bg-peligro", marca: "bg-cyan-deep" }[tono];
@@ -123,10 +98,10 @@ function Indicador({
     <div>
       <div className="flex items-baseline justify-between gap-2 text-xs">
         <span className="text-ink-soft">{titulo}</span>
-        <span className={`font-semibold tabular-nums ${grande ? "font-display text-2xl" : ""} ${texto}`}>{pct.toFixed(0)}%</span>
+        <span className={`font-semibold tabular-nums ${texto}`}>{pct.toFixed(0)}%</span>
       </div>
       <div
-        className={`mt-1 overflow-hidden rounded-full bg-mist ${grande ? "h-2.5" : "h-1.5"}`}
+        className={`mt-1 overflow-hidden rounded-full bg-mist h-1.5`}
         role="progressbar"
         aria-label={titulo}
         aria-valuemin={0}
@@ -135,17 +110,16 @@ function Indicador({
       >
         <div className={`h-full rounded-full ${barra}`} style={{ width: `${Math.min(100, Math.max(0, pct))}%` }} />
       </div>
-      <p className="mt-1 text-xs tabular-nums text-ink-soft">
-        {formatearMonto(monto)} {leyenda}
-      </p>
     </div>
   );
 }
 
 export function VistaContratos({ vista }: { vista: Vista }) {
-  const { estado, recargar } = useConsulta<{ contratos: Contrato[]; anexos: Anexo[] }>(cargarContratosYAnexos);
+  const { estado, recargar } = useConsulta<DatosContratos>(() => cargarCifras());
   const edicion = useEdicion<Contrato>("contratos");
   const [anexos, setAnexos] = useState<Contrato | null>(null);
+  /* A qué se le agrega un adicional: al contrato, o a uno de sus anexos. */
+  const [adicional, setAdicional] = useState<{ contrato: Contrato; anexoId: string } | null>(null);
   const [plantilla, setPlantilla] = useState<Contrato | null>(null);
   const [categorias, setCategorias] = useState<Contrato | null>(null);
 
@@ -162,8 +136,8 @@ export function VistaContratos({ vista }: { vista: Vista }) {
           <>
             <Contenidos
               vista={vista}
-              filas={datos.contratos}
-              anexosTodos={datos.anexos}
+              datos={datos}
+              alAgregarAdicional={(contrato, anexoId = "") => setAdicional({ contrato, anexoId })}
               edicion={edicion}
               alVerAnexos={setAnexos}
               alCambiar={recargar}
@@ -184,6 +158,17 @@ export function VistaContratos({ vista }: { vista: Vista }) {
                 contrato={anexos}
                 alCerrar={() => setAnexos(null)}
                 alCambiar={recargar}
+              />
+            )}
+            {adicional && (
+              <FormularioAnexo
+                contrato={adicional.contrato}
+                anexo={null}
+                existentes={datos.anexos.filter((a) => a.contratoId === adicional.contrato.id)}
+                padreInicial={adicional.anexoId}
+                adicional
+                alCerrar={() => setAdicional(null)}
+                alGuardado={recargar}
               />
             )}
             {edicion.editando && (
@@ -221,15 +206,10 @@ export function VistaContratos({ vista }: { vista: Vista }) {
   );
 }
 
-async function cargarContratosYAnexos() {
-  const [contratos, anexos] = await Promise.all([cargarContratos(), cargarAnexos()]);
-  return { contratos, anexos };
-}
-
 function Contenidos({
   vista,
-  filas,
-  anexosTodos,
+  datos,
+  alAgregarAdicional,
   edicion,
   alVerAnexos,
   alCambiar,
@@ -237,14 +217,15 @@ function Contenidos({
   alVerCategorias,
 }: {
   vista: Vista;
-  filas: Contrato[];
-  anexosTodos: Anexo[];
+  datos: DatosContratos;
+  alAgregarAdicional: (c: Contrato, anexoId?: string) => void;
   edicion: ReturnType<typeof useEdicion<Contrato>>;
   alVerAnexos: (c: Contrato) => void;
   alCambiar: () => void;
   alVerPlantilla: (c: Contrato) => void;
   alVerCategorias: (c: Contrato) => void;
 }) {
+  const { contratos: filas, anexos: anexosTodos, unidades, filas: movimientos } = datos;
   const [cierre, setCierre] = useState<Contrato | null>(null);
 
   const visibles = useMemo(
@@ -252,16 +233,10 @@ function Contenidos({
     [filas, vista],
   );
 
-  const presupuesto = visibles.reduce((t, c) => t + (c.montoVigente ?? 0), 0);
-  const costo = visibles.reduce((t, c) => t + c.costoReal, 0);
-  const cobrado = visibles.reduce((t, c) => t + c.cobrado, 0);
-  /* Los porcentajes se miden solo sobre los contratos con monto total: un
-     recurrente no tiene monto, y su costo o su cobro inflaría el porcentaje. */
-  const conMontoVisibles = visibles.filter((c) => c.montoVigente);
-  const montoMedible = conMontoVisibles.reduce((t, c) => t + (c.montoVigente ?? 0), 0);
-  const costoMedible = conMontoVisibles.reduce((t, c) => t + c.costoReal, 0);
-  const cobradoMedible = conMontoVisibles.reduce((t, c) => t + c.cobrado, 0);
-  const sinMonto = visibles.length - conMontoVisibles.length;
+  const porId = new Map(visibles.map((c) => [c.id, c]));
+  const unidadDe = new Map(unidades.map((u) => [u.id, u]));
+  const deContratos = visibles.map((c) => unidadDe.get(c.id)).filter((u): u is Unidad => u !== undefined);
+  const deAnexos = unidades.filter((u) => u.anexoId !== null && porId.has(u.contratoId));
 
   const vigentes = filas.filter((c) => c.vigencia === "vigente");
   const porVencer = filas.filter((c) => c.vigencia === "por-vencer");
@@ -271,11 +246,14 @@ function Contenidos({
   // El anexo es un contrato más: sus cifras van aparte, nunca sumadas a las del contrato.
   const conMonto = filas.filter((c) => c.presupuesto > 0).length;
   const montoContratos = filas.reduce((t, c) => t + c.presupuesto, 0);
-  const anexosVigentes = anexosTodos.filter((a) => a.estado === "vigente");
+  /* Los adicionales no se cuentan: son parte de lo que aumentan. Lo mismo que
+     lista la sección Anexos. */
+  const principales = anexosTodos.filter((a) => a.padreId === null && !a.sumaAlContrato);
+  const anexosVigentes = principales.filter((a) => a.estado === "vigente");
   const anexosTerminados = anexosVigentes.filter((a) => estadoVisibleAnexo(a, anexosTodos).terminado).length;
-  const enNegociacion = anexosTodos.filter((a) => a.estado === "borrador").length;
-  const anulados = anexosTodos.filter((a) => a.estado === "anulado").length;
-  const montoAnexos = anexosVigentes.reduce((t, a) => t + montoConSigno(a.tipo, a.monto), 0);
+  const enNegociacion = principales.filter((a) => a.estado === "borrador").length;
+  const anulados = principales.filter((a) => a.estado === "anulado").length;
+  const montoAnexos = unidades.filter((u) => u.anexoId !== null).reduce((t, u) => t + (u.ventaVigente ?? 0), 0);
 
   return (
     <>
@@ -302,8 +280,8 @@ function Contenidos({
           },
           {
             etiqueta: "N° de anexos",
-            valor: String(anexosTodos.length),
-            nota: anexosTodos.length === 0
+            valor: String(principales.length),
+            nota: principales.length === 0
               ? "Sin anexos"
               : [
                   `${anexosVigentes.length - anexosTerminados} vigentes`,
@@ -315,49 +293,10 @@ function Contenidos({
           {
             etiqueta: "Monto de anexos",
             valor: anexosVigentes.length > 0 ? formatearMonto(montoAnexos) : "—",
-            nota: anexosVigentes.length === 0 ? "Sin anexos vigentes" : `${anexosVigentes.length} anexos vigentes`,
+            nota: anexosVigentes.length === 0 ? "Sin anexos vigentes" : "Venta vigente, con sus adicionales",
           },
         ]}
       />
-
-      {vista !== "cerrados" && montoMedible > 0 && (
-        <section
-          aria-label="Monto, costo y cobro de los contratos"
-          className="mb-6 grid gap-5 rounded-2xl border border-mist-deep bg-white p-5 md:grid-cols-3 lg:p-6"
-        >
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-ink-soft">Monto de los contratos</p>
-            <p className="mt-2 font-display text-2xl font-semibold leading-none tabular-nums text-ink">{formatearMonto(montoMedible)}</p>
-            <p className="mt-2 text-xs text-ink-soft">
-              Monto vigente de {conMontoVisibles.length} {conMontoVisibles.length === 1 ? "contrato" : "contratos"}, con sus anexos
-              {sinMonto > 0 && ` · ${sinMonto} sin monto total no entran en los porcentajes`}
-            </p>
-          </div>
-          <Indicador
-            grande
-            titulo="Consumo o costo real"
-            pct={(costoMedible / montoMedible) * 100}
-            monto={costoMedible}
-            leyenda="de costo real"
-            tono={tonoConsumo((costoMedible / montoMedible) * 100)}
-          />
-          <Indicador
-            grande
-            titulo="Ingreso cobrado"
-            pct={(cobradoMedible / montoMedible) * 100}
-            monto={cobradoMedible}
-            leyenda="de ingreso cobrado"
-            tono="marca"
-          />
-        </section>
-      )}
-
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-ink-soft">
-          {visibles.length} de {filas.length} contratos · monto {formatearMonto(presupuesto)} · costo{" "}
-          {formatearMonto(costo)} · cobrado {formatearMonto(cobrado)}
-        </p>
-      </div>
 
       {visibles.length === 0 ? (
         <p className="rounded-2xl border border-dashed border-mist-deep bg-white px-6 py-14 text-center text-sm text-ink-soft">
@@ -366,17 +305,19 @@ function Contenidos({
             : textosVista[vista].vacio}
         </p>
       ) : (
-        /* Tarjetas y no tabla: un nombre de contrato largo («Obras Civiles
-           Acceso Vial y Refuerzo Gasoducto Taltal…») deformaba todas las
-           columnas. En la tarjeta el nombre ocupa lo que necesita y las cifras
-           siguen alineadas debajo. */
-        <div className="grid items-start gap-4 lg:grid-cols-2">
+        <Seccion titulo="Contratos" cuantos={visibles.length} r={resultadoDe(deContratos, movimientos)}>
+          {/* Tarjetas y no tabla: un nombre de contrato largo («Obras Civiles
+              Acceso Vial y Refuerzo Gasoducto Taltal…») deformaba todas las
+              columnas. En la tarjeta el nombre ocupa lo que necesita. */}
           {visibles.map((c) => vista === "cerrados" ? (
             <TarjetaCierre key={c.id} c={c} alAbrir={() => setCierre(c)} />
           ) : (
             <TarjetaContrato
               key={c.id}
               c={c}
+              u={unidadDe.get(c.id)}
+              movimientos={movimientos}
+              alAgregarAdicional={() => alAgregarAdicional(c)}
               alCerrarContrato={() => setCierre(c)}
               edicion={edicion}
               alGestionarAnexos={() => alVerAnexos(c)}
@@ -385,11 +326,142 @@ function Contenidos({
               alVerCategorias={() => alVerCategorias(c)}
             />
           ))}
-        </div>
+        </Seccion>
+      )}
+
+      {deAnexos.length > 0 && (
+        <Seccion titulo="Anexos" cuantos={deAnexos.length} r={resultadoDe(deAnexos, movimientos)}>
+          {deAnexos.map((u) => (
+            <TarjetaDeAnexo
+              key={u.id}
+              u={u}
+              anexos={anexosTodos}
+              movimientos={movimientos}
+              alAgregarAdicional={vista === "cerrados" ? undefined : () => alAgregarAdicional(porId.get(u.contratoId)!, u.anexoId!)}
+              alGestionar={() => alVerAnexos(porId.get(u.contratoId)!)}
+            />
+          ))}
+        </Seccion>
       )}
 
       {cierre && <FichaCierre contrato={cierre} alCerrar={() => setCierre(null)} alCambiar={alCambiar} />}
     </>
+  );
+}
+
+/**
+ * Los contratos y los anexos van en secciones separadas, cada una con sus
+ * propias cifras: un anexo es un contrato más y no se suma al del que cuelga.
+ */
+function Seccion({ titulo, cuantos, r, children }: { titulo: string; cuantos: number; r: Resultado; children: React.ReactNode }) {
+  const [abierta, setAbierta] = useState(true);
+  const cifras: [string, number | null][] = [
+    ["Venta vigente", r.ventaVigente],
+    ["Cobrado", r.cobrado],
+    ["Por cobrar", r.porCobrar],
+    ["Consumo", r.consumo],
+    ["Por pagar", r.porPagar],
+    ["Margen actual", r.margen],
+  ];
+  return (
+    <section className="mb-8">
+      <button
+        type="button"
+        onClick={() => setAbierta((v) => !v)}
+        aria-expanded={abierta}
+        className="flex w-full flex-col gap-4 rounded-2xl border border-mist-deep bg-white p-5 text-left transition-colors hover:border-ink lg:p-6"
+      >
+        <span className="flex w-full items-center justify-between gap-3">
+          <span className="font-display text-lg font-semibold text-ink">
+            {titulo} <span className="text-sm font-normal tabular-nums text-ink-soft">({cuantos})</span>
+          </span>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"
+            className={`shrink-0 text-ink-soft transition-transform ${abierta ? "rotate-180" : ""}`}>
+            <path d="m6 9 6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </span>
+        <span className="grid w-full grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 xl:grid-cols-6">
+          {cifras.map(([etiqueta, monto]) => (
+            <span key={etiqueta} className="min-w-0">
+              <span className="block text-xs text-ink-soft">{etiqueta}</span>
+              <span className={`mt-0.5 block font-display text-base font-semibold tabular-nums ${monto !== null && monto < 0 ? "text-peligro" : "text-ink"}`}>
+                {monto === null ? "—" : formatearMonto(monto)}
+              </span>
+            </span>
+          ))}
+        </span>
+      </button>
+      {abierta && <div className="mt-4 grid items-start gap-4 lg:grid-cols-2">{children}</div>}
+    </section>
+  );
+}
+
+/** Lo que se mira de un contrato o de un anexo sin abrir nada: lo vendido, lo cobrado y lo gastado. */
+function CifrasDeTarjeta({ u, r, notaDelMonto }: { u: Unidad; r: Resultado; notaDelMonto?: string }) {
+  const consumo = parteDeLaVenta(r, r.consumo);
+  const cobrado = parteDeLaVenta(r, r.cobrado);
+  return (
+    <>
+      <dl className="mt-4 grid grid-cols-3 gap-3 border-t border-mist pt-4">
+        <Cifra
+          etiqueta="Venta vigente"
+          valor={r.ventaVigente === null ? "—" : formatearMonto(r.ventaVigente)}
+          nota={r.ventaVigente === null ? "sin monto total" : r.adicionales !== 0 ? `base ${formatearMonto(u.base ?? 0)} + adicionales ${formatearMonto(r.adicionales)}` : notaDelMonto}
+        />
+        <Cifra etiqueta="Cobrado" valor={formatearMonto(r.cobrado)} nota={r.porCobrar === null ? undefined : `por cobrar ${formatearMonto(r.porCobrar)}`} />
+        <Cifra etiqueta="Consumo" valor={formatearMonto(r.consumo)} nota={`por pagar ${formatearMonto(r.porPagar)}`} />
+      </dl>
+      {consumo !== null && cobrado !== null && (
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <Indicador titulo="Cobrado de la venta" pct={cobrado} tono="marca" />
+          <Indicador titulo="Consumo de la venta" pct={consumo} tono={tonoConsumo(consumo)} />
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Un anexo principal, con la misma tarjeta que un contrato. */
+function TarjetaDeAnexo({
+  u,
+  anexos,
+  movimientos,
+  alAgregarAdicional,
+  alGestionar,
+}: {
+  u: Unidad;
+  anexos: Anexo[];
+  movimientos: FilaCifras[];
+  alAgregarAdicional?: () => void;
+  alGestionar: () => void;
+}) {
+  const [abierto, setAbierto] = useState(false);
+  const a = anexos.find((x) => x.id === u.anexoId);
+  const r = resultadoDe([u], movimientos);
+  return (
+    <article className="flex flex-col rounded-2xl border border-mist-deep bg-white p-5 lg:p-6">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="font-display text-base font-semibold leading-snug text-ink">{u.nombre}</h3>
+          <p className="mt-1 text-xs text-ink-soft">
+            Anexo{a ? ` N° ${a.numero}` : ""} de {u.contrato} · {u.contratoId}
+          </p>
+        </div>
+        {a && <ChipEstadoAnexo a={a} todos={anexos} />}
+      </div>
+      <p className="mt-2 text-xs text-ink-soft">{textoPlazo(u)}</p>
+      <CifrasDeTarjeta u={u} r={r} />
+      <div className="mt-4 flex flex-wrap gap-2 border-t border-mist pt-3">
+        <Desplegar abierto={abierto} onClick={() => setAbierto((v) => !v)}>Detalle</Desplegar>
+        {alAgregarAdicional && <BotonTarjeta onClick={alAgregarAdicional}>Agregar adicional</BotonTarjeta>}
+        <BotonTarjeta onClick={alGestionar} permiso={null}>Ver anexos del contrato</BotonTarjeta>
+      </div>
+      {abierto && (
+        <div className="mt-3 rounded-xl bg-mist/40 p-4">
+          <CifrasUnidad u={u} r={r} />
+        </div>
+      )}
+    </article>
   );
 }
 
@@ -424,22 +496,25 @@ function TarjetaCierre({ c, alAbrir }: { c: Contrato; alAbrir: () => void }) {
   );
 }
 
-function BotonCerrar({ onClick }: { onClick: () => void }) {
+function BotonTarjeta({ onClick, permiso = "contratos.editar", children }: { onClick: () => void; permiso?: "contratos.editar" | null; children: React.ReactNode }) {
   const puede = usePuede("contratos.editar");
-  if (!puede) return null;
+  if (permiso && !puede) return null;
   return (
     <button
       type="button"
       onClick={onClick}
       className="min-h-9 rounded-full border border-mist-deep px-3 py-1.5 text-xs font-semibold text-ink-soft transition-colors hover:border-ink hover:text-ink"
     >
-      Cerrar contrato
+      {children}
     </button>
   );
 }
 
 function TarjetaContrato({
   c,
+  u,
+  movimientos,
+  alAgregarAdicional,
   edicion,
   alGestionarAnexos,
   alCambiar,
@@ -448,6 +523,9 @@ function TarjetaContrato({
   alCerrarContrato,
 }: {
   c: Contrato;
+  u: Unidad | undefined;
+  movimientos: FilaCifras[];
+  alAgregarAdicional: () => void;
   alCerrarContrato: () => void;
   edicion: ReturnType<typeof useEdicion<Contrato>>;
   alGestionarAnexos: () => void;
@@ -455,8 +533,7 @@ function TarjetaContrato({
   alVerPlantilla: () => void;
   alVerCategorias: () => void;
 }) {
-  const pct = consumoPct(c);
-  const pctCobrado = cobradoPct(c);
+  const r = u ? resultadoDe([u], movimientos) : null;
   // Una sola ficha abierta a la vez: detalle o anexos.
   const [abierto, setAbierto] = useState<"detalle" | "anexos" | null>(null);
   const alternar = (que: "detalle" | "anexos") => setAbierto((a) => (a === que ? null : que));
@@ -488,27 +565,12 @@ function TarjetaContrato({
                 ? `empieza en ${Math.max(0, diasHastaFecha(c.inicio))} días`
                 : `${c.diasRestantes} días restantes`}{" "}
           · {c.inicio ? `inicio ${formatearFecha(c.inicio)} · ` : ""}término {formatearFecha(c.terminoVigente)}
-          {c.diasPlazoTotal !== null && ` · ${c.diasPlazoTotal} días de plazo`}
+          {u && c.vigencia !== "por-comenzar" && c.inicio && ` · ${textoPlazo(u)}`}
         </span>
       </p>
 
-      <dl className="mt-4 grid grid-cols-3 gap-3 border-t border-mist pt-4">
-        <Cifra etiqueta="Monto vigente" valor={c.montoVigente === null ? "—" : formatearMonto(c.montoVigente)}
-          nota={c.montoAnexos !== 0 ? `base ${formatearMonto(c.presupuesto)} ${c.montoAnexos > 0 ? "+" : "−"} ${formatearMonto(Math.abs(c.montoAnexos))} adicionales` : c.montoVigente === null ? "sin monto total" : c.moneda === "UF" && c.montoUf ? `${formatearUf(c.montoUf)} UF a la UF de hoy` : undefined} />
-        <Cifra etiqueta="Costo real" valor={formatearMonto(c.costoReal)} />
-        <Cifra etiqueta="Cobrado" valor={formatearMonto(c.cobrado)}
-          nota={c.facturado > c.cobrado ? `${formatearMonto(c.facturado - c.cobrado)} facturado por cobrar` : undefined} />
-      </dl>
-      <p className="mt-2 text-xs text-ink-soft">
-        {formatearMonto(c.costoCompras)} compras · {formatearMonto(c.costoServicios)} servicios ·{" "}
-        {formatearMonto(c.costoPersonal)} personal
-      </p>
-
-      {pct !== null && pctCobrado !== null && (
-        <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          <Indicador titulo="Consumo del monto vigente" pct={pct} monto={c.costoReal} leyenda="de costo real" tono={tonoConsumo(pct)} />
-          <Indicador titulo="Ingreso monto cobrado" pct={pctCobrado} monto={c.cobrado} leyenda="de ingreso cobrado" tono="marca" />
-        </div>
+      {u && r && (
+        <CifrasDeTarjeta u={u} r={r} notaDelMonto={c.moneda === "UF" && c.montoUf ? `${formatearUf(c.montoUf)} UF a la UF de hoy` : undefined} />
       )}
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-mist pt-3">
@@ -517,7 +579,8 @@ function TarjetaContrato({
           <Desplegar abierto={abierto === "anexos"} onClick={() => alternar("anexos")}>
             Anexos{c.anexos > 0 ? ` (${c.anexos})` : ""}
           </Desplegar>
-          <BotonCerrar onClick={alCerrarContrato} />
+          <BotonTarjeta onClick={alAgregarAdicional}>Agregar adicional</BotonTarjeta>
+          <BotonTarjeta onClick={alCerrarContrato}>Cerrar contrato</BotonTarjeta>
         </div>
         <div className="flex items-center gap-1">
           <BotonIcono titulo="Categorías de costo: de qué se compone el costo de este contrato" onClick={alVerCategorias}>
@@ -539,6 +602,11 @@ function TarjetaContrato({
         </div>
       </div>
 
+      {abierto === "detalle" && u && r && (
+        <div className="mt-3 rounded-xl bg-mist/40 p-4">
+          <CifrasUnidad u={u} r={r} />
+        </div>
+      )}
       {abierto === "detalle" && <DetalleContrato c={c} alEditar={() => edicion.abrirEdicion(c)} />}
       {abierto === "anexos" && (
         <AnexosDesplegados

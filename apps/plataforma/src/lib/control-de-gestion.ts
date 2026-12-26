@@ -5,16 +5,8 @@ import type { Condiciones } from "./condiciones";
 
 
 /**
- * Datos del Dashboard.
- *
- * Ninguno se escribe a mano: salen de dos vistas que suman lo que se carga en
- * Ingresos y Egresos.
- *
- *   facturacion_mensual  ←  facturas emitidas
- *   contratos_resumen    ←  contratos + compras + servicios + personal
- *
- * Por eso el Dashboard no tiene "sus" números: si un total no cuadra, el dato
- * que hay que corregir está en la vista donde se carga, no acá.
+ * Los tipos de un contrato. Sus cifras (cobrado, consumo, por pagar…) están en
+ * `lib/cifras`.
  */
 
 export type Periodo = "trimestre" | "semestre" | "anio";
@@ -54,16 +46,6 @@ export type Contrato = {
   /** Avance físico informado, 0–100. */
   avance: number;
   presupuesto: number;
-  /** Compras ordinarias + costo de personal. Deducido, no almacenado. */
-  costoReal: number;
-  costoCompras: number;
-  costoServicios: number;
-  /** Se le recupera al mandante, así que va aparte del costo real. */
-  costoReembolsable: number;
-  costoPersonal: number;
-  facturado: number;
-  /** Ingreso efectivamente cobrado: estados de pago pagados, neto. Lo que entró, no lo emitido. */
-  cobrado: number;
   estado: EstadoContrato;
   termino: string;
   /** Puntual o permanente. */

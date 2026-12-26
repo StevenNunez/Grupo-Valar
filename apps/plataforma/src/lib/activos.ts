@@ -419,7 +419,11 @@ export type LineaDeCompra = {
 /** Busca líneas de costo por detalle o proveedor (las 30 más recientes que coinciden). */
 export async function buscarLineasDeCompra(texto: string, contrato: string): Promise<LineaDeCompra[]> {
   const t = limpiarBusqueda(texto);
-  let q = supabase.from("costos_unificados").select("id, contrato_id, fecha, tercero, detalle, neto, es_activo, tipo");
+  /* Sin sueldos ni finiquitos: no son compras y no pueden ser un activo. */
+  let q = supabase
+    .from("costos_unificados")
+    .select("id, contrato_id, fecha, tercero, detalle, neto, es_activo, tipo")
+    .neq("familia", "personal");
   if (t) q = q.or(`detalle.ilike.*${t}*,tercero.ilike.*${t}*`);
   if (contrato !== "todos") q = q.eq("contrato_id", contrato);
   const { data, error } = await q.order("fecha", { ascending: false, nullsFirst: false }).limit(30);

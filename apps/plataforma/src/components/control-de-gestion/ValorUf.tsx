@@ -1,7 +1,7 @@
 "use client";
 
 import { useConsulta } from "@/lib/consulta";
-import { cargarEstadoUf, type EstadoUf } from "@/lib/dashboard";
+import { cargarEstadoUf, type EstadoUf } from "@/lib/uf";
 import { diasDesde, formatearFecha } from "@/lib/formato";
 
 /* ── Valor de la UF ───────────────────────────────────────────────────────── */

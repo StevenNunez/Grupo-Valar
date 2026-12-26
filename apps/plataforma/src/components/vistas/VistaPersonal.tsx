@@ -181,6 +181,7 @@ function Contenidos({
   const costoParada = visibles.reduce((t, f) => t + Math.min(f.montosHh.monto_hh_parada_planta, f.horasExtraMonto), 0);
   const costoOrdinario = costo - costoParada;
   const finiquitos = finiquitosVisibles.reduce((t, f) => t + f.total, 0);
+  const proyectados = finiquitosVisibles.filter((f) => f.estado === "proyectado").reduce((t, f) => t + f.total, 0);
   const conReserva = finiquitosVisibles.filter((f) => f.conReserva);
   const horas = visibles.reduce((t, f) => t + f.horasHombre, 0);
 
@@ -225,14 +226,14 @@ function Contenidos({
         f.otrosHaberesDetalle.map((o) => `${o.concepto}: ${o.monto}`).join(" / "),
         f.remuneraciones, f.leyesSociales, f.descuentoTrabajador, f.aportePatronal, f.costoTotal,
       ]);
-    /* Los finiquitos van debajo, con su propio encabezado: son otra cosa y no suman al costo. */
+    /* Los finiquitos van debajo, con su propio encabezado: suman a Recursos humanos, pero no a la nómina del mes. */
     const filasFiniquitos = finiquitosInforme.length === 0 ? [] : [
       [],
-      ["FINIQUITOS (informativo, no suman al costo)"],
-      ["Período", "Contrato / anexo", "Trabajador", "RUT", "Cargo", "Causal", "Fecha de pago", "Indemnización años de servicio", "Indemnización aviso previo", "Feriado proporcional", "Otros", "Total", "Con reserva", "Detalle de la reserva"],
+      ["FINIQUITOS (aparte de la nómina; suman a Recursos humanos)"],
+      ["Período", "Contrato / anexo", "Trabajador", "RUT", "Cargo", "Causal", "Estado", "Fecha de pago", "Indemnización años de servicio", "Indemnización aviso previo", "Feriado proporcional", "Otros", "Total", "Con reserva", "Detalle de la reserva"],
       ...[...finiquitosInforme].sort((a, b) => a.periodo.localeCompare(b.periodo)).map((f) => [
         f.periodo.slice(0, 7), f.unidad, f.trabajador, f.rut, f.cargo, causalesFiniquito.find((c) => c.id === f.causal)?.titulo ?? "",
-        f.fechaPago, f.indemnizacionAnios, f.indemnizacionAviso, f.feriadoProporcional, f.otrosMontos, f.total, f.conReserva ? "Sí" : "No", f.reservaDetalle,
+        f.estado === "proyectado" ? "Proyectado" : "Pagado", f.fechaPago, f.indemnizacionAnios, f.indemnizacionAviso, f.feriadoProporcional, f.otrosMontos, f.total, f.conReserva ? "Sí" : "No", f.reservaDetalle,
       ]),
     ];
     descargarCsv(
@@ -262,7 +263,7 @@ function Contenidos({
           {
             etiqueta: "Pago de personal",
             valor: formatearMonto(costo),
-            nota: `${cuando} · haberes ${formatearMonto(remuneraciones)} · aporte patronal ${formatearMonto(aporte)} · sin finiquitos`,
+            nota: `${cuando} · haberes ${formatearMonto(remuneraciones)} · aporte patronal ${formatearMonto(aporte)} · los finiquitos van aparte`,
           },
           {
             etiqueta: "Parada de planta",
@@ -282,7 +283,7 @@ function Contenidos({
           {
             etiqueta: "Finiquitos",
             valor: formatearMonto(finiquitos),
-            nota: `Informativo, no suma al costo · ${finiquitosVisibles.length} ${finiquitosVisibles.length === 1 ? "finiquito" : "finiquitos"}${conReserva.length > 0 ? ` · ${conReserva.length} con reserva de derechos` : ""}`,
+            nota: `${proyectados > 0 ? `${formatearMonto(proyectados)} proyectados · ` : ""}${finiquitosVisibles.length} ${finiquitosVisibles.length === 1 ? "finiquito" : "finiquitos"}${conReserva.length > 0 ? ` · ${conReserva.length} con reserva de derechos` : ""}`,
             acento: conReserva.length > 0 ? "aviso" : undefined,
           },
         ]}

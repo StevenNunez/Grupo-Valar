@@ -23,7 +23,7 @@ import { Panel } from "./ui/Vista";
 import { actualizar, crearConId } from "@/lib/crud";
 import { categoriasDe, type Categoria } from "@/lib/categorias";
 import { opcionesDeContrato, type ContratoBreve } from "@/lib/contratos";
-import { causalesFiniquito, type CausalFiniquito, type Finiquito } from "@/lib/finiquitos";
+import { causalesFiniquito, estadosFiniquito, type CausalFiniquito, type EstadoFiniquito, type Finiquito } from "@/lib/finiquitos";
 import { formatearFecha, formatearMonto, formatearPesos, mesLargo } from "@/lib/formato";
 
 /**
@@ -96,7 +96,11 @@ export function PanelFiniquitos({
       celda: (f) => (
         <>
           <span className="block whitespace-nowrap text-ink-soft">{mesLargo(f.periodo)}</span>
-          {f.fechaPago && <span className="text-xs text-ink-soft">pagado {formatearFecha(f.fechaPago)}</span>}
+          {f.estado === "proyectado" ? (
+            <span className="text-xs font-semibold text-alerta">Proyectado, por pagar</span>
+          ) : (
+            f.fechaPago && <span className="text-xs text-ink-soft">pagado {formatearFecha(f.fechaPago)}</span>
+          )}
         </>
       ),
     },
@@ -105,7 +109,7 @@ export function PanelFiniquitos({
       titulo: "Causal",
       celda: (f) => <span className="text-ink-soft">{causalesFiniquito.find((c) => c.id === f.causal)?.titulo.replace(/ \(art\..*\)$/, "") ?? "—"}</span>,
     },
-    { clave: "total", titulo: "Total pagado", derecha: true, celda: (f) => <span className="font-semibold text-ink">{formatearMonto(f.total)}</span> },
+    { clave: "total", titulo: "Total", derecha: true, celda: (f) => <span className="font-semibold text-ink">{formatearMonto(f.total)}</span> },
     {
       clave: "acciones",
       titulo: "",
@@ -127,7 +131,7 @@ export function PanelFiniquitos({
     <>
       <Panel
         titulo="Finiquitos"
-        nota="Un registro por trabajador, en el mes en que se paga. Es informativo: no suma al costo mensual ni al del contrato, y sirve para el cierre del contrato. El finiquito firmado se adjunta con el clip."
+        nota="Un registro por trabajador, en el mes en que se paga. Suma a Recursos humanos, siempre desglosado; uno proyectado queda como por pagar. El finiquito firmado se adjunta con el clip."
         filtros={<BotonNuevo permiso={PERMISO} onClick={edicion.abrirNuevo}>Nuevo finiquito</BotonNuevo>}
       >
         <Tabla
@@ -172,6 +176,7 @@ const mesActual = () => new Date().toISOString().slice(0, 8) + "01";
 type Borrador = {
   contrato_id: string;
   anexo_id: string;
+  estado: EstadoFiniquito;
   periodo: string;
   fecha_pago: string;
   trabajador: string;
@@ -208,6 +213,7 @@ function FormularioFiniquito({
       ? {
           contrato_id: registro.contratoId ?? "",
           anexo_id: registro.anexoId ?? "",
+          estado: registro.estado,
           periodo: registro.periodo,
           fecha_pago: registro.fechaPago ?? "",
           trabajador: registro.trabajador,
@@ -225,6 +231,7 @@ function FormularioFiniquito({
       : {
           contrato_id: de === "contratos" ? (contratos[0]?.id ?? "") : "",
           anexo_id: "",
+          estado: "pagado",
           periodo: mesActual(),
           fecha_pago: "",
           trabajador: "",
@@ -252,13 +259,13 @@ function FormularioFiniquito({
     e.preventDefault();
     if (!d.trabajador.trim()) return f.setError("Indica a quién corresponde el finiquito.");
     if (de === "contratos" && !d.contrato_id) return f.setError("Elige el contrato.");
-    if (total <= 0) return f.setError("Ingresa al menos un monto del finiquito.");
 
     const fila = {
       contrato_id: de === "contratos" ? d.contrato_id : null,
       anexo_id: de === "contratos" ? d.anexo_id || null : null,
+      estado: d.estado,
       periodo: d.periodo,
-      fecha_pago: d.fecha_pago || null,
+      fecha_pago: d.estado === "pagado" ? d.fecha_pago || null : null,
       trabajador: d.trabajador.trim(),
       rut: d.rut.trim() || null,
       cargo: d.cargo.trim() || null,
@@ -297,8 +304,8 @@ function FormularioFiniquito({
         titulo={editando ? "Editar finiquito" : "Nuevo finiquito"}
         descripcion={
           de === "contratos"
-            ? "Lo que se pagó al terminar la relación laboral. Es informativo: no suma al costo del contrato, queda para su cierre."
-            : "Lo que se pagó al terminar la relación laboral. Es informativo: no suma al costo de Oficina Central."
+            ? "Lo que se paga al terminar la relación laboral. Suma a Recursos humanos del contrato, aparte de la nómina del mes."
+            : "Lo que se paga al terminar la relación laboral. Suma a los gastos de Oficina Central, aparte de la nómina del mes."
         }
         abierto
         alCerrar={alCerrar}
@@ -327,8 +334,15 @@ function FormularioFiniquito({
               {...f.campo("causal")}
             />
 
-            <CampoMes etiqueta="Mes" requerido ayuda="El mes en que se paga. Es informativo: no cuenta como costo." {...f.campo("periodo")} />
-            <CampoFecha etiqueta="Fecha de pago" ayuda="Opcional, la del finiquito firmado." {...f.campo("fecha_pago")} />
+            <CampoSeleccion
+              etiqueta="Estado"
+              requerido
+              opciones={estadosFiniquito}
+              ayuda="Uno proyectado ya cuenta en el consumo y queda por pagar."
+              {...f.campo("estado")}
+            />
+            <CampoMes etiqueta="Mes" requerido ayuda={d.estado === "proyectado" ? "El mes en que se espera pagar." : "El mes en que se paga: ahí cuenta como gasto."} {...f.campo("periodo")} />
+            {d.estado === "pagado" && <CampoFecha etiqueta="Fecha de pago" ayuda="Opcional, la del finiquito firmado." {...f.campo("fecha_pago")} />}
 
             <Ancho>
               <div className="border-t border-mist pt-5">
@@ -347,6 +361,9 @@ function FormularioFiniquito({
                 <span className="font-display text-sm font-semibold uppercase tracking-[0.12em] text-ink">Total del finiquito</span>
                 <span className="font-display text-xl font-semibold tabular-nums text-ink">{formatearPesos(total)}</span>
               </p>
+              {total === 0 && (
+                <p className="mt-2 text-xs text-alerta">Se guardará en $0. Si después se conoce el monto, se edita.</p>
+              )}
             </Ancho>
 
             <Ancho>

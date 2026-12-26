@@ -1,7 +1,40 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { cargarEstadoUf, type EstadoUf } from "./dashboard";
+import { supabase } from "./supabase";
+
+export type EstadoUf = {
+  valorHoy: number;
+  fechaValor: string;
+  ultimoDiaCargado: string;
+  diasCargados: number;
+  ultimaCorrida: string | null;
+};
+
+/**
+ * Qué UF rige y hasta qué día está cargada la serie.
+ *
+ * Importa porque Torres factura en UF: si la serie se quedó atrás, el ingreso
+ * del mes se valoriza con un valor viejo. La trae una tarea programada de la
+ * base. Devuelve `null` en vez de reventar: es un dato de contexto, no puede
+ * impedir que la pantalla se dibuje.
+ */
+export async function cargarEstadoUf(): Promise<EstadoUf | null> {
+  const { data, error } = await supabase
+    .from("uf_estado")
+    .select("valor_hoy, fecha_valor, ultimo_dia_cargado, dias_cargados, ultima_corrida")
+    .maybeSingle();
+
+  if (error || !data || data.valor_hoy === null) return null;
+
+  return {
+    valorHoy: Number(data.valor_hoy),
+    fechaValor: data.fecha_valor as string,
+    ultimoDiaCargado: data.ultimo_dia_cargado as string,
+    diasCargados: Number(data.dias_cargados),
+    ultimaCorrida: (data.ultima_corrida as string | null) ?? null,
+  };
+}
 
 /**
  * La UF de hoy, para mostrar en pesos lo que se pacta en UF.

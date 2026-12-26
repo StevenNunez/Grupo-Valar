@@ -1,7 +1,6 @@
 "use client";
 
 import { supabase } from "./supabase";
-import { todasLasFilas } from "./paginar";
 import type { PlantillaEdp } from "./plantillas-edp";
 import type { Condiciones } from "./condiciones";
 import type {
@@ -118,49 +117,24 @@ export function opcionesDeContrato(contratos: ContratoBreve[]) {
   }));
 }
 
-type EdpPagado = { contrato_id: string; monto_neto: number; monto_cobrado: number; retenciones: number };
-
 /**
- * Cuánto se le ha cobrado de verdad al mandante en cada contrato, neto.
+ * Los contratos con su monto, su plazo y su vigencia.
  *
- * Cuenta solo los EDP pagados, por su `monto_cobrado`. Los EDP que se marcaron
- * pagados antes de la plataforma (o sin factura) quedaron con `monto_cobrado`
- * en 0; para ellos vale lo mismo que pone el trigger al pagar una factura
- * (0067): el neto menos las retenciones.
+ * Lee `contratos_detalle`, que suma los adicionales: un contrato muta, y el
+ * monto que rige hoy no es el que se firmó. Lo cobrado y lo gastado no vienen
+ * acá: salen de `lib/cifras`, la misma cuenta para todas las pantallas.
  */
-export function cobradoPorContrato(filas: EdpPagado[]): Map<string, number> {
-  const total = new Map<string, number>();
-  for (const e of filas) {
-    const cobrado = Number(e.monto_cobrado) > 0
-      ? Number(e.monto_cobrado)
-      : Math.max(Number(e.monto_neto) - Number(e.retenciones ?? 0), 0);
-    total.set(e.contrato_id, (total.get(e.contrato_id) ?? 0) + cobrado);
-  }
-  return total;
-}
-
-/**
- * Contratos con su costo real deducido y su vigencia.
- *
- * Lee `contratos_detalle`, que monta sobre `contratos_resumen` y le suma lo que
- * mueven los anexos: un contrato muta, y el monto que rige hoy no es el que
- * se firmó.
- */
-export async function cargarContratos(): Promise<Contrato[]> {
-  const [detalle, configuracion, pagados] = await Promise.all([
-    supabase.from("contratos_detalle").select("*").order("termino"),
+export async function cargarContratos(contratoId?: string): Promise<Contrato[]> {
+  const enDetalle = supabase
+    .from("contratos_detalle")
+    .select(
+      "id, nombre, cliente, faena, avance, presupuesto, estado, termino, modalidad, tipo, inicio, vigencia, dias_restantes, " +
+        "dias_plazo_total, anexos, monto_anexos, dias_anexos, monto_vigente, termino_vigente, cerrado_en, cierre_observaciones",
+    );
+  const [detalle, configuracion] = await Promise.all([
+    (contratoId ? enDetalle.eq("id", contratoId) : enDetalle).order("termino"),
     supabase.from("contratos").select("id, nombre_corto, plantilla_edp, edp_campos, condiciones, moneda, monto_uf"),
-    /* Lo cobrado sale de los EDP pagados. Si falla, el contrato sale igual con cobrado 0. */
-    todasLasFilas<EdpPagado>((d, h) =>
-      supabase
-        .from("estados_pago")
-        .select("contrato_id, monto_neto, monto_cobrado, retenciones")
-        .eq("estado", "pagado")
-        .order("id")
-        .range(d, h),
-    ),
   ]);
-  const cobrado = cobradoPorContrato(pagados.data ?? []);
 
   const error = detalle.error ?? configuracion.error;
   if (error) throw new Error(error.message);
@@ -169,10 +143,8 @@ export async function cargarContratos(): Promise<Contrato[]> {
 
   type Fila = {
     id: string; nombre: string; cliente: string; faena: string;
-    avance: number; presupuesto: number; costo_real: number;
-    costo_compras: number; costo_servicios: number;
-    costo_reembolsable: number; costo_personal: number;
-    facturado: number; estado: EstadoContrato; termino: string;
+    avance: number; presupuesto: number;
+    estado: EstadoContrato; termino: string;
     modalidad: Modalidad;
     tipo: FormaContrato;
     inicio: string | null;
@@ -185,7 +157,7 @@ export async function cargarContratos(): Promise<Contrato[]> {
   };
 
   // Oficina Central (0122) no es un contrato: no va en la lista ni en sus cifras.
-  return ((detalle.data ?? []) as Fila[]).filter((c) => !esOficina(c.id)).map((c) => ({
+  return ((detalle.data ?? []) as unknown as Fila[]).filter((c) => !esOficina(c.id)).map((c) => ({
     id: c.id,
     plantillaEdp: plantillas.get(c.id) ?? "general",
     camposEdp: (config.get(c.id)?.edp_campos as string[] | null) ?? [],
@@ -198,13 +170,6 @@ export async function cargarContratos(): Promise<Contrato[]> {
     faena: c.faena,
     avance: c.avance,
     presupuesto: c.presupuesto,
-    costoReal: c.costo_real,
-    costoCompras: c.costo_compras,
-    costoServicios: c.costo_servicios,
-    costoReembolsable: c.costo_reembolsable,
-    costoPersonal: c.costo_personal,
-    facturado: c.facturado,
-    cobrado: cobrado.get(c.id) ?? 0,
     estado: c.estado,
     termino: c.termino,
     modalidad: c.modalidad,

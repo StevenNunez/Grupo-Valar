@@ -2,15 +2,9 @@
 
 import { useFiltro } from "@/lib/vista-guardada";
 import { useMemo, useState } from "react";
-import { FichaDeCiclo, type Documento, type Editable } from "../CicloDeIngreso";
-import {
-  EstadoPagoImprimible,
-  FacturaImprimible,
-  OrdenDelMandanteImprimible,
-} from "../DocumentosDelCiclo";
+import { FichaEstadoPago } from "../FichaEstadoPago";
+import { EstadoPagoImprimible } from "../DocumentosDelCiclo";
 import { FormularioEstadoPago } from "../formularios/FormularioEstadoPago";
-import { FormularioFactura } from "../formularios/FormularioFactura";
-import { FormularioOrdenCompra } from "../formularios/FormularioOrdenCompra";
 import { DialogoAdjuntos } from "../ui/Adjuntos";
 import { BotonNuevo } from "../ui/Historial";
 import { Impresion } from "../ui/Impresion";
@@ -21,48 +15,29 @@ import { useConsulta } from "@/lib/consulta";
 import { cargarContratosBreve, type ContratoBreve } from "@/lib/contratos";
 import { useUsuario } from "@/lib/sesion";
 import { formatearMonto, mesLargo } from "@/lib/formato";
-import {
-  cargarCiclo,
-  facturaDelCiclo,
-  nombreEdp,
-  ordenDelCiclo,
-  type Ciclo,
-  type Etapa,
-} from "@/lib/ingresos";
+import { cargarCiclo, nombreEdp, pagadoPorMandante, situacionEp, type Ciclo, type SituacionEp } from "@/lib/ingresos";
 
 /**
- * Estado de Pago: acá se hace el ciclo completo.
+ * Estados de pago: qué se presentó y qué ya pagó el mandante.
  *
- * El flujo de Valar es una cadena —sin estado de pago no hay orden de compra, y
- * sin orden no se factura— y esta es la pantalla donde se recorre entera. Cada
- * ficha se abre y muestra las tres etapas, cada una habilitada por la anterior.
- *
- * Órdenes de Compra y Facturas quedan como listados para consultar. Emitir se
- * emite desde acá, que es donde se ve de dónde viene cada cosa.
+ * Al presentarlo cuenta como cobrado. Después solo cambia una cosa, si está
+ * pagado o pendiente de pago, y se marca en la misma ficha con su fecha.
  */
 
-type Filtrado = "todos" | "presentado" | "documento" | "orden" | "factura" | "cobro" | "cerrado";
+type Filtrado = "todos" | SituacionEp;
 
-/* Filtro secundario: lo primario es el período y el contrato. */
 const opciones: { id: Filtrado; titulo: string }[] = [
   { id: "todos", titulo: "Todos" },
-  { id: "presentado", titulo: "Presentados" },
-  { id: "documento", titulo: "Con documento pendiente" },
-  { id: "orden", titulo: "Sin orden" },
-  { id: "factura", titulo: "Sin factura" },
-  { id: "cobro", titulo: "Pendiente de pago" },
-  { id: "cerrado", titulo: "Pagados" },
+  { id: "pendiente", titulo: "Pendientes de pago" },
+  { id: "pagado", titulo: "Pagados" },
+  { id: "rechazado", titulo: "Rechazados" },
 ];
 
-/* El flujo pide la OC antes de la factura, pero la falta de factura se cuenta
-   igual aunque todavía no haya OC: de lo contrario "Sin factura" daba 0 con
-   muchos EP sin facturar. Un EP rechazado no espera documentos. */
 /* El período de un EP puede venir con cualquier día del mes; el filtro cuenta meses. */
 const delMes = (fecha: string) => `${fecha.slice(0, 7)}-01`;
-const sinOrden = (c: Ciclo) => c.estado !== "rechazado" && !c.ordenId;
-const sinFactura = (c: Ciclo) => c.estado !== "rechazado" && !c.facturaId;
-const documentoPendiente = (c: Ciclo) => sinOrden(c) || sinFactura(c);
-const pagado = (c: Ciclo) => c.etapa === "cerrado";
+const vivos = (ls: Ciclo[]) => ls.filter((c) => situacionEp(c) !== "rechazado");
+const presentadoDe = (ls: Ciclo[]) => vivos(ls).reduce((t, c) => t + c.montoNeto, 0);
+const pagadoDe = (ls: Ciclo[]) => ls.reduce((t, c) => t + pagadoPorMandante(c), 0);
 
 type Datos = { ciclos: Ciclo[]; contratos: ContratoBreve[]; campos: CampoContrato[] };
 
@@ -77,38 +52,23 @@ async function cargar(): Promise<Datos> {
 
 export function VistaEstadosPago() {
   const usuario = useUsuario();
-  const { estado, recargar } = useConsulta<Datos>(cargar, `${usuario.id}:${usuario.empresa}:estados-de-pago-v2`);
+  const { estado, recargar } = useConsulta<Datos>(cargar, `${usuario.id}:${usuario.empresa}:estados-de-pago-v3`);
 
   /* Solo una ficha abierta a la vez: con varias desplegadas el listado deja de
      servir para lo que se usa, que es encontrar el EP que falta. */
   const [abierta, setAbierta] = useState<string | null>(null);
-  /* Qué se está editando: un EDP nuevo, o alguno de los tres registros de una
-     ficha. Los tres reusan el formulario que ya tiene cada tabla. */
-  const [editando, setEditando] = useState<{ ciclo: Ciclo; que: Editable } | "nuevo" | null>(null);
-
-  /* Los respaldos cuelgan de tres tablas distintas según la etapa, así que el
-     diálogo lleva la tabla consigo. */
-  const [adjuntos, setAdjuntos] = useState<{
-    tabla: string;
-    id: string;
-    titulo: string;
-  } | null>(null);
-
+  const [editando, setEditando] = useState<Ciclo | "nuevo" | null>(null);
+  const [adjuntos, setAdjuntos] = useState<Ciclo | null>(null);
   /* La hoja que se está mirando antes de guardarla en PDF. Vive acá y no dentro
      de la ficha porque tiene que colgar del body para que la impresión no salga
      en blanco; ver `ui/Impresion`. */
-  const [documento, setDocumento] = useState<{
-    ciclo: Ciclo;
-    cual: Documento;
-    campos: CampoContrato[];
-    ciclos: Ciclo[];
-  } | null>(null);
+  const [documento, setDocumento] = useState<{ ep: Ciclo; campos: CampoContrato[] } | null>(null);
 
   return (
     <>
       <Encabezado
         titulo="Estados de Pago"
-        descripcion="El ciclo del ingreso, de punta a punta: se presenta el estado de pago, el mandante lo aprueba y emite su orden, y contra esa orden se factura. Cada ficha se abre y muestra en qué va."
+        descripcion="Lo que se le presenta al mandante en cada contrato. Al presentarlo cuenta como cobrado; cuando paga, se marca pagado con su fecha."
         acciones={
           <BotonNuevo permiso="gestion.editar" onClick={() => setEditando("nuevo")}>Nuevo estado de pago</BotonNuevo>
         }
@@ -124,14 +84,14 @@ export function VistaEstadosPago() {
               abierta={abierta}
               alAbrir={(id) => setAbierta((a) => (a === id ? null : id))}
               alCambiar={recargar}
-              alEditar={(ciclo, que) => setEditando({ ciclo, que })}
-              alVerAdjuntos={(tabla, id, titulo) => setAdjuntos({ tabla, id, titulo })}
-              alImprimir={(ciclo, cual) => setDocumento({ ciclo, cual, campos: datos.campos, ciclos: datos.ciclos })}
+              alEditar={setEditando}
+              alVerAdjuntos={setAdjuntos}
+              alImprimir={(ep) => setDocumento({ ep, campos: datos.campos })}
             />
 
-            {(editando === "nuevo" || editando?.que === "edp") && (
+            {editando && (
               <FormularioEstadoPago
-                estadoPago={editando === "nuevo" ? null : editando.ciclo}
+                estadoPago={editando === "nuevo" ? null : editando}
                 existentes={datos.ciclos}
                 contratos={datos.contratos}
                 campos={datos.campos}
@@ -140,55 +100,21 @@ export function VistaEstadosPago() {
               />
             )}
 
-            {editando !== "nuevo" && editando?.que === "orden" && (
-              <FormularioOrdenCompra
-                orden={ordenDelCiclo(editando.ciclo)}
-                contratos={datos.contratos}
-                alCerrar={() => setEditando(null)}
-                alGuardado={recargar}
-              />
-            )}
-
-            {editando !== "nuevo" && editando?.que === "factura" && (
-              <FormularioFactura
-                factura={facturaDelCiclo(editando.ciclo)}
-                contratos={datos.contratos}
-                alCerrar={() => setEditando(null)}
-                alGuardado={recargar}
-              />
-            )}
           </>
         )}
       </Contenido>
 
       {documento && (
-        <Impresion
-          titulo={tituloDocumento(documento.ciclo, documento.cual)}
-          alCerrar={() => setDocumento(null)}
-        >
-          {documento.cual === "edp" && (
-            <EstadoPagoImprimible ciclo={documento.ciclo} campos={documento.campos} />
-          )}
-          {documento.cual === "orden" && (
-            <OrdenDelMandanteImprimible
-              ciclo={documento.ciclo}
-              cubiertos={documento.ciclos.filter((c) => c.ordenId === documento.ciclo.ordenId)}
-            />
-          )}
-          {documento.cual === "factura" && (
-            <FacturaImprimible
-              ciclo={documento.ciclo}
-              incluidos={documento.ciclos.filter((c) => c.facturaId === documento.ciclo.facturaId)}
-            />
-          )}
+        <Impresion titulo={tituloDe(documento.ep)} alCerrar={() => setDocumento(null)}>
+          <EstadoPagoImprimible ciclo={documento.ep} campos={documento.campos} />
         </Impresion>
       )}
 
       {adjuntos && (
         <DialogoAdjuntos
-          tabla={adjuntos.tabla}
+          tabla="estados_pago"
           registroId={adjuntos.id}
-          titulo={adjuntos.titulo}
+          titulo={tituloDe(adjuntos)}
           abierto
           alCerrar={() => setAdjuntos(null)}
           alCambiar={recargar}
@@ -198,24 +124,17 @@ export function VistaEstadosPago() {
   );
 }
 
-/** El nombre que lleva la barra de la vista previa. */
-function tituloDocumento(ciclo: Ciclo, cual: Documento) {
-  if (cual === "orden") return `Orden de compra N° ${ciclo.ordenNumero} · ${ciclo.unidadNombre}`;
-  if (cual === "factura") return `Detalle de facturación ${ciclo.facturaId} · ${ciclo.unidadNombre}`;
-  return `${nombreEdp(ciclo.numero, ciclo.tipoEdp)} · ${ciclo.unidadNombre}`;
-}
+const tituloDe = (ep: Ciclo) => `${nombreEdp(ep.numero, ep.tipoEdp)} · ${ep.unidadNombre}`;
 
 /**
- * Los estados de pago de un contrato, juntos. La cabecera dice lo que importa
- * del contrato de un vistazo: qué falta y cuánto está por pagarse. Se pliega
- * para despejar la pantalla; abierta por defecto si tiene algo pendiente.
+ * Los estados de pago de un contrato, juntos. La cabecera dice cuánto falta que
+ * pague el mandante; abierta por defecto si queda algo pendiente.
  */
 function TarjetaDeContrato({ ciclos, children }: { ciclos: Ciclo[]; children: React.ReactNode }) {
   const primero = ciclos[0];
-  const pendientes = ciclos.filter((c) => c.etapa !== "cerrado");
+  const pendientes = ciclos.filter((c) => situacionEp(c) === "pendiente");
   const [abierta, setAbierta] = useState(pendientes.length > 0);
-  const porCobrar = ciclos.filter((c) => c.etapa === "cobro").reduce((t, c) => t + c.montoNeto, 0);
-  const cuantos = (e: Etapa) => ciclos.filter((c) => c.etapa === e).length;
+  const porPagar = presentadoDe(ciclos) - pagadoDe(ciclos);
 
   return (
     <section className="overflow-hidden rounded-2xl border border-mist-deep bg-mist/20">
@@ -232,10 +151,7 @@ function TarjetaDeContrato({ ciclos, children }: { ciclos: Ciclo[]; children: Re
           </span>
         </span>
         <span className="flex flex-wrap items-center gap-2">
-          {cuantos("edp") > 0 && <Chip tono="info">{cuantos("edp")} por aprobar</Chip>}
-          {ciclos.filter(sinOrden).length > 0 && <Chip tono="aviso">{ciclos.filter(sinOrden).length} sin orden</Chip>}
-          {ciclos.filter(sinFactura).length > 0 && <Chip tono="aviso">{ciclos.filter(sinFactura).length} sin factura</Chip>}
-          {porCobrar > 0 && <Chip tono="aviso">{formatearMonto(porCobrar)} pendiente de pago</Chip>}
+          {pendientes.length > 0 && <Chip tono="aviso">{pendientes.length} {pendientes.length === 1 ? "pendiente" : "pendientes"} · {formatearMonto(porPagar)}</Chip>}
           {pendientes.length === 0 && <Chip tono="bueno">Todo pagado</Chip>}
           <svg
             width="18"
@@ -273,11 +189,11 @@ function Listado({
   abierta: string | null;
   alAbrir: (id: string) => void;
   alCambiar: () => void;
-  alEditar: (c: Ciclo, que: Editable) => void;
-  alVerAdjuntos: (tabla: string, id: string, titulo: string) => void;
-  alImprimir: (ciclo: Ciclo, cual: Documento) => void;
+  alEditar: (ep: Ciclo) => void;
+  alVerAdjuntos: (ep: Ciclo) => void;
+  alImprimir: (ep: Ciclo) => void;
 }) {
-  const [filtro, setFiltro] = useFiltro<Filtrado>("estados-de-pago:estado", "todos");
+  const [filtro, setFiltro] = useFiltro<Filtrado>("estados-de-pago:situacion", "todos");
   const [periodo, setPeriodo] = useFiltro("estados-de-pago:periodo", "todos");
   const [contrato, setContrato] = useFiltro("estados-de-pago:contrato", "todos");
 
@@ -308,12 +224,7 @@ function Listado({
   );
 
   const visibles = useMemo(() => {
-    if (filtro === "todos") return delRecorte;
-    if (filtro === "presentado") return delRecorte.filter((c) => c.etapa === "edp");
-    if (filtro === "documento") return delRecorte.filter((c) => !pagado(c) && documentoPendiente(c));
-    if (filtro === "orden") return delRecorte.filter(sinOrden);
-    if (filtro === "factura") return delRecorte.filter(sinFactura);
-    return delRecorte.filter((c) => c.etapa === filtro);
+    return filtro === "todos" ? delRecorte : delRecorte.filter((c) => situacionEp(c) === filtro);
   }, [delRecorte, filtro]);
 
   /* Una tarjeta por contrato: con todos los EDP en una sola lista se
@@ -325,11 +236,12 @@ function Listado({
       a[0].contrato.localeCompare(b[0].contrato, "es") || (a[0].anexoNombre ?? "").localeCompare(b[0].anexoNombre ?? "", "es"));
   }, [visibles]);
 
-  const suma = (ls: Ciclo[]) => ls.reduce((t, c) => t + c.montoNeto, 0);
-  const presentado = suma(delRecorte);
-  const cobrado = suma(delRecorte.filter(pagado));
+  const cuentan = vivos(delRecorte);
+  const presentado = presentadoDe(delRecorte);
+  const cobrado = pagadoDe(delRecorte);
   const pendiente = presentado - cobrado;
-  const conDocumento = delRecorte.filter((c) => !pagado(c) && documentoPendiente(c));
+  const nPendientes = cuentan.filter((c) => situacionEp(c) === "pendiente").length;
+  const rechazados = delRecorte.length - cuentan.length;
   const pctPagado = presentado > 0 ? Math.round((cobrado / presentado) * 100) : 0;
 
   return (
@@ -337,33 +249,27 @@ function Listado({
       <Resumen
         datos={[
           {
-            etiqueta: "Total presentado",
+            etiqueta: "Cobrado",
             valor: formatearMonto(presentado),
-            nota: `${delRecorte.length} ${delRecorte.length === 1 ? "estado de pago" : "estados de pago"}`,
+            nota: `${cuentan.length} ${cuentan.length === 1 ? "estado de pago presentado" : "estados de pago presentados"}${rechazados > 0 ? ` · ${rechazados} rechazados aparte` : ""}`,
           },
           {
-            etiqueta: "Total pagado",
+            etiqueta: "Pagado por el mandante",
             valor: formatearMonto(cobrado),
-            nota: `${pctPagado}% de lo presentado`,
+            nota: `${pctPagado}% de lo cobrado`,
             acento: presentado > 0 && cobrado === presentado ? "bueno" : undefined,
           },
           {
             etiqueta: "Pendiente de pago",
             valor: formatearMonto(pendiente),
-            nota: `${presentado > 0 ? 100 - pctPagado : 0}% de lo presentado`,
+            nota: `${nPendientes} ${nPendientes === 1 ? "estado de pago" : "estados de pago"}`,
             acento: pendiente > 0 ? "aviso" : undefined,
-          },
-          {
-            etiqueta: "Con documento pendiente",
-            valor: String(conDocumento.length),
-            nota: `${conDocumento.length} de ${delRecorte.length} estados de pago afectados · ${conDocumento.filter(sinOrden).length} sin OC · ${conDocumento.filter(sinFactura).length} sin factura`,
-            acento: conDocumento.length > 0 ? "critico" : "bueno",
           },
         ]}
       />
 
       <Panel
-        titulo="El ciclo, uno por uno"
+        titulo="Por contrato"
         nota={`${visibles.length} de ${delRecorte.length} estados de pago · ${porContrato.length} ${porContrato.length === 1 ? "contrato" : "contratos"}`}
         filtrosAbajo
         filtros={
@@ -399,17 +305,16 @@ function Listado({
             {porContrato.map((grupo) => (
               <TarjetaDeContrato key={grupo[0].unidadId} ciclos={grupo}>
                 {grupo.map((c) => (
-                  <FichaDeCiclo
+                  <FichaEstadoPago
                     key={c.id}
-                    ciclo={c}
-                    ciclos={ciclos}
+                    ep={c}
                     campos={campos}
                     abierta={abierta === c.id}
                     alAbrir={() => alAbrir(c.id)}
                     alCambiar={alCambiar}
-                    alEditar={(que) => alEditar(c, que)}
-                    alVerAdjuntos={alVerAdjuntos}
-                    alImprimir={(cual) => alImprimir(c, cual)}
+                    alEditar={() => alEditar(c)}
+                    alVerAdjuntos={() => alVerAdjuntos(c)}
+                    alImprimir={() => alImprimir(c)}
                   />
                 ))}
               </TarjetaDeContrato>
