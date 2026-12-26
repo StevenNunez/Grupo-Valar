@@ -5,7 +5,7 @@ import { Panel } from "../ui/Vista";
 import { CifrasUnidad } from "./CifrasUnidad";
 import { useSumarActivos } from "./SumarActivos";
 import { formatearMonto, formatearPesos } from "@/lib/formato";
-import { resultadoDe, tituloUtilidad, utilidadDe, type FilaCifras, type Resultado, type Unidad } from "@/lib/cifras";
+import { resultadoDe, textoUtilidadPct, tituloUtilidad, tonoUtilidad, utilidadDe, type FilaCifras, type Resultado, type Unidad } from "@/lib/cifras";
 
 /**
  * Una fila por contrato (o por anexo) con las mismas cifras de arriba. Al tocar
@@ -87,7 +87,7 @@ export function TablaUnidades({
                           </span>
                         </button>
                       </th>
-                      <Celdas r={r} conMargen={mes !== null} utilidad={utilidadDe(mes ? resultadoDe([u], filas) : r, conActivos)} />
+                      <Celdas r={r} conMargen={mes !== null} aLaFecha={mes ? resultadoDe([u], filas) : r} conActivos={conActivos} cerrado={u.cerrado} />
                     </tr>
                     {estaAbierta && (
                       <tr className="border-b border-mist">
@@ -112,7 +112,7 @@ export function TablaUnidades({
                   <th scope="row" className="py-3 pl-6 pr-3 text-left text-ink lg:pl-8">
                     Total
                   </th>
-                  <Celdas r={total} conMargen={mes !== null} utilidad={utilidadDe(mes ? resultadoDe(unidades, filas) : total, conActivos)} />
+                  <Celdas r={total} conMargen={mes !== null} aLaFecha={mes ? resultadoDe(unidades, filas) : total} conActivos={conActivos} cerrado={unidades.every((u) => u.cerrado)} />
                 </tr>
               </tfoot>
             )}
@@ -124,13 +124,16 @@ export function TablaUnidades({
 }
 
 /** La utilidad es siempre de todos los meses, aunque se mire uno: los activos no son de ningún mes. */
-function Celdas({ r, conMargen, utilidad }: { r: Resultado; conMargen: boolean; utilidad: number }) {
-  const celda = (n: number | null, clase = "text-ink") => (
+function Celdas({ r, conMargen, aLaFecha, conActivos, cerrado }: { r: Resultado; conMargen: boolean; aLaFecha: Resultado; conActivos: boolean; cerrado: boolean }) {
+  const utilidad = utilidadDe(aLaFecha, conActivos);
+  const pct = textoUtilidadPct(aLaFecha, utilidad, cerrado);
+  const celda = (n: number | null, clase = "text-ink", aparte: string | null = null) => (
     <td
       className={`whitespace-nowrap px-3 py-3 last:pr-6 lg:last:pr-8 ${clase}`}
       title={n === null ? "Sin monto total" : formatearPesos(n)}
     >
       {n === null ? "—" : formatearMonto(n)}
+      {aparte && <span className="block text-xs font-normal">{aparte}</span>}
     </td>
   );
   return (
@@ -142,7 +145,7 @@ function Celdas({ r, conMargen, utilidad }: { r: Resultado; conMargen: boolean; 
       {celda(r.pagado)}
       {celda(r.porPagarTotal)}
       {conMargen && celda(r.margen, r.margen < 0 ? "text-peligro" : "text-ink")}
-      {celda(utilidad, `font-semibold ${utilidad < 0 ? "text-peligro" : "text-ink"}`)}
+      {celda(utilidad, `font-semibold ${tonoUtilidad(utilidad)}`, pct)}
     </>
   );
 }

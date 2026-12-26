@@ -16,7 +16,7 @@ import { Contenido, Encabezado, Resumen } from "../ui/Vista";
 import { useConsulta } from "@/lib/consulta";
 import type { Anexo } from "@/lib/anexos";
 import { titularAnexo, titularContrato, type TitularCierre } from "@/lib/cierre-contrato";
-import { cargarCifras, quedaDe, resultadoDe, textoPlazo, tituloUtilidad, utilidadDe, type DatosContratos, type FilaCifras, type Resultado, type Unidad } from "@/lib/cifras";
+import { cargarCifras, quedaDe, resultadoDe, textoPlazo, textoUtilidadPct, tituloUtilidad, tonoUtilidad, utilidadDe, type DatosContratos, type FilaCifras, type Resultado, type Unidad } from "@/lib/cifras";
 import { usePuede } from "@/lib/sesion";
 import { diasHastaFecha, formatearFecha, formatearMonto, formatearUf } from "@/lib/formato";
 import {
@@ -405,6 +405,7 @@ function Seccion({ titulo, cuantos, r, cerrado, children }: { titulo: string; cu
 function CifrasDeTarjeta({ u, r, notaDelMonto }: { u: Unidad; r: Resultado; notaDelMonto?: string }) {
   const [conActivos] = useSumarActivos();
   const utilidad = utilidadDe(r, conActivos);
+  const pct = textoUtilidadPct(r, utilidad, u.cerrado);
   const activos = r.activosCapitalizados.valor;
   const consumo = parteDeLaVenta(r, r.consumo);
   const cobrado = parteDeLaVenta(r, r.cobrado);
@@ -421,7 +422,10 @@ function CifrasDeTarjeta({ u, r, notaDelMonto }: { u: Unidad; r: Resultado; nota
       </dl>
       <p className="mt-3 flex flex-wrap items-baseline justify-between gap-x-3 rounded-xl bg-mist/50 px-3 py-2 text-sm">
         <span className="font-semibold text-ink">{tituloUtilidad(u.cerrado)}</span>
-        <span className={`font-display font-semibold tabular-nums ${utilidad < 0 ? "text-peligro" : "text-ink"}`}>{formatearMonto(utilidad)}</span>
+        <span className={`font-display font-semibold tabular-nums ${tonoUtilidad(utilidad)}`}>
+          {formatearMonto(utilidad)}
+          {pct && <span className="ml-2 text-xs">{pct}</span>}
+        </span>
         <span className="w-full text-xs text-ink-soft">
           {u.cerrado || r.ventaVigente === null ? "cobrado" : "venta"} menos gastado{conActivos && activos > 0 ? ` ${formatearMonto(quedaDe(r))} + activos ${formatearMonto(activos)}` : activos > 0 ? ` · aparte, ${formatearMonto(activos)} en activos` : ""}
         </span>

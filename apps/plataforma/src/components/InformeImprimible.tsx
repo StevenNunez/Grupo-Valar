@@ -1,7 +1,7 @@
 "use client";
 
 import { CifraInforme, HojaInforme, TituloInforme, hoyIso, porcentajeDe } from "./ui/PiezasInforme";
-import { partesDelConsumo, quedaDe, resultadoDe, tituloUtilidad, utilidadDe, type FilaCifras, type Unidad } from "@/lib/cifras";
+import { partesDelConsumo, quedaDe, resultadoDe, textoUtilidadPct, tituloUtilidad, utilidadDe, type FilaCifras, type Unidad } from "@/lib/cifras";
 import { formatearFecha, formatearPesos, mesLargo } from "@/lib/formato";
 import type { MesOficina } from "@/lib/oficina-resumen";
 
@@ -55,7 +55,7 @@ export function InformeImprimible({
             <CifraInforme etiqueta={mes ? "Pagado, de este mes" : "Pagado"} valor={formatearPesos(r.pagado)} />
             <CifraInforme etiqueta="Por pagar" valor={formatearPesos(r.porPagarTotal)} nota={aLaFecha} />
             {mes && <CifraInforme etiqueta="Margen del mes" valor={formatearPesos(r.margen)} nota={`Cobrado menos consumo · ${porcentajeDe(r.margen, r.cobrado)}`} />}
-            <CifraInforme etiqueta={tituloUtilidad(todoCerrado)} valor={formatearPesos(quedaDe(total))} nota={todoCerrado ? "Cobrado menos gastado" : "Venta menos gastado hasta hoy"} />
+            <CifraInforme etiqueta={tituloUtilidad(todoCerrado)} valor={formatearPesos(quedaDe(total))} nota={[textoUtilidadPct(total, quedaDe(total), todoCerrado), todoCerrado ? "cobrado menos gastado" : "venta menos gastado hasta hoy"].filter(Boolean).join(" · ")} />
             <CifraInforme etiqueta="Activos, solo como dato" valor={formatearPesos(r.activosCapitalizados.valor)} nota={r.activosCapitalizados.sinValor > 0 ? `${r.activosCapitalizados.sinValor} activos sin valor cargado` : "A valor de compra"} />
             {conActivos && <CifraInforme etiqueta="Utilidad con activos" valor={formatearPesos(utilidadDe(total, true))} />}
           </section>

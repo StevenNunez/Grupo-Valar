@@ -10,7 +10,7 @@ import { ValorUf } from "./control-de-gestion/ValorUf";
 import { BotonImprimir, Impresion } from "./ui/Impresion";
 import { Contenido, Panel } from "./ui/Vista";
 import { SumarActivos, useSumarActivos } from "./control-de-gestion/SumarActivos";
-import { cargarCifras, resultadoDe, quedaDe, sumarCifras, tituloUtilidad, utilidadDe, type DatosCifras, type Resultado } from "@/lib/cifras";
+import { cargarCifras, resultadoDe, quedaDe, sumarCifras, textoUtilidadPct, tituloUtilidad, tonoUtilidad, utilidadDe, type DatosCifras, type Resultado } from "@/lib/cifras";
 import { useConsulta } from "@/lib/consulta";
 import { formatearMonto, mesEnCurso, mesLargo } from "@/lib/formato";
 import { cargarResumenOficina, sumarOficina, type MesOficina } from "@/lib/oficina-resumen";
@@ -258,12 +258,13 @@ function TresGrupos({ r, mes, aLaFecha: total, todoCerrado }: { r: Resultado; me
         <Tarjeta
           etiqueta={tituloUtilidad(todoCerrado)}
           valor={formatearMonto(utilidad)}
+          aparte={textoUtilidadPct(total, utilidad, todoCerrado)}
           nota={[
             todoCerrado ? "Cobrado menos gastado" : "Venta menos lo gastado hasta hoy",
             conActivos && `más ${formatearMonto(activos.valor)} en activos · sin ellos, ${formatearMonto(quedaDe(total))}`,
             mes && "todos los meses, no solo este",
           ].filter(Boolean).join(" · ")}
-          tono={utilidad < 0 ? "text-peligro" : "text-ink"}
+          tono={tonoUtilidad(utilidad)}
         />
         <Tarjeta
           etiqueta="Activos comprados, solo como dato"
@@ -290,11 +291,14 @@ function Grupo({ titulo, columnas = "sm:grid-cols-3", children }: { titulo: stri
   );
 }
 
-function Tarjeta({ etiqueta, valor, nota, tono = "text-ink", children }: { etiqueta: string; valor: string; nota: string; tono?: string; children?: React.ReactNode }) {
+function Tarjeta({ etiqueta, valor, aparte, nota, tono = "text-ink", children }: { etiqueta: string; valor: string; aparte?: string | null; nota: string; tono?: string; children?: React.ReactNode }) {
   return (
     <div className="rounded-2xl border border-mist-deep bg-white p-5">
       <dt className="text-sm font-semibold text-ink-soft">{etiqueta}</dt>
-      <dd className={`mt-2 font-display text-2xl font-semibold leading-none ${tono}`}>{valor}</dd>
+      <dd className={`mt-2 font-display text-2xl font-semibold leading-none ${tono}`}>
+        {valor}
+        {aparte && <span className="ml-3 inline-block text-base">{aparte}</span>}
+      </dd>
       <dd className="mt-2 text-xs leading-relaxed text-ink-soft">{nota}</dd>
       {children && <dd className="mt-2">{children}</dd>}
     </div>

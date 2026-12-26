@@ -306,6 +306,26 @@ export const utilidadDe = (
   conActivos: boolean,
 ) => quedaDe(r) + (conActivos ? r.activosCapitalizados.valor : 0);
 
+/**
+ * Qué parte de lo que entra es utilidad: de la venta vigente o, en un contrato
+ * cerrado o sin monto total, de lo cobrado. Nulo si no entra nada.
+ */
+export function textoUtilidadPct(
+  r: Pick<Resultado, "cobrado" | "porLlegar">,
+  utilidad: number,
+  cerrado: boolean,
+): string | null {
+  const entra = r.cobrado + r.porLlegar;
+  if (entra <= 0) return null;
+  const pct = (utilidad / entra) * 100;
+  const texto = pct.toLocaleString("es-CL", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  return `${texto}% de ${cerrado || r.porLlegar === 0 ? "lo cobrado" : "la venta"}`;
+}
+
+/** Verde si se gana, rojo si se pierde. */
+export const tonoUtilidad = (utilidad: number) =>
+  utilidad > 0 ? "text-exito" : utilidad < 0 ? "text-peligro" : "text-ink";
+
 /** Mientras algo siga abierto cuenta con lo que falta cobrar; con todo cerrado, es la final. */
 export const tituloUtilidad = (cerrado: boolean) => (cerrado ? "Utilidad final" : "Utilidad con todo cobrado");
 

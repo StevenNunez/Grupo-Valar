@@ -5,6 +5,7 @@ import {
   plazoDe,
   resultadoDe,
   utilidadDe,
+  textoUtilidadPct,
   type FilaCifras,
 } from "./cifras";
 import type { Anexo } from "./anexos";
@@ -123,6 +124,14 @@ describe("resultadoDe", () => {
     const r = resultadoDe([{ ...unidades[0], ventaVigente: null }], filas);
     expect(r.porLlegar).toBe(0);
     expect(utilidadDe(r, true)).toBe(r.cobrado - r.consumo + r.activosCapitalizados.valor);
+  });
+});
+
+describe("textoUtilidadPct", () => {
+  it("abierto es sobre la venta, cerrado sobre lo cobrado", () => {
+    expect(textoUtilidadPct({ cobrado: 400, porLlegar: 600 }, 250, false)).toBe("25,0% de la venta");
+    expect(textoUtilidadPct({ cobrado: 400, porLlegar: 0 }, -20, true)).toBe("-5,0% de lo cobrado");
+    expect(textoUtilidadPct({ cobrado: 0, porLlegar: 0 }, -20, false)).toBeNull();
   });
 });
 
