@@ -71,7 +71,7 @@ export async function cargarCierre(contratoId: string): Promise<DatosCierre> {
   };
 }
 
-/** Pasa el contrato a la vista de cerrados. No toca ningún movimiento. */
+/** Pasa el contrato a la vista de cerrados. No toca ningún movimiento; sus activos se ven en Oficina Central (0172). */
 export function cerrarContrato(id: string, fecha: string, observaciones: string) {
   return actualizar("contratos", id, {
     estado: "cerrado",

@@ -16,12 +16,14 @@ import { TRAMOS_DE_FABRICA, validarTramos, type Tramo } from "./depreciacion";
  * la base): no le pregunta a Pagnol al abrir. La copia se corrige sola con los
  * avisos de Pagnol, o a pedido con «Actualizar desde Pagnol».
  *
- * Un activo recién llegado de Pagnol está «por identificar» hasta que alguien
+ * Un activo que llega de Pagnol sin una orden de Valar está «por identificar» hasta que alguien
  * confirma contrato de origen, ubicación y propiedad. El valor y la fecha que Valar
  * no haya puesto se toman de Pagnol.
  *
  * Lo comprado como «activo» que Pagnol no conoce (0100) también tiene su ficha:
- * una por línea de compra, que parte en Oficina Central y con el neto de la línea.
+ * una por unidad comprada, con el neto de la línea. Está en el contrato para el que se
+ * compró y, al cerrarlo, pasa sola a Oficina Central (0172, lo resuelve la vista). No hay
+ * que identificarla (0171): la compra ya dice contrato, valor, fecha y documento.
  */
 
 export type Propiedad = "propio" | "arrendado" | "del_cliente";
@@ -74,7 +76,7 @@ export type ActivoFila = {
   nombre: string;
   estado: string;
   externalRef: string | null;
-  /** Alguien ya confirmó su contrato de origen, ubicación y propiedad. */
+  /** Lo dijo su compra en Valar, o alguien lo confirmó a mano. */
   identificado: boolean;
   propiedad: Propiedad;
   /** Contrato para el que se compró (no cambia). */

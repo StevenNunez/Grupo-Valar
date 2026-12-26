@@ -29,8 +29,9 @@ import { InformeActivosImprimible } from "../InformeActivosImprimible";
 
 /**
  * Los activos de la empresa: qué hay, para qué contrato se compró cada uno,
- * dónde está hoy y cuánto vale (0096, 0109). Pagnol dice qué activos existen; acá se
- * identifican uno a uno o por tandas. Los montos son netos de IVA.
+ * dónde está hoy y cuánto vale (0096, 0109). Lo que se marcó como activo al comprarlo
+ * ya está identificado (0171); lo que llegó de Pagnol sin una compra se identifica acá,
+ * uno a uno o por tandas. Los montos son netos de IVA.
  *
  * La lista es de Valar: abre al instante y trae de a 50, con búsqueda y totales en la
  * base. Pagnol no se consulta al abrir; sus cambios llegan por aviso, o a pedido con
@@ -226,7 +227,7 @@ export function VistaActivos() {
                 { etiqueta: "Valor hoy", valor: formatearMonto(r.valorActual), nota: `Con la depreciación interna: ${r.tramos.map((t) => `${t.porcentaje} % a los ${t.meses} meses`).join(", ")}${residualDe(r.tramos) ? ` · valor residual ${residualDe(r.tramos)!.porcentaje} % desde los ${residualDe(r.tramos)!.desdeMeses} meses` : ""}` },
                 { etiqueta: "Activos", valor: String(r.total), nota: `${r.propios} propios · ${r.arrendados} arrendados · ${r.delCliente} del cliente` },
                 { etiqueta: "Arriendos", valor: formatearMonto(r.costoArriendos), nota: `${r.arrendados} ${r.arrendados === 1 ? "activo arrendado" : "activos arrendados"} · costo neto, no suma al valor` },
-                { etiqueta: "Por identificar", valor: String(r.porIdentificar), nota: r.porIdentificar ? "Sin contrato de origen ni ubicación confirmados" : "Todos identificados", acento: r.porIdentificar ? "aviso" : "bueno" },
+                { etiqueta: "Por identificar", valor: String(r.porIdentificar), nota: r.porIdentificar ? "Vienen de Pagnol, sin contrato ni ubicación. Lo comprado en Valar no se cuenta" : "Todos identificados", acento: r.porIdentificar ? "aviso" : "bueno" },
                 { etiqueta: "Propios sin valor", valor: String(r.sinValor), nota: r.sinValor ? "No suman al valor total hasta cargarles el costo" : "Todos con valor", acento: r.sinValor ? "aviso" : "bueno" },
               ]} />
 
@@ -250,7 +251,7 @@ export function VistaActivos() {
                 <section className="mb-6 rounded-2xl border border-mist-deep bg-white">
                   <div className="border-b border-mist px-6 py-4">
                     <h2 className="font-display text-lg font-semibold text-ink">Para qué contrato se compraron</h2>
-                    <p className="mt-1 text-sm text-ink-soft">Cada contrato con lo que se compró para él y dónde está hoy. Un activo puede haberse comprado para un contrato y estar ahora en Oficina Central.</p>
+                    <p className="mt-1 text-sm text-ink-soft">Cada contrato con lo que se compró para él y dónde está hoy. Lo comprado está en su contrato y pasa solo a Oficina Central cuando el contrato se cierra.</p>
                   </div>
                   <Tabla filas={origenes} claveDe={(id) => id} columnas={[
                     { clave: "c", titulo: "Contrato de origen", encabezado: true, celda: (id) => <button type="button" onClick={() => setOrigen(origen === id ? "todos" : id)} className="text-left font-semibold text-cyan-deep hover:underline">{nombre(id)}</button> },
@@ -309,7 +310,7 @@ export function VistaActivos() {
                     {elegidos.size > 0 && (
                       <>
                         <button type="button" onClick={() => setMasivo(true)} className="rounded-full bg-cyan-deep px-4 py-1.5 text-xs font-semibold text-white hover:bg-cyan-hondo">
-                          Identificar {elegidos.size} {elegidos.size === 1 ? "activo" : "activos"}…
+                          Editar {elegidos.size} {elegidos.size === 1 ? "activo" : "activos"}…
                         </button>
                         <button type="button" onClick={() => setElegidos(new Map())} className="text-xs font-semibold text-ink-soft hover:text-ink hover:underline">Quitar la selección</button>
                       </>
@@ -392,6 +393,8 @@ function FormularioActivos({ filas, contratos, tramos, alCerrar, alGuardado }: {
   });
   const d = f.datos;
   const contratosOpc = contratos.map((c) => ({ id: c.id as string, titulo: etiquetaContrato(c) }));
+  // Un contrato cerrado ya no tiene activos: los suyos están en Oficina Central (0172).
+  const abiertosOpc = contratos.filter((c) => !c.cerrado).map((c) => ({ id: c.id as string, titulo: etiquetaContrato(c) }));
   const noCambia = (v: string) => v === SIN_CAMBIO;
   // Un arriendo no se compra ni suma patrimonio: el formulario habla de arrendar, no de comprar.
   const arriendo = d.propiedad === "arrendado";
@@ -428,7 +431,7 @@ function FormularioActivos({ filas, contratos, tramos, alCerrar, alGuardado }: {
   const sinCambio = !uno ? [{ id: SIN_CAMBIO, titulo: "— Sin cambios —" }] : [];
   return (
     <Dialogo abierto alCerrar={alCerrar}
-      titulo={uno ? `${uno.codigo} · ${uno.nombre}` : `Identificar ${filas.length} activos`}
+      titulo={uno ? `${uno.codigo} · ${uno.nombre}` : `Editar ${filas.length} activos`}
       descripcion={uno
         ? (arriendo
           ? "Es un arriendo: no suma al valor de la empresa. Indica para qué contrato se arrienda, dónde se usa hoy y cuánto cuesta."
@@ -449,8 +452,8 @@ function FormularioActivos({ filas, contratos, tramos, alCerrar, alGuardado }: {
             ayuda={arriendo ? "Para qué contrato se arrienda." : "Para qué contrato se compró. No cambia aunque el activo se mueva."} />
           <CampoSeleccion etiqueta={arriendo ? "Se usa hoy en" : "Está hoy en"} opciones={[...sinCambio, ...(uno && !uno.identificado ? [{ id: "", titulo: "— Elige —" }] : []), { id: "oficina_central", titulo: "Oficina Central" }, { id: "contrato", titulo: "Un contrato" }]} {...f.campo("ubicacion")} />
           {(d.ubicacion === "contrato" || (noCambia(d.ubicacion) && uno === null)) && (
-            <CampoSeleccion etiqueta="En el contrato" opciones={[{ id: "", titulo: "— Elige —" }, ...contratosOpc]} {...f.campo("contratoUbicacion")}
-              ayuda={noCambia(d.ubicacion) ? "Solo se usa si cambias «Está hoy en» a «Un contrato»." : undefined} />
+            <CampoSeleccion etiqueta="En el contrato" opciones={[{ id: "", titulo: "— Elige —" }, ...abiertosOpc]} {...f.campo("contratoUbicacion")}
+              ayuda={noCambia(d.ubicacion) ? "Solo se usa si cambias «Está hoy en» a «Un contrato»." : "Al cerrar el contrato pasa solo a Oficina Central."} />
           )}
           {uno && <>
             <CampoDinero etiqueta={arriendo ? "Costo del arriendo (neto)" : "Valor de compra (neto)"} {...f.campo("valor")}
@@ -575,6 +578,14 @@ function FormularioNuevoActivo({ contratos, alCerrar, alGuardado }: {
   });
   const d = f.datos;
   const contratosOpc = contratos.map((c) => ({ id: c.id as string, titulo: etiquetaContrato(c) }));
+  const abiertos = contratos.filter((c) => !c.cerrado);
+  const abiertosOpc = abiertos.map((c) => ({ id: c.id as string, titulo: etiquetaContrato(c) }));
+
+  /* Lo comprado para un contrato abierto está en él; para uno cerrado, en Oficina Central (0172). */
+  function elegirOrigen(origen: string) {
+    const enContrato = abiertos.some((c) => c.id === origen);
+    f.setDatos((x) => ({ ...x, origen, ubicacion: enContrato ? "contrato" : "oficina_central", contratoUbicacion: enContrato ? origen : "" }));
+  }
 
   function guardar(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
@@ -598,9 +609,10 @@ function FormularioNuevoActivo({ contratos, alCerrar, alGuardado }: {
           <CampoDinero etiqueta="Valor de compra (neto)" {...f.campo("valor")} ayuda="Sin IVA. En 0 si no se sabe todavía." />
           <CampoFecha etiqueta="Fecha de compra o ingreso" {...f.campo("fecha")} ayuda="Desde aquí corre la depreciación." />
           <CampoSeleccion etiqueta="Propiedad" opciones={propiedades} {...f.campo("propiedad")} />
-          <CampoSeleccion etiqueta="Comprado para el contrato" opciones={[{ id: "", titulo: "— Ninguno —" }, ...contratosOpc]} {...f.campo("origen")} />
+          <CampoSeleccion etiqueta="Comprado para el contrato" opciones={[{ id: "", titulo: "— Ninguno —" }, ...contratosOpc]} {...f.campo("origen")} alCambiar={elegirOrigen}
+            ayuda="Queda en ese contrato hasta que se cierre; después pasa a Oficina Central." />
           <CampoSeleccion etiqueta="Centro de costo" opciones={[{ id: "oficina_central", titulo: "Oficina Central" }, { id: "contrato", titulo: "Un contrato" }]} {...f.campo("ubicacion")} />
-          {d.ubicacion === "contrato" && <CampoSeleccion etiqueta="En el contrato" opciones={[{ id: "", titulo: "— Elige —" }, ...contratosOpc]} {...f.campo("contratoUbicacion")} />}
+          {d.ubicacion === "contrato" && <CampoSeleccion etiqueta="En el contrato" opciones={[{ id: "", titulo: "— Elige —" }, ...abiertosOpc]} {...f.campo("contratoUbicacion")} />}
           <Ancho><CampoTexto etiqueta="Observaciones" {...f.campo("observaciones")} /></Ancho>
         </Campos>
         <Pie error={f.error} guardando={f.guardando} alCancelar={alCerrar} textoGuardar="Crear en Pagnol y guardar" />

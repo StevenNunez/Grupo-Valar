@@ -123,7 +123,7 @@ function ParteActivos({ contratoId, activos }: { contratoId: string; activos: Ac
     <>
       <p className="mt-2 text-xs text-ink-soft">
         Comprados para el contrato o que están hoy en él. Un activo también fue gasto del contrato en su mes; acá se ve cuánto vale
-        hoy con la depreciación interna. Los que siguen en el contrato hay que trasladarlos al cerrarlo.
+        hoy con la depreciación interna. Los que siguen en el contrato pasan a Oficina Central al cerrarlo.
       </p>
       <div className="mt-3 grid grid-cols-4 gap-3">
         <Cifra etiqueta="Activos propios comprados" valor={String(propios.length)} />

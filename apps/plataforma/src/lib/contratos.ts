@@ -48,6 +48,8 @@ export type ContratoBreve = {
   plantillaEdp: PlantillaEdp;
   /** Plantilla configurable: los campos que lleva su EDP. */
   camposEdp: string[];
+  /** Cerrado o cancelado: ya no puede tener activos, los suyos pasan a Oficina Central (0172). */
+  cerrado: boolean;
 };
 
 /**
@@ -57,7 +59,7 @@ export type ContratoBreve = {
 export async function cargarContratosBreve({ conOficina = false } = {}): Promise<ContratoBreve[]> {
   const { data, error } = await supabase
     .from("contratos")
-    .select("id, nombre, nombre_corto, cliente, faena, plantilla_edp, edp_campos")
+    .select("id, nombre, nombre_corto, cliente, faena, plantilla_edp, edp_campos, estado")
     .order("id");
 
   if (error) throw new Error(error.message);
@@ -73,6 +75,7 @@ export async function cargarContratosBreve({ conOficina = false } = {}): Promise
     faena: fila.faena ?? "",
     plantillaEdp: fila.plantilla_edp as PlantillaEdp,
     camposEdp: (fila.edp_campos as string[] | null) ?? [],
+    cerrado: fila.estado === "cerrado" || fila.estado === "cancelado",
   }));
 }
 

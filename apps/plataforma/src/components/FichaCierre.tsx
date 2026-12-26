@@ -226,7 +226,7 @@ export function FichaCierre({
         </div>
         {!yaCerrado && confirmando && (
           <p className="mt-3 text-right text-xs text-ink-soft">
-            Sale de los vigentes y del Dashboard operativo. No se borra nada: lo puedes reabrir.
+            Sale de los vigentes y del Dashboard operativo, y los activos que estén en él pasan a Oficina Central. No se borra nada: lo puedes reabrir.
           </p>
         )}
       </div>
