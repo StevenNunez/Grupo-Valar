@@ -1,6 +1,7 @@
 "use client";
 
 import { formatearFecha, formatearPesos } from "@/lib/formato";
+import { VerGasto } from "./VerGasto";
 import {
   partesDelConsumo,
   textoPlazo,
@@ -50,7 +51,7 @@ export function CifrasUnidad({ u, r }: { u: Unidad; r: Resultado }) {
       <Bloque titulo="Lo gastado">
         {partesDelConsumo.map((p) => (
           <Linea key={p.id} etiqueta={p.titulo}>
-            {formatearPesos(r[p.id])}
+            {r[p.id] === 0 ? formatearPesos(0) : <VerGasto unidadId={u.id} parte={p.id}>{formatearPesos(r[p.id])}</VerGasto>}
           </Linea>
         ))}
         {r.finiquitos > 0 && (

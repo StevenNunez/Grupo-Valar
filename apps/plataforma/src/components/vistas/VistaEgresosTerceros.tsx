@@ -37,6 +37,8 @@ import {
   type EgresoTercero,
   type Servicio,
 } from "@/lib/egresos";
+import { cargarPartesDeEgresos, gastos, ordenesConGasto, partesDe, soloGasto, type Gasto, type Partes } from "@/lib/egresos-partes";
+import { GastoPorProveedor } from "./GastoPorProveedor";
 import { diasHastaFecha, formatearFecha, formatearMonto, mesLargo, enPeriodo, gruposDePeriodo } from "@/lib/formato";
 import { BotonExcel, BotonImprimir, Impresion } from "../ui/Impresion";
 import { InformeEgresosImprimible, type FilaInforme } from "../InformeEgresosImprimible";
@@ -68,24 +70,24 @@ import {
  * apagados según lo que se elija arriba, que es peor que tener dos botones.
  */
 
-type Filtrado = "todos" | "compras" | "ordenes" | "servicios" | "reembolsos" | "recurrentes" | "sinFactura" | "porPagar" | "vencidos" | "pagados" | "activos" | "arriendos" | "repetidos";
+type Filtrado = "todos" | "ordenes" | "reembolsos" | "recurrentes" | "sinFactura" | "porPagar" | "vencidos" | "pagados" | "arriendos" | "repetidos";
 
-/* Filtros secundarios; los primarios son el contrato y el mes. */
+/* Filtros secundarios; los primarios son el contrato, el mes y en qué se gastó. */
 const opciones: { id: Filtrado; titulo: string }[] = [
   { id: "todos", titulo: "Todos" },
-  { id: "compras", titulo: "Compras" },
   { id: "ordenes", titulo: "Órdenes de compra" },
-  { id: "servicios", titulo: "Servicios" },
   { id: "reembolsos", titulo: "Reembolsos" },
   { id: "recurrentes", titulo: "Recurrentes" },
   { id: "sinFactura", titulo: "Sin factura" },
   { id: "porPagar", titulo: "Por pagar" },
   { id: "vencidos", titulo: "Vencidos" },
   { id: "pagados", titulo: "Pagados" },
-  { id: "activos", titulo: "Activos" },
   { id: "arriendos", titulo: "Arriendos" },
   { id: "repetidos", titulo: "Posibles repetidos" },
 ];
+
+/** En qué se gastó: lo comparten el detalle y las órdenes, y el Dashboard lo deja puesto al venir de una cifra. */
+const useGasto = () => useFiltro<Gasto | "todo">("egresos-terceros:gasto", "todo");
 
 /** Un arriendo: un servicio de arriendo de equipos, o lo que está en una categoría o línea que se llama así. */
 const esArriendo = (e: EgresoTercero) => e.clase === "arriendo" || /arriendo/i.test(e.categoria) || /^s*arriendo/i.test(e.detalle);
@@ -104,6 +106,8 @@ type Lista = {
   egresos: EgresoTercero[];
   ordenes: Orden[];
   anexos: Anexo[];
+  /** En qué se gastó cada fila: compras, servicios o activos, como en el Dashboard. */
+  partes: Map<string, Partes>;
   /** Gastos ya cargados que se parecen a otro (0151), por id de la fila. */
   repetidos: Map<string, Repetido[]>;
 };
@@ -118,14 +122,16 @@ type Apoyo = {
 };
 
 async function cargarLista(): Promise<Lista> {
-  const [egresos, ordenes, anexos, repetidos] = await Promise.all([
+  const [egresos, ordenes, anexos, repetidos, partes] = await Promise.all([
     cargarEgresosTerceros(), cargarOrdenes(), cargarAnexos().catch(() => [] as Anexo[]), cargarPosiblesRepetidos(),
+    cargarPartesDeEgresos(),
   ]);
   // Lo de Oficina Central (0122) no es egreso de un contrato: se ve en su pantalla.
   return {
     egresos: egresos.filter((e) => !esOficina(e.contratoId)),
     ordenes: ordenes.filter((o) => !esOficina(o.contratoId)),
     anexos,
+    partes,
     repetidos,
   };
 }
@@ -156,7 +162,7 @@ function mesInicial(egresos: EgresoTercero[]): Mes {
 
 export function VistaEgresosTerceros() {
   const usuario = useUsuario();
-  const lista = useConsulta<Lista>(cargarLista, `${usuario.id}:${usuario.empresa}:egresos-terceros-v3`);
+  const lista = useConsulta<Lista>(cargarLista, `${usuario.id}:${usuario.empresa}:egresos-terceros-v4`);
   const apoyo = useConsulta<Apoyo>(cargarApoyo);
   const serviciosApoyo = apoyo.estado.estado === "listo" ? apoyo.estado.datos.servicios : null;
   const boletas = useMemo(() => boletasDeHonorarios(serviciosApoyo ?? []), [serviciosApoyo]);
@@ -196,13 +202,14 @@ export function VistaEgresosTerceros() {
       />
 
       <Contenido consulta={lista.estado}>
-        {({ egresos, ordenes, anexos, repetidos }) => {
+        {({ egresos, ordenes, anexos, partes, repetidos }) => {
           const mes = mesElegido ?? mesInicial(egresos);
           return (
             <>
               <Contenidos
                 filas={egresos}
                 anexos={anexos}
+                partes={partes}
                 edicion={edicion}
                 contratos={apoyo.estado.estado === "listo" ? apoyo.estado.datos.contratos : []}
                 boletas={boletas}
@@ -212,7 +219,7 @@ export function VistaEgresosTerceros() {
                 actualizando={lista.actualizando}
                 abrirOrden={setOrdenAbierta}
               />
-              <OrdenesDeCompra ordenes={ordenes} mes={mes} abrir={setOrdenAbierta} />
+              <OrdenesDeCompra ordenes={ordenes} anexos={anexos} partes={partes} mes={mes} abrir={setOrdenAbierta} />
               {(() => {
                 const orden = ordenes.find((o) => o.id === ordenAbierta);
                 return orden ? <CicloOrden orden={orden} alCerrar={() => setOrdenAbierta(null)} alCambiar={recargar} /> : null;
@@ -400,6 +407,7 @@ function MenuNuevo({
 function Contenidos({
   filas: todas,
   anexos,
+  partes,
   contratos,
   boletas,
   repetidos,
@@ -411,6 +419,7 @@ function Contenidos({
 }: {
   filas: EgresoTercero[];
   anexos: Anexo[];
+  partes: Map<string, Partes>;
   contratos: ContratoBreve[];
   /** Retención de cada servicio con boleta de honorarios, por id. */
   boletas: Map<string, number>;
@@ -421,7 +430,10 @@ function Contenidos({
   actualizando: boolean;
   abrirOrden: (id: string) => void;
 }) {
-  const [filtro, setFiltro] = useFiltro<Filtrado>("egresos-terceros:estado", "todos");
+  const [guardado, setFiltro] = useFiltro<Filtrado>("egresos-terceros:estado", "todos");
+  // «Compras», «Servicios» y «Activos» eran estatus; quien los dejó puestos parte sin filtro.
+  const filtro = opciones.some((o) => o.id === guardado) ? guardado : "todos";
+  const [gasto, setGasto] = useGasto();
   const [contrato, setContrato] = useFiltro("egresos-terceros:contrato", "todos");
   const [texto, setTexto] = useState("");
   const [imprimiendo, setImprimiendo] = useState(false);
@@ -447,25 +459,22 @@ function Contenidos({
   // Todo lo de abajo —tarjetas, filtros y total— mira el mes elegido.
   const filas = useMemo(
     () =>
-      todas.filter(
-        (e) => enPeriodo(mes, primeroDelMes(e.periodo)) && (contrato === "todos" || unidadDeFila(e) === contrato),
-      ),
+      todas
+        .filter((e) => enPeriodo(mes, primeroDelMes(e.periodo)) && (contrato === "todos" || unidadDeFila(e) === contrato))
+        .flatMap((e) => (gasto === "todo" ? e : (soloGasto(e, partes, gasto) ?? []))),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [todas, mes, contrato, anexos],
+    [todas, mes, contrato, anexos, gasto, partes],
   );
 
   const visibles = useMemo(() => {
     const delEstatus =
-      filtro === "compras" ? filas.filter((e) => e.origen === "compra")
-      : filtro === "ordenes" ? filas.filter((e) => e.origen === "orden")
-      : filtro === "servicios" ? filas.filter((e) => e.origen === "servicio")
+      filtro === "ordenes" ? filas.filter((e) => e.origen === "orden")
       : filtro === "reembolsos" ? filas.filter((e) => e.rendidoPor)
       : filtro === "recurrentes" ? filas.filter((e) => e.recurrente)
       : filtro === "sinFactura" ? filas.filter((e) => sinFactura(e, boletas))
       : filtro === "porPagar" ? filas.filter(debe)
       : filtro === "vencidos" ? filas.filter(vencido)
       : filtro === "pagados" ? filas.filter((e) => !e.rendidoPor && e.estadoPago === "pagada")
-      : filtro === "activos" ? filas.filter((e) => e.tipo === "activo")
       : filtro === "arriendos" ? filas.filter(esArriendo)
       : filtro === "repetidos" ? filas.filter((e) => repetidos.has(e.id))
       : filas;
@@ -480,9 +489,10 @@ function Contenidos({
   const neto = contables.reduce((t, e) => t + e.neto, 0);
   const total = contables.reduce((t, e) => t + e.total, 0);
 
-  const compras = contables.filter((e) => e.origen === "compra");
-  const ordenes = contables.filter((e) => e.origen === "orden");
-  const servicios = contables.filter((e) => e.origen === "servicio");
+  /* En qué se fue, con las mismas partes del Dashboard. */
+  const porGasto = gastos
+    .map((g) => ({ ...g, neto: contables.reduce((t, e) => t + (partesDe(e, partes)[g.id] ?? 0), 0) }))
+    .filter((g) => g.neto !== 0);
   const porDevolver = contables.filter((e) => e.rendidoPor && e.estadoPago !== "pagada");
   const arriendos = contables.filter(esArriendo);
   const porPagar = contables.filter(debe);
@@ -507,15 +517,19 @@ function Contenidos({
     if (mes === "cerrados") return rango ? `Meses cerrados (${rango})` : "Meses cerrados";
     return mesLargo(mes);
   })();
+  const tituloGasto = gastos.find((g) => g.id === gasto)?.titulo ?? "Todo";
+  const alcance = [textoUnidad.split(" · ")[0], gasto !== "todo" && tituloGasto, mes === "todos" ? "Todos los meses" : mes === "cerrados" ? "Meses cerrados" : mesLargo(mes), filtro !== "todos" && opciones.find((o) => o.id === filtro)?.titulo, texto.trim() && `«${texto.trim()}»`]
+    .filter(Boolean)
+    .join(" · ");
   const textoFiltros =
-    [filtro !== "todos" ? `Estatus: ${opciones.find((o) => o.id === filtro)?.titulo}` : null, texto.trim() ? `Búsqueda: «${texto.trim()}»` : null]
+    [gasto !== "todo" ? `En qué se gastó: ${tituloGasto}` : null, filtro !== "todos" ? `Estatus: ${opciones.find((o) => o.id === filtro)?.titulo}` : null, texto.trim() ? `Búsqueda: «${texto.trim()}»` : null]
       .filter(Boolean)
       .join(" · ") || null;
   const filasInforme: FilaInforme[] = contables.map((e) => filaInformeEgreso(e, boletas, tituloUnidad(unidadDeFila(e))));
 
   const descargar = () =>
     descargarCsv(
-      `compras-y-servicios-${nombreDeArchivo(`${textoUnidad.split(" · ")[0]} ${mes === "todos" ? "todos los meses" : mes === "cerrados" ? "meses cerrados" : mes.slice(0, 7)}`)}`,
+      `compras-y-servicios-${nombreDeArchivo(`${textoUnidad.split(" · ")[0]}${gasto !== "todo" ? ` ${tituloGasto}` : ""} ${mes === "todos" ? "todos los meses" : mes === "cerrados" ? "meses cerrados" : mes.slice(0, 7)}`)}`,
       ["Período", "Fecha", "N°", "Documento", "Tipo", "Proveedor", "Contrato / anexo", "Categoría", "Detalle", "Estado", "Neto", "IVA", "Total", "Pagado", "Por pagar"],
       [...filasInforme]
         .sort((a, b) => a.periodo.localeCompare(b.periodo) || a.fecha.localeCompare(b.fecha))
@@ -524,12 +538,47 @@ function Contenidos({
 
   return (
     <>
+      <div className="mb-6 flex flex-wrap items-end gap-x-6 gap-y-4">
+        <CampoFiltro etiqueta="Período">
+          <Desplegable
+            etiqueta="Período"
+            valor={mes}
+            alCambiar={alCambiarMes}
+            grupos={gruposDePeriodo(meses)}
+          />
+        </CampoFiltro>
+        <CampoFiltro etiqueta="Contrato">
+          <Desplegable
+            etiqueta="Contrato"
+            valor={contrato}
+            alCambiar={(id) => {
+              setContrato(id);
+              // De un contrato se quiere ver todo lo gastado, no solo el mes que estaba puesto.
+              if (id !== "todos") alCambiarMes("todos");
+            }}
+            grupos={[{ opciones: opcionesContrato.map((o) => ({ ...o, titulo: o.id === "todos" ? "Todos los contratos" : o.titulo })) }]}
+          />
+        </CampoFiltro>
+        <CampoFiltro etiqueta="En qué se gastó">
+          <Filtro etiqueta="En qué se gastó" opciones={[{ id: "todo", titulo: "Todo" }, ...gastos]} valor={gasto} alCambiar={setGasto} />
+        </CampoFiltro>
+        <CampoFiltro etiqueta="Estatus">
+          <Filtro etiqueta="Estatus" opciones={opciones} valor={filtro} alCambiar={setFiltro} />
+        </CampoFiltro>
+        {/* El informe sale con estos mismos filtros: Carpas + Todos los meses = todo lo gastado en Carpas. */}
+        <div className="flex flex-wrap gap-2 sm:ml-auto">
+          <BotonImprimir onClick={() => setImprimiendo(true)} />
+          <BotonExcel onClick={descargar} disabled={filasInforme.length === 0} />
+        </div>
+      </div>
+
+      <h2 className="mb-3 font-display text-lg font-semibold text-ink">{alcance}</h2>
       <Resumen
         datos={[
           {
-            etiqueta: "Gasto total",
+            etiqueta: gasto === "todo" ? "Gasto total" : `Gasto en ${tituloGasto.toLowerCase()}`,
             valor: formatearMonto(suma(contables)),
-            nota: `${contables.length} movimientos · órdenes ${formatearMonto(suma(ordenes))} · compras ${formatearMonto(suma(compras))} · servicios ${formatearMonto(suma(servicios))}. La OC cuenta desde que se emite${arriendos.length ? ` · arriendos ${formatearMonto(suma(arriendos))} (${arriendos.length})` : ""}${anuladas ? ` · ${anuladas} anulada${anuladas === 1 ? "" : "s"} no suma${anuladas === 1 ? "" : "n"}` : ""}`,
+            nota: `${contables.length} ${contables.length === 1 ? "movimiento" : "movimientos"}${gasto === "todo" ? porGasto.map((g) => ` · ${g.titulo.toLowerCase()} ${formatearMonto(g.neto)}`).join("") : ""}. Neto; la OC cuenta desde que se emite${arriendos.length ? ` · arriendos ${formatearMonto(suma(arriendos))} (${arriendos.length})` : ""}${anuladas ? ` · ${anuladas} anulada${anuladas === 1 ? "" : "s"} no suma${anuladas === 1 ? "" : "n"}` : ""}`,
           },
           {
             etiqueta: "Pendiente de pago",
@@ -552,6 +601,8 @@ function Contenidos({
         ]}
       />
 
+      <GastoPorProveedor filas={contables} alcance={alcance} alElegir={setTexto} />
+
       <Panel
         titulo="Detalle"
         nota={`${actualizando ? "Actualizando… · " : ""}${visibles.length} de ${filas.length} movimientos · las tarjetas siguen los filtros`}
@@ -568,35 +619,6 @@ function Contenidos({
               </button>
             )}
             {porDevolver.length > 0 && <Chip tono="aviso">{porDevolver.length} {porDevolver.length === 1 ? "reembolso por devolver" : "reembolsos por devolver"} · {formatearMonto(porDevolver.reduce((t, e) => t + e.total, 0))}</Chip>}
-          </>
-        }
-        filtrosAbajo
-        filtros={
-          <>
-            <CampoFiltro etiqueta="Período">
-              <Desplegable
-                etiqueta="Período"
-                valor={mes}
-                alCambiar={alCambiarMes}
-                grupos={gruposDePeriodo(meses)}
-              />
-            </CampoFiltro>
-            <CampoFiltro etiqueta="Contrato">
-              <Desplegable
-                etiqueta="Contrato"
-                valor={contrato}
-                alCambiar={setContrato}
-                grupos={[{ opciones: opcionesContrato.map((o) => ({ ...o, titulo: o.id === "todos" ? "Todos los contratos" : o.titulo })) }]}
-              />
-            </CampoFiltro>
-            <CampoFiltro etiqueta="Estatus">
-              <Filtro etiqueta="Estatus" opciones={opciones} valor={filtro} alCambiar={setFiltro} />
-            </CampoFiltro>
-            {/* El informe sale con estos mismos filtros: Carpas + Todos los meses = todo lo gastado en Carpas. */}
-            <div className="flex flex-wrap gap-2 sm:ml-auto">
-              <BotonImprimir onClick={() => setImprimiendo(true)} />
-              <BotonExcel onClick={descargar} disabled={filasInforme.length === 0} />
-            </div>
           </>
         }
       >
@@ -753,6 +775,9 @@ const columnas = (
     celda: (e) => (
       <>
         <span className="block text-ink-soft">{formatearMonto(e.neto)}</span>
+        {e.netoEntero !== undefined && (
+          <span className="mt-0.5 block text-xs text-ink-soft">parte de {formatearMonto(e.netoEntero)}</span>
+        )}
         {e.origen === "orden" && (e.netoRecibido > 0 || e.netoFacturado > 0) && (
           <span className="mt-0.5 block text-xs text-ink-soft">
             recibido {formatearMonto(e.netoRecibido)} · facturado {formatearMonto(e.netoFacturado)}
@@ -839,9 +864,18 @@ function estadoCiclo(o: Orden): EstadoCiclo {
  * Desde acá se abre cada una para recibir, agregar facturas, registrar la NC o
  * cerrar el saldo.
  */
-function OrdenesDeCompra({ ordenes, mes, abrir }: { ordenes: Orden[]; mes: Mes; abrir: (id: string) => void }) {
+function OrdenesDeCompra({ ordenes, anexos, partes, mes, abrir }: { ordenes: Orden[]; anexos: Anexo[]; partes: Map<string, Partes>; mes: Mes; abrir: (id: string) => void }) {
   const [filtro, setFiltro] = useFiltro<"abiertas" | "todas">("egresos-terceros:ordenes", "abiertas");
-  const vigentes = ordenes.filter((o) => o.estado !== "anulada" && o.estado !== "borrador");
+  // Los mismos filtros de arriba: con un contrato elegido, solo sus órdenes.
+  const [contrato] = useFiltro("egresos-terceros:contrato", "todos");
+  const [gasto] = useGasto();
+  const conGasto = useMemo(() => (gasto === "todo" ? null : ordenesConGasto(partes, gasto)), [partes, gasto]);
+  const vigentes = ordenes.filter(
+    (o) =>
+      o.estado !== "anulada" && o.estado !== "borrador" &&
+      (contrato === "todos" || unidadDe(anexos, o.contratoId, o.anexoId) === contrato) &&
+      (!conGasto || conGasto.has(o.id)),
+  );
   const abiertas = vigentes.filter((o) => estadoCiclo(o) !== "pagada");
   /* Las abiertas salen todas, sean del mes que sean: son trabajo pendiente, y
      una OC de julio sin recibir sigue siendo de hoy. "Todas" sí sigue el mes. */

@@ -167,7 +167,7 @@ function Tablero({ datos }: { datos: Datos }) {
             {contratos.length > 0 && (
               <TablaUnidades
                 titulo="Contratos"
-                nota={mes ? `Cobrado, consumo y margen de ${textoPeriodo.toLowerCase()}; lo demás, a la fecha.` : "Sin lo de sus anexos. Toca un contrato para ver su detalle."}
+                nota={mes ? `Cobrado, consumo y margen de ${textoPeriodo.toLowerCase()}; lo demás, a la fecha.` : "Sin lo de sus anexos. Toca un contrato para ver su detalle y en qué se gastó."}
                 unidades={contratos}
                 filas={filas}
                 mes={mes}
@@ -179,7 +179,7 @@ function Tablero({ datos }: { datos: Datos }) {
 
             <div className="mb-6 grid gap-6 lg:grid-cols-2 [&>*]:min-w-0">
               <Panel titulo="En qué se gastó" nota={`Composición del consumo · ${textoPeriodo.toLowerCase()}`}>
-                <ComposicionDelConsumo cifras={r} />
+                <ComposicionDelConsumo cifras={r} unidadId={visibles.length === 1 ? visibles[0].id : null} mes={mes} />
               </Panel>
               <Panel titulo="Consumo por mes" nota="Neto, con el mes en curso">
                 <TendenciaDelConsumo meses={tendencia} elegido={mes} />

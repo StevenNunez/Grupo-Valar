@@ -582,6 +582,8 @@ export type EgresoTercero = {
   neto: number;
   iva: number;
   total: number;
+  /** El neto de la fila completa, cuando se está mirando solo una parte (`soloGasto`). */
+  netoEntero?: number;
   estadoPago: EstadoPagoCompra;
   /** Si es un reembolso, quién lo rindió (0068). */
   rendidoPor: string | null;

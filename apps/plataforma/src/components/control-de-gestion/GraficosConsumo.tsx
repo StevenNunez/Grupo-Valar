@@ -3,9 +3,11 @@
 import { useState } from "react";
 import { formatearMonto, formatearPesos, mesCorto, mesLargo } from "@/lib/formato";
 import { partesDelConsumo, type Cifras } from "@/lib/cifras";
+import { VerGasto } from "./VerGasto";
 
 /** De qué se compone el consumo: cuatro barras, siempre en el mismo orden, con monto y %. */
-export function ComposicionDelConsumo({ cifras }: { cifras: Cifras }) {
+/** Con un solo contrato a la vista, cada parte lleva a lo que la compone. */
+export function ComposicionDelConsumo({ cifras, unidadId, mes }: { cifras: Cifras; unidadId: string | null; mes: string | null }) {
   const total = cifras.consumo;
   const pct = (n: number) => (total > 0 ? (n / total) * 100 : 0);
   const mayor = Math.max(1, ...partesDelConsumo.map((p) => cifras[p.id]));
@@ -14,7 +16,11 @@ export function ComposicionDelConsumo({ cifras }: { cifras: Cifras }) {
       {partesDelConsumo.map((p) => (
         <li key={p.id}>
           <div className="flex items-baseline justify-between gap-3 text-sm">
-            <span className="font-semibold text-ink">{p.titulo}</span>
+            {unidadId && cifras[p.id] !== 0 ? (
+              <VerGasto unidadId={unidadId} parte={p.id} mes={mes}>{p.titulo}</VerGasto>
+            ) : (
+              <span className="font-semibold text-ink">{p.titulo}</span>
+            )}
             <span className="tabular-nums text-ink" title={formatearPesos(cifras[p.id])}>
               {formatearMonto(cifras[p.id])}
               <span className="ml-2 inline-block w-12 text-right text-ink-soft">
