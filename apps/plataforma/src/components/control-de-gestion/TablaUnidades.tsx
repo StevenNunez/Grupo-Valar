@@ -3,8 +3,9 @@
 import { Fragment, useState } from "react";
 import { Panel } from "../ui/Vista";
 import { CifrasUnidad } from "./CifrasUnidad";
+import { useSumarActivos } from "./SumarActivos";
 import { formatearMonto, formatearPesos } from "@/lib/formato";
-import { resultadoDe, type FilaCifras, type Resultado, type Unidad } from "@/lib/cifras";
+import { resultadoDe, tituloUtilidad, utilidadDe, type FilaCifras, type Resultado, type Unidad } from "@/lib/cifras";
 
 /**
  * Una fila por contrato (o por anexo) con las mismas cifras de arriba. Al tocar
@@ -25,13 +26,14 @@ export function TablaUnidades({
   mes: string | null;
 }) {
   const [abierta, setAbierta] = useState<string | null>(null);
+  const [conActivos] = useSumarActivos();
   const total = resultadoDe(unidades, filas, mes);
 
   return (
     <div className="mb-6">
       <Panel titulo={titulo} nota={nota}>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[56rem] text-sm">
+          <table className="w-full min-w-[62rem] text-sm">
             <thead>
               <tr className="border-b border-mist text-right text-xs font-semibold text-ink-soft">
                 <th className="py-3 pl-6 pr-3 text-left lg:pl-8">Nombre</th>
@@ -41,7 +43,11 @@ export function TablaUnidades({
                 <th className="px-3 py-3">Consumo{mes && " del mes"}</th>
                 <th className="px-3 py-3">Pagado{mes && " del mes"}</th>
                 <th className="px-3 py-3">Por pagar</th>
-                <th className="py-3 pl-3 pr-6 lg:pr-8">Margen{mes ? " del mes" : " actual"}</th>
+                {mes && <th className="px-3 py-3">Margen del mes</th>}
+                <th className="py-3 pl-3 pr-6 lg:pr-8" title={`Venta vigente menos lo gastado hasta hoy${conActivos ? ", más los activos a valor de compra" : ""}`}>
+                  {tituloUtilidad(unidades.every((u) => u.cerrado))}
+                  {conActivos && <span className="block font-normal">con activos</span>}
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -81,11 +87,11 @@ export function TablaUnidades({
                           </span>
                         </button>
                       </th>
-                      <Celdas r={r} />
+                      <Celdas r={r} conMargen={mes !== null} utilidad={utilidadDe(mes ? resultadoDe([u], filas) : r, conActivos)} />
                     </tr>
                     {estaAbierta && (
                       <tr className="border-b border-mist">
-                        <td colSpan={8} className="bg-mist/20 px-6 py-5 lg:px-8">
+                        <td colSpan={mes ? 9 : 8} className="bg-mist/20 px-6 py-5 lg:px-8">
                           {/* El detalle es siempre a la fecha: es la ficha del contrato, no la del mes. */}
                           {mes && (
                             <p className="mb-4 text-xs text-ink-soft">
@@ -106,7 +112,7 @@ export function TablaUnidades({
                   <th scope="row" className="py-3 pl-6 pr-3 text-left text-ink lg:pl-8">
                     Total
                   </th>
-                  <Celdas r={total} />
+                  <Celdas r={total} conMargen={mes !== null} utilidad={utilidadDe(mes ? resultadoDe(unidades, filas) : total, conActivos)} />
                 </tr>
               </tfoot>
             )}
@@ -117,7 +123,8 @@ export function TablaUnidades({
   );
 }
 
-function Celdas({ r }: { r: Resultado }) {
+/** La utilidad es siempre de todos los meses, aunque se mire uno: los activos no son de ningún mes. */
+function Celdas({ r, conMargen, utilidad }: { r: Resultado; conMargen: boolean; utilidad: number }) {
   const celda = (n: number | null, clase = "text-ink") => (
     <td
       className={`whitespace-nowrap px-3 py-3 last:pr-6 lg:last:pr-8 ${clase}`}
@@ -134,7 +141,8 @@ function Celdas({ r }: { r: Resultado }) {
       {celda(r.consumo)}
       {celda(r.pagado)}
       {celda(r.porPagarTotal)}
-      {celda(r.margen, `font-semibold ${r.margen < 0 ? "text-peligro" : "text-ink"}`)}
+      {conMargen && celda(r.margen, r.margen < 0 ? "text-peligro" : "text-ink")}
+      {celda(utilidad, `font-semibold ${utilidad < 0 ? "text-peligro" : "text-ink"}`)}
     </>
   );
 }

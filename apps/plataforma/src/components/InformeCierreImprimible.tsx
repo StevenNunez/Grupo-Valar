@@ -62,6 +62,7 @@ export function InformeCierreImprimible({
 
       <Parte numero={numero++} titulo="General" primera>
         <General
+          cerrado={titular.cerrado}
           cierre={cierre}
           observaciones={observaciones}
           composicion={partes.includes("gastos") && partes.includes("sueldos") ? detalle : null}
@@ -180,7 +181,7 @@ function SinDatos() {
   return <p className="mt-4 text-sm text-ink-soft">No hay registros de esta parte.</p>;
 }
 
-function General({ cierre, observaciones, composicion }: { cierre: DatosCierre; observaciones: string; composicion: DetalleCierre | null }) {
+function General({ cerrado, cierre, observaciones, composicion }: { cerrado: boolean; cierre: DatosCierre; observaciones: string; composicion: DetalleCierre | null }) {
   const c = cierre.cifras;
   return (
     <>
@@ -190,9 +191,9 @@ function General({ cierre, observaciones, composicion }: { cierre: DatosCierre; 
           <Cifra etiqueta="Venta vigente" valor={c.ventaVigente === null ? "—" : formatearPesos(c.ventaVigente)} nota={c.porCobrar === null ? "Sin monto total" : `Por cobrar ${formatearPesos(c.porCobrar)}`} />
           <Cifra etiqueta="Cobrado" valor={formatearPesos(c.cobrado)} nota={`El mandante pagó ${formatearPesos(c.pagadoMandante)}`} />
           <Cifra etiqueta="Consumo" valor={formatearPesos(c.consumo)} nota={`Por pagar ${formatearPesos(c.porPagar)}${c.reembolsable > 0 ? ` · ${formatearPesos(c.reembolsable)} reembolsables aparte` : ""}`} />
-          <Cifra etiqueta="Resultado" valor={formatearPesos(cierre.resultado)} nota={`Cobrado menos consumo · ${porcentajeDe(cierre.resultado, c.cobrado)}`} />
+          <Cifra etiqueta={cerrado ? "Utilidad final" : "Utilidad si se cierra hoy"} valor={formatearPesos(cierre.resultado)} nota={`Cobrado menos consumo · ${porcentajeDe(cierre.resultado, c.cobrado)}${!cerrado && c.porLlegar > 0 ? " · sin lo que falta por cobrar" : ""}`} />
           <Cifra etiqueta="Activos capitalizados" valor={formatearPesos(c.activosCapitalizados.valor)} nota={c.activosCapitalizados.sinValor > 0 ? `${c.activosCapitalizados.sinValor} activos sin valor cargado` : "A valor de compra"} />
-          <Cifra etiqueta="Utilidad final" valor={formatearPesos(cierre.utilidad)} nota="Resultado más activos" />
+          <Cifra etiqueta="Sumando los activos" valor={formatearPesos(cierre.conActivos)} nota="Solo como dato, a valor de compra" />
         </div>
       </section>
 
@@ -406,10 +407,10 @@ export function descargarExcelCierre({
     ["De eso, finiquitos", cierre.cifras.finiquitos],
     ["Pagado", cierre.cifras.pagado],
     ["Por pagar", cierre.cifras.porPagar],
-    ["Resultado", cierre.resultado],
+    [titular.cerrado ? "Utilidad final" : "Utilidad si se cierra hoy (sin lo por cobrar)", cierre.resultado],
     ["Rentabilidad (%)", cierre.rentabilidadPct === null ? "" : cierre.rentabilidadPct.toLocaleString("es-CL")],
     ["Activos a valor de compra", cierre.cifras.activosCapitalizados.valor],
-    ["Utilidad final", cierre.utilidad],
+    ["Sumando los activos (solo como dato)", cierre.conActivos],
     ["Reembolsable (aparte)", cierre.cifras.reembolsable],
     ["Observaciones", observaciones.trim()],
   ]);

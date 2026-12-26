@@ -9,7 +9,8 @@ import { TablaUnidades } from "./control-de-gestion/TablaUnidades";
 import { ValorUf } from "./control-de-gestion/ValorUf";
 import { BotonImprimir, Impresion } from "./ui/Impresion";
 import { Contenido, Panel } from "./ui/Vista";
-import { cargarCifras, resultadoDe, sumarCifras, utilidadFinal, type DatosCifras, type Resultado } from "@/lib/cifras";
+import { SumarActivos, useSumarActivos } from "./control-de-gestion/SumarActivos";
+import { cargarCifras, resultadoDe, quedaDe, sumarCifras, tituloUtilidad, utilidadDe, type DatosCifras, type Resultado } from "@/lib/cifras";
 import { useConsulta } from "@/lib/consulta";
 import { formatearMonto, mesEnCurso, mesLargo } from "@/lib/formato";
 import { cargarResumenOficina, sumarOficina, type MesOficina } from "@/lib/oficina-resumen";
@@ -69,6 +70,7 @@ function Tablero({ datos }: { datos: Datos }) {
   });
   const { alcance } = vista;
   const [imprimiendo, setImprimiendo] = useState(false);
+  const [conActivos] = useSumarActivos();
   const usuario = useUsuario();
 
   const enAlcance = useMemo(
@@ -118,7 +120,6 @@ function Tablero({ datos }: { datos: Datos }) {
   const mes = periodo === "fecha" ? null : periodo.slice(4);
 
   const r = resultadoDe(visibles, filas, mes);
-  const cerradas = visibles.filter((u) => u.cerrado);
   const contratos = visibles.filter((u) => u.anexoId === null);
   const anexos = visibles.filter((u) => u.anexoId !== null);
   const tendencia = [...new Set(filasVisibles.map((f) => f.periodo).filter(Boolean))].sort().map((p) => ({
@@ -161,7 +162,7 @@ function Tablero({ datos }: { datos: Datos }) {
           </p>
         ) : (
           <>
-            <TresGrupos r={r} mes={mes} cerradas={cerradas.length > 0 ? resultadoDe(cerradas, filas) : null} cuantasCerradas={cerradas.length} />
+            <TresGrupos r={r} mes={mes} aLaFecha={resultadoDe(visibles, filas)} todoCerrado={visibles.every((u) => u.cerrado)} />
 
             {contratos.length > 0 && (
               <TablaUnidades
@@ -198,6 +199,7 @@ function Tablero({ datos }: { datos: Datos }) {
             mes={mes}
             tendencia={tendencia}
             oficina={conOficina ? oficina : null}
+            conActivos={conActivos}
             alcance={alcanceTexto}
             emitidoPor={usuario.nombre}
           />
@@ -211,7 +213,9 @@ function Tablero({ datos }: { datos: Datos }) {
 
 const porcentaje = (n: number) => `${n.toLocaleString("es-CL", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
 
-function TresGrupos({ r, mes, cerradas, cuantasCerradas }: { r: Resultado; mes: string | null; cerradas: Resultado | null; cuantasCerradas: number }) {
+function TresGrupos({ r, mes, aLaFecha: total, todoCerrado }: { r: Resultado; mes: string | null; aLaFecha: Resultado; todoCerrado: boolean }) {
+  const [conActivos] = useSumarActivos();
+  const utilidad = utilidadDe(total, conActivos);
   const aLaFecha = mes ? "A la fecha, no solo de este mes" : undefined;
   const activos = r.activosCapitalizados;
   return (
@@ -242,54 +246,57 @@ function TresGrupos({ r, mes, cerradas, cuantasCerradas }: { r: Resultado; mes: 
           nota={mes ? `A la fecha · de este mes, ${formatearMonto(r.porPagar)}` : "Parte del consumo que falta pagar"}
         />
       </Grupo>
-      <Grupo titulo="El resultado">
+      <Grupo titulo="El resultado" columnas={mes ? "sm:grid-cols-3" : "sm:grid-cols-2"}>
+        {mes && (
+          <Tarjeta
+            etiqueta="Margen del mes"
+            valor={formatearMonto(r.margen)}
+            nota={`Cobrado menos consumo${r.margenPct === null ? "" : ` · ${porcentaje(r.margenPct)} de lo cobrado`}`}
+            tono={r.margen < 0 ? "text-peligro" : "text-ink"}
+          />
+        )}
         <Tarjeta
-          etiqueta={mes ? "Margen del mes" : "Margen actual"}
-          valor={formatearMonto(r.margen)}
-          nota={`Cobrado menos consumo${r.margenPct === null ? "" : ` · ${porcentaje(r.margenPct)} de lo cobrado`}`}
-          tono={r.margen < 0 ? "text-peligro" : "text-ink"}
+          etiqueta={tituloUtilidad(todoCerrado)}
+          valor={formatearMonto(utilidad)}
+          nota={[
+            todoCerrado ? "Cobrado menos gastado" : "Venta menos lo gastado hasta hoy",
+            conActivos && `más ${formatearMonto(activos.valor)} en activos · sin ellos, ${formatearMonto(quedaDe(total))}`,
+            mes && "todos los meses, no solo este",
+          ].filter(Boolean).join(" · ")}
+          tono={utilidad < 0 ? "text-peligro" : "text-ink"}
         />
         <Tarjeta
-          etiqueta="Activos capitalizados"
+          etiqueta="Activos comprados, solo como dato"
           valor={formatearMonto(activos.valor)}
           nota={[
             activos.cantidad > 0 && `${activos.cantidad} ${activos.cantidad === 1 ? "activo" : "activos"} a valor de compra`,
             activos.sinValor > 0 && `${activos.sinValor} sin valor cargado`,
             activos.anotado && "incluye un valor anotado sin detalle",
           ].filter(Boolean).join(" · ") || "Sin activos comprados"}
-        />
-        {cerradas ? (
-          <Tarjeta
-            etiqueta="Utilidad final"
-            valor={formatearMonto(utilidadFinal(cerradas))}
-            nota={`Margen más activos · ${cuantasCerradas === 1 ? "el contrato cerrado" : `los ${cuantasCerradas} cerrados`}`}
-            tono={utilidadFinal(cerradas) < 0 ? "text-peligro" : "text-ink"}
-          />
-        ) : (
-          <p className="flex items-center rounded-2xl border border-dashed border-mist-deep p-5 text-sm text-ink-soft">
-            La utilidad final (margen más activos) se calcula al cerrar el contrato.
-          </p>
-        )}
+        >
+          {activos.valor > 0 && <SumarActivos />}
+        </Tarjeta>
       </Grupo>
     </div>
   );
 }
 
-function Grupo({ titulo, children }: { titulo: string; children: React.ReactNode }) {
+function Grupo({ titulo, columnas = "sm:grid-cols-3", children }: { titulo: string; columnas?: string; children: React.ReactNode }) {
   return (
     <section aria-label={titulo}>
       <h2 className="mb-2 font-display text-base font-semibold text-ink">{titulo}</h2>
-      <dl className="grid gap-4 sm:grid-cols-3">{children}</dl>
+      <dl className={`grid gap-4 ${columnas}`}>{children}</dl>
     </section>
   );
 }
 
-function Tarjeta({ etiqueta, valor, nota, tono = "text-ink" }: { etiqueta: string; valor: string; nota: string; tono?: string }) {
+function Tarjeta({ etiqueta, valor, nota, tono = "text-ink", children }: { etiqueta: string; valor: string; nota: string; tono?: string; children?: React.ReactNode }) {
   return (
     <div className="rounded-2xl border border-mist-deep bg-white p-5">
       <dt className="text-sm font-semibold text-ink-soft">{etiqueta}</dt>
       <dd className={`mt-2 font-display text-2xl font-semibold leading-none ${tono}`}>{valor}</dd>
       <dd className="mt-2 text-xs leading-relaxed text-ink-soft">{nota}</dd>
+      {children && <dd className="mt-2">{children}</dd>}
     </div>
   );
 }

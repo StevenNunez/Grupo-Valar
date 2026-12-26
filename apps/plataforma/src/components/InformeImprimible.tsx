@@ -1,7 +1,7 @@
 "use client";
 
 import { CifraInforme, HojaInforme, TituloInforme, hoyIso, porcentajeDe } from "./ui/PiezasInforme";
-import { partesDelConsumo, resultadoDe, utilidadFinal, type FilaCifras, type Unidad } from "@/lib/cifras";
+import { partesDelConsumo, quedaDe, resultadoDe, tituloUtilidad, utilidadDe, type FilaCifras, type Unidad } from "@/lib/cifras";
 import { formatearFecha, formatearPesos, mesLargo } from "@/lib/formato";
 import type { MesOficina } from "@/lib/oficina-resumen";
 
@@ -18,6 +18,7 @@ export function InformeImprimible({
   oficina,
   alcance,
   emitidoPor,
+  conActivos,
 }: {
   contratos: Unidad[];
   anexos: Unidad[];
@@ -27,12 +28,14 @@ export function InformeImprimible({
   oficina: MesOficina | null;
   /** Qué se está mirando: "Todos los contratos en curso". */
   alcance: string;
+  /** Si la utilidad suma los activos, como se está mirando. */
+  conActivos: boolean;
   emitidoPor: string;
 }) {
   const visibles = [...contratos, ...anexos];
   const r = resultadoDe(visibles, filas, mes);
-  const cerradas = visibles.filter((u) => u.cerrado);
-  const final = cerradas.length > 0 ? utilidadFinal(resultadoDe(cerradas, filas)) : null;
+  const total = resultadoDe(visibles, filas);
+  const todoCerrado = visibles.every((u) => u.cerrado);
   const aLaFecha = mes ? "A la fecha" : undefined;
   const totalTendencia = tendencia.reduce((t, m) => t + m.consumo, 0);
 
@@ -51,13 +54,14 @@ export function InformeImprimible({
             <CifraInforme etiqueta={mes ? "Consumo del mes" : "Consumo"} valor={formatearPesos(r.consumo)} nota={r.reembolsable > 0 ? `${formatearPesos(r.reembolsable)} reembolsables aparte` : undefined} />
             <CifraInforme etiqueta={mes ? "Pagado, de este mes" : "Pagado"} valor={formatearPesos(r.pagado)} />
             <CifraInforme etiqueta="Por pagar" valor={formatearPesos(r.porPagarTotal)} nota={aLaFecha} />
-            <CifraInforme etiqueta={mes ? "Margen del mes" : "Margen actual"} valor={formatearPesos(r.margen)} nota={`Cobrado menos consumo · ${porcentajeDe(r.margen, r.cobrado)}`} />
-            <CifraInforme etiqueta="Activos capitalizados" valor={formatearPesos(r.activosCapitalizados.valor)} nota={r.activosCapitalizados.sinValor > 0 ? `${r.activosCapitalizados.sinValor} activos sin valor cargado` : "A valor de compra"} />
-            {final !== null && <CifraInforme etiqueta="Utilidad final" valor={formatearPesos(final)} nota="Margen más activos, contratos cerrados" />}
+            {mes && <CifraInforme etiqueta="Margen del mes" valor={formatearPesos(r.margen)} nota={`Cobrado menos consumo · ${porcentajeDe(r.margen, r.cobrado)}`} />}
+            <CifraInforme etiqueta={tituloUtilidad(todoCerrado)} valor={formatearPesos(quedaDe(total))} nota={todoCerrado ? "Cobrado menos gastado" : "Venta menos gastado hasta hoy"} />
+            <CifraInforme etiqueta="Activos, solo como dato" valor={formatearPesos(r.activosCapitalizados.valor)} nota={r.activosCapitalizados.sinValor > 0 ? `${r.activosCapitalizados.sinValor} activos sin valor cargado` : "A valor de compra"} />
+            {conActivos && <CifraInforme etiqueta="Utilidad con activos" valor={formatearPesos(utilidadDe(total, true))} />}
           </section>
 
-          {contratos.length > 0 && <TablaImpresa titulo="Contratos" unidades={contratos} filas={filas} mes={mes} />}
-          {anexos.length > 0 && <TablaImpresa titulo="Anexos" unidades={anexos} filas={filas} mes={mes} />}
+          {contratos.length > 0 && <TablaImpresa titulo="Contratos" unidades={contratos} filas={filas} mes={mes} conActivos={conActivos} />}
+          {anexos.length > 0 && <TablaImpresa titulo="Anexos" unidades={anexos} filas={filas} mes={mes} conActivos={conActivos} />}
 
           <section className="mt-7 break-inside-avoid">
             <TituloInforme>En qué se gastó</TituloInforme>
@@ -119,10 +123,10 @@ export function InformeImprimible({
   );
 }
 
-function TablaImpresa({ titulo, unidades, filas, mes }: { titulo: string; unidades: Unidad[]; filas: FilaCifras[]; mes: string | null }) {
+function TablaImpresa({ titulo, unidades, filas, mes, conActivos }: { titulo: string; unidades: Unidad[]; filas: FilaCifras[]; mes: string | null; conActivos: boolean }) {
   const cifras = (us: Unidad[]) => {
     const r = resultadoDe(us, filas, mes);
-    return [r.ventaVigente, r.cobrado, r.porCobrar, r.consumo, r.pagado, r.porPagarTotal, r.margen].map((n, i) => (
+    return [r.ventaVigente, r.cobrado, r.porCobrar, r.consumo, r.pagado, r.porPagarTotal, mes ? r.margen : utilidadDe(r, conActivos)].map((n, i) => (
       <td key={i} className="py-1.5 pl-2 text-right tabular-nums">{n === null ? "—" : formatearPesos(n)}</td>
     ));
   };
@@ -134,7 +138,7 @@ function TablaImpresa({ titulo, unidades, filas, mes }: { titulo: string; unidad
         <thead>
           <tr className="border-b-2 border-ink text-right font-semibold">
             <th className="py-2 text-left">Nombre</th>
-            {["Venta vigente", "Cobrado", "Por cobrar", "Consumo", "Pagado", "Por pagar", "Margen"].map((t) => (
+            {["Venta vigente", "Cobrado", "Por cobrar", "Consumo", "Pagado", "Por pagar", mes ? "Margen" : conActivos ? "Utilidad con activos" : "Utilidad"].map((t) => (
               <th key={t} className="py-2 pl-2">{t}</th>
             ))}
           </tr>

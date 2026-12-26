@@ -4,7 +4,9 @@ import { formatearFecha, formatearPesos } from "@/lib/formato";
 import {
   partesDelConsumo,
   textoPlazo,
-  utilidadFinal,
+  quedaDe,
+  tituloUtilidad,
+  utilidadDe,
   type Resultado,
   type Unidad,
 } from "@/lib/cifras";
@@ -75,20 +77,25 @@ export function CifrasUnidad({ u, r }: { u: Unidad; r: Resultado }) {
         <Linea etiqueta="Inicio">{u.inicio ? formatearFecha(u.inicio) : "—"}</Linea>
         <Linea etiqueta="Término">{u.termino ? formatearFecha(u.termino) : "—"}</Linea>
         <Linea etiqueta="Días">{textoPlazo(u)}</Linea>
-        <Linea etiqueta="Margen actual" fuerte>
-          <span className={r.margen < 0 ? "text-peligro" : undefined}>
-            {formatearPesos(r.margen)}
+        <Linea etiqueta="Cobrado menos consumo, hoy" suave>
+          {formatearPesos(r.margen)}
+        </Linea>
+        <Linea etiqueta={tituloUtilidad(u.cerrado)} fuerte>
+          <span className={quedaDe(r) < 0 ? "text-peligro" : undefined}>
+            {formatearPesos(quedaDe(r))}
           </span>
         </Linea>
-        <Linea etiqueta="Activos a valor de compra">{formatearPesos(activos.valor)}</Linea>
+        <Linea etiqueta="Activos a valor de compra, aparte" suave>
+          {formatearPesos(activos.valor)}
+        </Linea>
         {activos.sinValor > 0 && (
           <p className="pt-1 text-xs text-alerta">
             {activos.sinValor} de {activos.cantidad} activos sin valor cargado: no suman.
           </p>
         )}
-        {u.cerrado && (
-          <Linea etiqueta="Utilidad final" fuerte>
-            {formatearPesos(utilidadFinal(r))}
+        {activos.valor > 0 && (
+          <Linea etiqueta="Sumando los activos" suave>
+            {formatearPesos(utilidadDe(r, true))}
           </Linea>
         )}
       </Bloque>

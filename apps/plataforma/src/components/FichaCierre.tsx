@@ -85,7 +85,7 @@ export function FichaCierre({
         <Contenido consulta={estado}>
           {(d) => (
             <>
-              <Cifras d={d} />
+              <Cifras d={d} cerrado={yaCerrado} />
 
               <section className="mt-6" aria-labelledby="cierre-meses">
                 <h3 id="cierre-meses" className="text-xs font-semibold uppercase tracking-[0.14em] text-ink-soft">
@@ -235,7 +235,7 @@ export function FichaCierre({
   );
 }
 
-function Cifras({ d }: { d: DatosCierre }) {
+function Cifras({ d, cerrado }: { d: DatosCierre; cerrado: boolean }) {
   const c = d.cifras;
   const pct = d.rentabilidadPct;
   const activos = c.activosCapitalizados;
@@ -252,9 +252,9 @@ function Cifras({ d }: { d: DatosCierre }) {
       ].filter(Boolean).join(" · "),
     },
     {
-      etiqueta: "Resultado",
+      etiqueta: cerrado ? "Utilidad final" : "Utilidad si cierras hoy",
       valor: formatearMonto(d.resultado),
-      nota: `Cobrado menos consumo${pct === null ? "" : ` · ${pct.toLocaleString("es-CL")}% de lo cobrado`}`,
+      nota: `Cobrado menos consumo${pct === null ? "" : ` · ${pct.toLocaleString("es-CL")}% de lo cobrado`}${!cerrado && c.porLlegar > 0 ? ` · faltan ${formatearMonto(c.porLlegar)} por cobrar, sin contar` : ""}`,
       clase: d.resultado < 0 ? "text-peligro" : "text-ink",
     },
     {
@@ -264,10 +264,10 @@ function Cifras({ d }: { d: DatosCierre }) {
       clase: activos.sinValor > 0 ? "text-alerta" : "text-ink",
     },
     {
-      etiqueta: "Utilidad final",
-      valor: formatearMonto(d.utilidad),
-      nota: "Resultado más activos",
-      clase: d.utilidad < 0 ? "text-peligro" : "text-ink",
+      etiqueta: "Sumando los activos",
+      valor: formatearMonto(d.conActivos),
+      nota: "Solo como dato: al venderlos pueden dar menos",
+      clase: d.conActivos < 0 ? "text-peligro" : "text-ink",
     },
   ];
   return (

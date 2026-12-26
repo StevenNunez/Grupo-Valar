@@ -20,7 +20,11 @@ import { supabase } from "./supabase";
  *   pagado           lo del consumo que ya se pagó
  *   por pagar        lo del consumo que falta pagar (pagado + por pagar = consumo)
  *   margen actual    cobrado − consumo
- *   utilidad final   margen + activos a valor de compra. Solo al cerrar
+ *   queda            venta vigente − consumo: lo que deja el contrato cuando llegue
+ *                    todo lo por cobrar. Cerrado, cobrado − consumo: ya no llega más
+ *   utilidad         lo que queda. Se ve siempre; cobrar no la mueve, gastar sí. Los
+ *                    activos son un dato aparte y suman solo si se marca: están a
+ *                    valor de compra y al venderlos darían menos
  *
  * Todo neto de IVA. Una «unidad» es un contrato (sin lo de sus anexos) o un
  * anexo, que es un contrato más; sus adendas y adicionales van con él.
@@ -229,6 +233,8 @@ export type Resultado = Cifras & {
   adicionales: number;
   /** Siempre a la fecha: venta vigente − todo lo cobrado. */
   porCobrar: number | null;
+  /** Lo por cobrar de lo que sigue abierto. A un contrato cerrado ya no le llega nada. */
+  porLlegar: number;
   /** Siempre a la fecha: todo lo que se debe, aunque se mire un mes. */
   porPagarTotal: number;
   pagado: number;
@@ -262,6 +268,11 @@ export function resultadoDe(
     .filter((f) => idsConMonto.has(f.unidadId))
     .reduce((t, f) => t + f.cobrado, 0);
 
+  const abiertas = new Set(conMonto.filter((u) => !u.cerrado).map((u) => u.id));
+  const porLlegar =
+    conMonto.reduce((t, u) => t + (u.cerrado ? 0 : (u.ventaVigente ?? 0)), 0) -
+    todas.reduce((t, f) => t + (abiertas.has(f.unidadId) ? f.cobrado : 0), 0);
+
   const activos = sinActivos();
   for (const u of unidades) {
     activos.valor += u.activos.valor;
@@ -277,6 +288,7 @@ export function resultadoDe(
     base: conMonto.reduce((t, u) => t + (u.base ?? 0), 0),
     adicionales: conMonto.reduce((t, u) => t + u.adicionales, 0),
     porCobrar: ventaVigente === null ? null : ventaVigente - cobradoConMonto,
+    porLlegar,
     porPagarTotal: todas.reduce((t, f) => t + f.porPagar, 0),
     pagado: c.consumo - c.porPagar,
     margen,
@@ -285,9 +297,17 @@ export function resultadoDe(
   };
 }
 
-/** Margen más lo que quedó en activos, a valor de compra. Solo se muestra con el contrato cerrado. */
-export const utilidadFinal = (r: Pick<Resultado, "margen" | "activosCapitalizados">) =>
-  r.margen + r.activosCapitalizados.valor;
+/** Lo que deja el contrato: su venta menos lo gastado. Con cifras de todos los meses, no de uno. */
+export const quedaDe = (r: Pick<Resultado, "margen" | "porLlegar">) => r.margen + r.porLlegar;
+
+/** Lo que queda y, solo si se pide, más los activos a valor de compra. */
+export const utilidadDe = (
+  r: Pick<Resultado, "margen" | "porLlegar" | "activosCapitalizados">,
+  conActivos: boolean,
+) => quedaDe(r) + (conActivos ? r.activosCapitalizados.valor : 0);
+
+/** Mientras algo siga abierto cuenta con lo que falta cobrar; con todo cerrado, es la final. */
+export const tituloUtilidad = (cerrado: boolean) => (cerrado ? "Utilidad final" : "Utilidad con todo cobrado");
 
 /** Cuántos días lleva y cuántos dura. Nulos si falta una fecha. */
 export function plazoDe(

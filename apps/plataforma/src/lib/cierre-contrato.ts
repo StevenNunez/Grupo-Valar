@@ -4,7 +4,7 @@ import { cargarFiniquitos, type Finiquito } from "./finiquitos";
 import { cargarCategorias, type Categoria } from "./categorias";
 import { cargarContratosBreve, type ContratoBreve } from "./contratos";
 import { actualizar } from "./crud";
-import { cargarCifras, idUnidad, resultadoDe, utilidadFinal, type Resultado } from "./cifras";
+import { cargarCifras, idUnidad, resultadoDe, type Resultado } from "./cifras";
 import { cargarAnexos, etiquetaAnexo, unidadDeAnexo, type Anexo } from "./anexos";
 import { estaCerrado, type Contrato } from "./control-de-gestion";
 import { cargarCiclo, type Ciclo } from "./ingresos";
@@ -22,7 +22,7 @@ import { cargarTodosLosActivos, type ActivoFila } from "./activos";
  * la ficha del contrato trae lo del anexo, ni al revés.
  *
  *   resultado    cobrado − consumo. Los finiquitos ya están dentro del consumo
- *   utilidad     resultado + los activos que quedaron, a valor de compra
+ *   activos      los que quedaron, a valor de compra: un dato aparte
  *
  * Los reembolsables se le cobran al mandante y van aparte.
  */
@@ -77,8 +77,8 @@ export type DatosCierre = {
   cifras: Resultado;
   /** Cobrado menos consumo. */
   resultado: number;
-  /** El resultado más los activos a valor de compra. */
-  utilidad: number;
+  /** El resultado más los activos a valor de compra: solo como dato. */
+  conActivos: number;
   /** El resultado sobre lo cobrado. Nulo si no se cobró nada. */
   rentabilidadPct: number | null;
   meses: MesCierre[];
@@ -111,7 +111,8 @@ export async function cargarCierre({ contratoId, anexoId }: TitularCierre): Prom
   return {
     cifras,
     resultado: cifras.margen,
-    utilidad: utilidadFinal(cifras),
+    // Al cerrar ya no llega nada más: cuenta lo cobrado, no lo que falta por cobrar.
+    conActivos: cifras.margen + cifras.activosCapitalizados.valor,
     rentabilidadPct: cifras.margenPct === null ? null : Math.round(cifras.margenPct * 10) / 10,
     meses: [...porMes.values()].sort((a, b) => a.periodo.localeCompare(b.periodo)),
     listaFiniquitos: finiquitos.filter((f) => f.contratoId === contratoId && unidadDeAnexo(anexos, f.anexoId) === anexoId),

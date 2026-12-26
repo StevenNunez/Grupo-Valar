@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { AnexosDelContrato, FormularioAnexo } from "../AnexosDelContrato";
 import { CifrasUnidad } from "../control-de-gestion/CifrasUnidad";
+import { SumarActivos, useSumarActivos } from "../control-de-gestion/SumarActivos";
 import { FichaCierre } from "../FichaCierre";
 import { CategoriasDelContrato } from "../CategoriasDelContrato";
 import { PlantillaDelContrato } from "../PlantillaDelContrato";
@@ -15,7 +16,7 @@ import { Contenido, Encabezado, Resumen } from "../ui/Vista";
 import { useConsulta } from "@/lib/consulta";
 import type { Anexo } from "@/lib/anexos";
 import { titularAnexo, titularContrato, type TitularCierre } from "@/lib/cierre-contrato";
-import { cargarCifras, resultadoDe, textoPlazo, type DatosContratos, type FilaCifras, type Resultado, type Unidad } from "@/lib/cifras";
+import { cargarCifras, quedaDe, resultadoDe, textoPlazo, tituloUtilidad, utilidadDe, type DatosContratos, type FilaCifras, type Resultado, type Unidad } from "@/lib/cifras";
 import { usePuede } from "@/lib/sesion";
 import { diasHastaFecha, formatearFecha, formatearMonto, formatearUf } from "@/lib/formato";
 import {
@@ -296,6 +297,10 @@ function Contenidos({
         ]}
       />
 
+      <div className="mb-4 flex justify-end">
+        <SumarActivos />
+      </div>
+
       {visibles.length === 0 && deAnexos.length > 0 ? null : visibles.length === 0 ? (
         <p className="rounded-2xl border border-dashed border-mist-deep bg-white px-6 py-14 text-center text-sm text-ink-soft">
           {filas.length === 0
@@ -303,7 +308,7 @@ function Contenidos({
             : textosVista[vista].vacio}
         </p>
       ) : (
-        <Seccion titulo="Contratos" cuantos={visibles.length} r={resultadoDe(deContratos, movimientos)}>
+        <Seccion titulo="Contratos" cerrado={vista === "cerrados"} cuantos={visibles.length} r={resultadoDe(deContratos, movimientos)}>
           {/* Tarjetas y no tabla: un nombre de contrato largo («Obras Civiles
               Acceso Vial y Refuerzo Gasoducto Taltal…») deformaba todas las
               columnas. En la tarjeta el nombre ocupa lo que necesita. */}
@@ -328,7 +333,7 @@ function Contenidos({
       )}
 
       {deAnexos.length > 0 && (
-        <Seccion titulo="Anexos" cuantos={deAnexos.length} r={resultadoDe(deAnexos, movimientos)}>
+        <Seccion titulo="Anexos" cerrado={vista === "cerrados"} cuantos={deAnexos.length} r={resultadoDe(deAnexos, movimientos)}>
           {deAnexos.map((u) => (
             <TarjetaDeAnexo
               key={u.id}
@@ -352,15 +357,16 @@ function Contenidos({
  * Los contratos y los anexos van en secciones separadas, cada una con sus
  * propias cifras: un anexo es un contrato más y no se suma al del que cuelga.
  */
-function Seccion({ titulo, cuantos, r, children }: { titulo: string; cuantos: number; r: Resultado; children: React.ReactNode }) {
+function Seccion({ titulo, cuantos, r, cerrado, children }: { titulo: string; cuantos: number; r: Resultado; cerrado: boolean; children: React.ReactNode }) {
   const [abierta, setAbierta] = useState(true);
+  const [conActivos] = useSumarActivos();
   const cifras: [string, number | null][] = [
     ["Venta vigente", r.ventaVigente],
     ["Cobrado", r.cobrado],
     ["Por cobrar", r.porCobrar],
     ["Consumo", r.consumo],
     ["Por pagar", r.porPagar],
-    ["Margen actual", r.margen],
+    [`${tituloUtilidad(cerrado)}${conActivos ? " + activos" : ""}`, utilidadDe(r, conActivos)],
   ];
   return (
     <section className="mb-8">
@@ -397,6 +403,9 @@ function Seccion({ titulo, cuantos, r, children }: { titulo: string; cuantos: nu
 
 /** Lo que se mira de un contrato o de un anexo sin abrir nada: lo vendido, lo cobrado y lo gastado. */
 function CifrasDeTarjeta({ u, r, notaDelMonto }: { u: Unidad; r: Resultado; notaDelMonto?: string }) {
+  const [conActivos] = useSumarActivos();
+  const utilidad = utilidadDe(r, conActivos);
+  const activos = r.activosCapitalizados.valor;
   const consumo = parteDeLaVenta(r, r.consumo);
   const cobrado = parteDeLaVenta(r, r.cobrado);
   return (
@@ -410,6 +419,13 @@ function CifrasDeTarjeta({ u, r, notaDelMonto }: { u: Unidad; r: Resultado; nota
         <Cifra etiqueta="Cobrado" valor={formatearMonto(r.cobrado)} nota={r.porCobrar === null ? undefined : `por cobrar ${formatearMonto(r.porCobrar)}`} />
         <Cifra etiqueta="Consumo" valor={formatearMonto(r.consumo)} nota={`por pagar ${formatearMonto(r.porPagar)}`} />
       </dl>
+      <p className="mt-3 flex flex-wrap items-baseline justify-between gap-x-3 rounded-xl bg-mist/50 px-3 py-2 text-sm">
+        <span className="font-semibold text-ink">{tituloUtilidad(u.cerrado)}</span>
+        <span className={`font-display font-semibold tabular-nums ${utilidad < 0 ? "text-peligro" : "text-ink"}`}>{formatearMonto(utilidad)}</span>
+        <span className="w-full text-xs text-ink-soft">
+          {u.cerrado || r.ventaVigente === null ? "cobrado" : "venta"} menos gastado{conActivos && activos > 0 ? ` ${formatearMonto(quedaDe(r))} + activos ${formatearMonto(activos)}` : activos > 0 ? ` · aparte, ${formatearMonto(activos)} en activos` : ""}
+        </span>
+      </p>
       {consumo !== null && cobrado !== null && (
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           <Indicador titulo="Cobrado de la venta" pct={cobrado} tono="marca" />

@@ -4,7 +4,7 @@ import {
   cifrasVacias,
   plazoDe,
   resultadoDe,
-  utilidadFinal,
+  utilidadDe,
   type FilaCifras,
 } from "./cifras";
 import type { Anexo } from "./anexos";
@@ -109,13 +109,20 @@ describe("resultadoDe", () => {
     expect(resultadoDe([unidades[0]], []).margenPct).toBeNull();
   });
 
-  it("la utilidad final suma los activos a valor de compra", () => {
-    expect(
-      utilidadFinal({
-        margen: 100,
-        activosCapitalizados: { valor: 25, cantidad: 1, sinValor: 0, anotado: false },
-      }),
-    ).toBe(125);
+  it("la utilidad de un contrato abierto cuenta con lo que falta cobrar; la de uno cerrado, no", () => {
+    const abierta = { ...unidades[0], activos: { valor: 25, cantidad: 1, sinValor: 0, anotado: false } };
+    const r = resultadoDe([abierta], filas);
+    expect(utilidadDe(r, true)).toBe((abierta.ventaVigente ?? 0) - r.consumo + 25);
+    // Los activos son un dato aparte: suman solo si se marca.
+    expect(utilidadDe(r, false)).toBe((abierta.ventaVigente ?? 0) - r.consumo);
+    const cerrada = resultadoDe([{ ...abierta, cerrado: true }], filas);
+    expect(utilidadDe(cerrada, true)).toBe(r.cobrado - r.consumo + 25);
+  });
+
+  it("sin monto total no inventa lo que falta por cobrar", () => {
+    const r = resultadoDe([{ ...unidades[0], ventaVigente: null }], filas);
+    expect(r.porLlegar).toBe(0);
+    expect(utilidadDe(r, true)).toBe(r.cobrado - r.consumo + r.activosCapitalizados.valor);
   });
 });
 
