@@ -40,7 +40,8 @@ export type AnuncioDeOrden = {
   anunciadaEn: string | null;
 };
 
-type LineaAnunciada = { item_id: string; external_ref: string; cantidad: number };
+/** `es_activo`: comprada como activo. Pagnol crea una ficha por unidad al recibirla. */
+type LineaAnunciada = { item_id: string; external_ref: string; cantidad: number; es_activo?: boolean };
 
 type Orden = {
   id: string;
@@ -51,7 +52,7 @@ type Orden = {
   fecha_requerida: string | null;
 };
 
-type ItemOrden = { id: string; descripcion: string; unidad: string; cantidad: number; cantidad_cerrada: number; cantidad_recibida: number; precio_unitario: number; pagnol_material_id: string | null };
+type ItemOrden = { id: string; tipo: string | null; descripcion: string; unidad: string; cantidad: number; cantidad_cerrada: number; cantidad_recibida: number; precio_unitario: number; pagnol_material_id: string | null };
 
 type Fila = {
   pagnol_compra_id: string | null;
@@ -163,7 +164,7 @@ async function leerOrden(sb: SupabaseClient, ordenId: string) {
   if (!orden) return null;
   const { data: items, error: errItems } = await sb
     .from("items_compra")
-    .select("id, descripcion, unidad, cantidad, cantidad_cerrada, cantidad_recibida, precio_unitario, pagnol_material_id")
+    .select("id, tipo, descripcion, unidad, cantidad, cantidad_cerrada, cantidad_recibida, precio_unitario, pagnol_material_id")
     .eq("orden_id", ordenId)
     .order("id");
   if (errItems) throw new Error(errItems.message);
@@ -345,7 +346,9 @@ async function anunciarLeida(sb: SupabaseClient, orden: Orden, items: ItemOrden[
       external_ref: refDeLinea(orden.id, i.id),
       cantidad: Number(i.cantidad) - Number(i.cantidad_cerrada) - (recibidoEnValar.get(i.id) ?? 0),
     }))
-    .filter((l) => l.cantidad > 0);
+    .filter((l) => l.cantidad > 0)
+    /* Solo en unidades enteras: media ficha no existe. */
+    .map((l) => ({ ...l, es_activo: Number.isInteger(l.cantidad) && items.some((i) => i.id === l.item_id && i.tipo === "activo") }));
   // Ya anunciada y sin nada pendiente: se cancelan sus líneas en Pagnol (corregir).
   if (lineas.length === 0 && !yaAnunciada) {
     return { ok: false, error: "Todo lo enlazado ya se recibió en Valar o está cerrado: no queda nada que Pagnol espere." };
@@ -395,6 +398,7 @@ async function anunciar(sb: SupabaseClient, orden: Orden, items: ItemOrden[], li
       material_id: material.get(l.item_id)!,
       cantidad: l.cantidad,
       valor_unitario: precio.get(l.item_id) ?? null,
+      ...(l.es_activo ? { es_activo: true } : {}),
     })),
   };
 
@@ -432,11 +436,21 @@ async function corregir(sb: SupabaseClient, orden: Orden, items: ItemOrden[], li
     return { ok: false, error: `Pagnol no permite agregar líneas a una compra ya anunciada (${nombres}). Anula esas líneas aquí, o emite una OC aparte.` };
   }
 
-  const cambios: { external_ref: string; cantidad?: number; cancelar?: true }[] = [];
+  const cambios: { external_ref: string; cantidad?: number; es_activo?: boolean; cancelar?: true }[] = [];
   for (const [ref, antigua] of antes) {
     const actual = ahora.get(ref);
     if (!actual) cambios.push({ external_ref: ref, cancelar: true });
-    else if (actual.cantidad !== antigua.cantidad) cambios.push({ external_ref: ref, cantidad: actual.cantidad });
+    else {
+      /* Lo anunciado antes de esta marca no la trae: se le manda la primera vez que se corrige. */
+      const marca = (actual.es_activo ?? false) !== (antigua.es_activo ?? false);
+      if (actual.cantidad !== antigua.cantidad || marca) {
+        cambios.push({
+          external_ref: ref,
+          ...(actual.cantidad !== antigua.cantidad ? { cantidad: actual.cantidad } : {}),
+          ...(marca ? { es_activo: actual.es_activo ?? false } : {}),
+        });
+      }
+    }
   }
 
   const cuerpo: Record<string, unknown> = {};
