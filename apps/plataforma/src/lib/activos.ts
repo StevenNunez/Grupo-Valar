@@ -12,8 +12,8 @@ import { TRAMOS_DE_FABRICA, validarTramos, type Tramo } from "./depreciacion";
  * nombre, estado, valor y fecha de compra) y lo que Pagnol no sabe y la gestión
  * necesita: para qué contrato se compró, dónde está hoy, de quién es y cuánto costó.
  *
- * La pantalla lee SOLO la vista `activos_vista` (de a 50, con búsqueda y totales en
- * la base): no le pregunta a Pagnol al abrir. La copia se corrige sola con los
+ * La pantalla lee SOLO lo que arma la base sobre `activos_vista` (de a 50 filas, con lo
+ * repetido junto, y con filtros y totales resueltos allá: 0175): no le pregunta a Pagnol al abrir. La copia se corrige sola con los
  * avisos de Pagnol, o a pedido con «Actualizar desde Pagnol».
  *
  * Un activo que llega de Pagnol sin una orden de Valar está «por identificar» hasta que alguien
@@ -216,6 +216,9 @@ const aFila = (r: FilaVista): ActivoFila => ({
 
 export const SIN_IDENTIFICAR = "sin_identificar";
 
+export type VistaDeActivos = "vigentes" | "registro" | "todos";
+export type OrdenDeActivos = "reciente" | "valor" | "nombre";
+
 export type FiltrosActivos = {
   texto: string;
   propiedad: "todos" | Propiedad;
@@ -230,6 +233,9 @@ export type FiltrosActivos = {
   /** `todos` o un grupo; `todos` o un estado (0173). */
   grupo?: string;
   estado?: string;
+  /** Lo que está en uso, solo lo que queda como registro (ya estaba, de baja o extraviado), o todo (0175). */
+  vista?: VistaDeActivos;
+  orden?: OrdenDeActivos;
   /** Fecha de compra desde / hasta (YYYY-MM-DD), o vacío. */
   compradoDesde?: string;
   compradoHasta?: string;
@@ -238,50 +244,71 @@ export type FiltrosActivos = {
 /** Saca lo que rompería la sintaxis de `.or()` de PostgREST. */
 const limpiarBusqueda = (t: string) => t.replace(/[,()*%\\"]/g, " ").replace(/\s+/g, " ").trim();
 
-function consulta(f: FiltrosActivos) {
-  let q = supabase.from("activos_vista").select("*");
-  if (f.propiedad !== "todos") q = q.eq("propiedad", f.propiedad);
-  if (f.donde !== "todos") q = q.eq("lugar", f.donde);
-  if (f.origen !== "todos") q = f.origen === SIN_IDENTIFICAR ? q.is("origen", null) : q.eq("origen", f.origen);
-  if (f.registro && f.registro !== "todos") q = q.eq("origen_registro", f.registro);
-  if (f.clase && f.clase !== "todos") q = f.clase === "sin_tipo" ? q.is("clase", null) : q.eq("clase", f.clase);
-  if (f.grupo && f.grupo !== "todos") q = q.eq("grupo", f.grupo);
-  if (f.estado && f.estado !== "todos") q = q.eq("estado", f.estado);
-  if (f.compradoDesde) q = q.gte("fecha", f.compradoDesde);
-  if (f.compradoHasta) q = q.lte("fecha", f.compradoHasta);
-  const texto = limpiarBusqueda(f.texto);
-  if (texto) {
-    q = q.or(["codigo", "nombre", "observaciones", "origen", "contrato_ubicacion", "ubicacion_pagnol", "documento", "orden_numero"].map((c) => `${c}.ilike.*${texto}*`).join(","));
-  }
-  // Lo más reciente primero; el desempate por clave mantiene estable el orden entre páginas.
-  return q.order("fecha", { ascending: false, nullsFirst: false }).order("clave");
-}
+/** Una fila de la lista: lo igual y en el mismo lugar va junto, con sus fichas adentro (0175). */
+export type FilaDeLista = {
+  clave: string;
+  nombre: string;
+  unidades: number;
+  valor: number | null;
+  valorActual: number | null;
+  fichas: ActivoFila[];
+};
 
-/** Una tanda de activos, con los filtros resueltos en la base. */
-export async function cargarPaginaActivos(f: FiltrosActivos, desde: number, cuantos: number): Promise<ActivoFila[]> {
-  const { data, error } = await consulta(f).range(desde, desde + cuantos - 1);
+export type TandaDeActivos = {
+  filas: FilaDeLista[];
+  /** De todo lo que cumple los filtros, no solo de lo que se ve. */
+  totales: { filas: number; fichas: number; unidades: number; valor: number; suma: number; sumaActual: number };
+  /** Unidades en cada lugar con los demás filtros puestos. */
+  lugares: { id: string; unidades: number }[];
+};
+
+type TandaCruda = {
+  totales: { filas: number; fichas: number; unidades: number | string; valor: number | string; suma: number | string; suma_actual: number | string };
+  lugares: { id: string; unidades: number | string }[];
+  filas: { clave: string; nombre: string; unidades: number | string; valor: number | string | null; valor_actual: number | string | null; fichas: FilaVista[] }[];
+};
+
+/** Una tanda de la lista, con filtros, orden, totales y lo repetido junto: todo lo resuelve la base. */
+export async function cargarListaActivos(f: FiltrosActivos, desde: number, cuantos: number): Promise<TandaDeActivos> {
+  const { data, error } = await supabase.rpc("lista_activos", { p: f, p_desde: desde, p_cuantos: cuantos });
   if (error) throw new Error(mensajeDeVista(error.message));
-  return (data as FilaVista[]).map(aFila);
+  const r = data as TandaCruda;
+  const t = r.totales;
+  return {
+    totales: { filas: t.filas, fichas: t.fichas, unidades: Number(t.unidades), valor: Number(t.valor), suma: Number(t.suma), sumaActual: Number(t.suma_actual) },
+    lugares: r.lugares.map((l) => ({ id: l.id, unidades: Number(l.unidades) })),
+    filas: r.filas.map((g) => ({
+      clave: g.clave,
+      nombre: g.nombre,
+      unidades: Number(g.unidades),
+      valor: g.valor == null ? null : Number(g.valor),
+      valorActual: g.valor_actual == null ? null : Number(g.valor_actual),
+      fichas: g.fichas.map(aFila),
+    })),
+  };
 }
 
 /** TODOS los que cumplen los filtros: para elegirlos de golpe e identificarlos juntos. */
 export async function cargarTodosLosActivos(f: FiltrosActivos): Promise<ActivoFila[]> {
-  const filas = await traerTodo<FilaVista>((d, h) => consulta(f).range(d, h));
+  const filas = await traerTodo<FilaVista>((d, h) =>
+    supabase.rpc("activos_filtrados", { p: f }).order("fecha", { ascending: false, nullsFirst: false }).order("clave").range(d, h));
   return filas.map(aFila);
 }
 
 function mensajeDeVista(mensaje: string): string {
-  return /activos_vista|resumen_activos/.test(mensaje) && /exist|schema cache/i.test(mensaje)
-    ? "Falta aplicar la migración 0148 en la base."
-    : /activos_vista\.(grupo|cantidad)/.test(mensaje)
-    ? "Falta aplicar la migración 0173 en la base."
-    : mensaje;
+  return /lista_activos|activos_filtrados/.test(mensaje) && /exist|schema cache|could not find/i.test(mensaje)
+    ? "Falta aplicar la migración 0175 en la base."
+    : /activos_vista|resumen_activos/.test(mensaje) && /exist|schema cache/i.test(mensaje)
+      ? "Falta aplicar la migración 0148 en la base."
+      : mensaje;
 }
 
 export type ResumenActivos = {
   total: number;
   /** Unidades de todas las fichas, y fichas de baja o extraviadas (0173). */
   unidades: number;
+  /** Unidades de los que suman (0175). */
+  unidadesPropias: number;
   deBaja: number;
   /** Los que ya estaban antes de contar: cuántos son y cuánto valen, sin sumar. */
   previos: number;
@@ -308,6 +335,7 @@ export type ResumenActivos = {
 type ResumenCrudo = {
   total: number;
   unidades?: number | string;
+  unidades_propias?: number | string;
   de_baja?: number;
   previos?: number;
   previos_valor?: number | string;
@@ -336,6 +364,7 @@ export async function cargarResumenActivos(): Promise<ResumenActivos> {
   return {
     total: r.total,
     unidades: Number(r.unidades ?? r.total),
+    unidadesPropias: Number(r.unidades_propias ?? r.propios),
     deBaja: r.de_baja ?? 0,
     previos: r.previos ?? 0,
     previosValor: Number(r.previos_valor ?? 0),

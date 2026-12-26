@@ -1,31 +1,31 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { Chip } from "../ui/Chip";
+import { DetalleActivo } from "../activos/DetalleActivo";
+import { ListaActivos } from "../activos/ListaActivos";
 import { Buscador } from "../ui/Buscador";
 import { Campos, CampoDinero, CampoFecha, CampoNumero, CampoSeleccion, CampoTexto, Dialogo, Pie, useFormulario, Ancho } from "../ui/Formulario";
-import { Tabla, Total, type Columna } from "../ui/Tabla";
-import { CampoFiltro, Contenido, Desplegable, Encabezado, Filtro, Panel, Resumen } from "../ui/Vista";
-import {
-  actualizarDesdePagnol, buscarLineasDeCompra, cargarPaginaActivos, cargarResumenActivos, cargarTodosLosActivos, crearActivoManual,
-  clasesActivo, estadosActivo, estadosOperacion, guardarActivos, guardarTramos, marcarLineaActivo, origenesRegistro, tituloClase,
-  filtrosEstado, gruposActivo, propiedades, SIN_IDENTIFICAR, sumaAlPatrimonio,
-  type ActivoFila, type CambiosDeActivo, type ClaseActivo, type EstadoOperacion, type FiltrosActivos, type GrupoActivo, type LineaDeCompra, type OrigenRegistro, type Propiedad, type Ubicacion,
-} from "@/lib/activos";
-import { hoyLocal, porcentajeDepreciado, valorDepreciado, type Tramo } from "@/lib/depreciacion";
-
-import { cargarContratosBreve, type ContratoBreve } from "@/lib/contratos";
-import { useConsulta } from "@/lib/consulta";
-import { formatearFecha, formatearMonto, formatearPesos } from "@/lib/formato";
-import { useListaServidor, useRetardado } from "@/lib/lista-servidor";
-import { usePuede } from "@/lib/sesion";
-import { useFiltro } from "@/lib/vista-guardada";
-import Link from "next/link";
-import { useUsuario } from "@/lib/sesion";
 import { BotonExcel, BotonImprimir, Impresion } from "../ui/Impresion";
-import { descargarCsv, nombreDeArchivo } from "@/lib/csv";
-import { filasInformeActivos, residualDe, type FilaInformeActivo } from "@/lib/informe-activos";
+import { MenuMas } from "../ui/MenuMas";
+import { Tabla } from "../ui/Tabla";
+import { CampoFiltro, Contenido, Desplegable, Encabezado, Filtro } from "../ui/Vista";
 import { InformeActivosImprimible } from "../InformeActivosImprimible";
+import {
+  actualizarDesdePagnol, buscarLineasDeCompra, cargarListaActivos, cargarResumenActivos, cargarTodosLosActivos, crearActivoManual,
+  clasesActivo, estadosActivo, estadosOperacion, filtrosEstado, gruposActivo, guardarActivos, guardarTramos, marcarLineaActivo, origenesRegistro, propiedades,
+  SIN_IDENTIFICAR, tituloClase,
+  type ActivoFila, type CambiosDeActivo, type ClaseActivo, type EstadoOperacion, type FilaDeLista, type FiltrosActivos, type GrupoActivo, type LineaDeCompra,
+  type OrdenDeActivos, type OrigenRegistro, type Propiedad, type TandaDeActivos, type Ubicacion, type VistaDeActivos,
+} from "@/lib/activos";
+import { useConsulta } from "@/lib/consulta";
+import { cargarContratosBreve, type ContratoBreve } from "@/lib/contratos";
+import { descargarCsv, nombreDeArchivo } from "@/lib/csv";
+import { hoyLocal, valorDepreciado, type Tramo } from "@/lib/depreciacion";
+import { formatearFecha, formatearMonto, formatearNumero, formatearPesos } from "@/lib/formato";
+import { filasInformeActivos, residualDe, type FilaInformeActivo } from "@/lib/informe-activos";
+import { useListaServidor, useRetardado } from "@/lib/lista-servidor";
+import { usePuede, useUsuario } from "@/lib/sesion";
+import { useFiltro } from "@/lib/vista-guardada";
 
 /**
  * Los activos de la empresa: qué hay, para qué contrato se compró cada uno,
@@ -37,11 +37,15 @@ import { InformeActivosImprimible } from "../InformeActivosImprimible";
  * base. Pagnol no se consulta al abrir; sus cambios llegan por aviso, o a pedido con
  * «Actualizar desde Pagnol».
  *
+ * Abre en el inventario vigente (0175): lo que ya estaba, lo de baja y lo extraviado va en «Solo
+ * registro»; lo repetido, en una fila; y el detalle de cada uno, al tocarlo.
+ *
  * Caso típico: un activo comprado para Salar de Atacama que hoy está en Oficina
  * Central. Origen y ubicación son datos distintos, y el resumen los cruza.
  */
 
 type FiltroPropiedad = "todos" | Propiedad;
+type Aviso = { tono: "ok" | "error"; texto: string };
 const OFICINA = "oficina_central";
 
 const etiquetaContrato = (c: ContratoBreve) => c.nombreCorto || `${c.id} · ${c.nombre}`;
@@ -61,62 +65,83 @@ function haceCuanto(iso: string | null): string {
 export function VistaActivos() {
   const resumen = useConsulta(cargarResumenActivos);
   const contratos = useConsulta(cargarContratosBreve);
+  const [pestana, setPestana] = useFiltro<"inventario" | "contratos">("activos:pestana", "inventario");
+  const [vista, setVista] = useFiltro<VistaDeActivos>("activos:vista", "vigentes");
+  const [orden, setOrden] = useFiltro<OrdenDeActivos>("activos:orden", "reciente");
   const [propiedad, setPropiedad] = useFiltro<FiltroPropiedad>("activos:propiedad", "todos");
   const [donde, setDonde] = useFiltro<string>("activos:donde", "todos");
   const [origen, setOrigen] = useFiltro<string>("activos:origen", "todos");
   const [registro, setRegistro] = useFiltro<string>("activos:registro", "todos");
-  /* Tipo de activo y fecha de compra (0155). */
   const [clase, setClase] = useFiltro<string>("activos:clase", "todos");
-  /* Grupo y estado (0173): lo de baja queda como registro y se puede ver aparte. */
   const [grupo, setGrupo] = useFiltro<string>("activos:grupo", "todos");
   const [estado, setEstado] = useFiltro<string>("activos:estado", "todos");
   const [compradoDesde, setCompradoDesde] = useState("");
   const [compradoHasta, setCompradoHasta] = useState("");
+  const [verFiltros, setVerFiltros] = useState(false);
   const [informe, setInforme] = useState(false);
   const [nuevo, setNuevo] = useState(false);
   const [marcando, setMarcando] = useState(false);
   const [depreciando, setDepreciando] = useState(false);
   const [texto, setTexto] = useState("");
   const textoBuscado = useRetardado(texto);
+  const [eligiendo, setEligiendo] = useState(false);
   const [elegidos, setElegidos] = useState<Map<string, ActivoFila>>(new Map());
+  const [detalle, setDetalle] = useState<ActivoFila | null>(null);
+  const [avisoDetalle, setAvisoDetalle] = useState<Aviso | null>(null);
   const [edicion, setEdicion] = useState<ActivoFila | null>(null);
   const [masivo, setMasivo] = useState(false);
   const [eligiendoTodos, setEligiendoTodos] = useState(false);
   const [sincronizando, setSincronizando] = useState<string | null>(null);
-  const [aviso, setAviso] = useState<{ tono: "ok" | "error"; texto: string } | null>(null);
+  const [aviso, setAviso] = useState<Aviso | null>(null);
   const puedeEditar = usePuede("gestion.editar");
 
   const filtros = useMemo<FiltrosActivos>(
-    () => ({ texto: textoBuscado, propiedad, donde, origen, registro, clase, grupo, estado, compradoDesde, compradoHasta }),
-    [textoBuscado, propiedad, donde, origen, registro, clase, grupo, estado, compradoDesde, compradoHasta],
+    () => ({ texto: textoBuscado, vista, orden, propiedad, donde, origen, registro, clase, grupo, estado, compradoDesde, compradoHasta }),
+    [textoBuscado, vista, orden, propiedad, donde, origen, registro, clase, grupo, estado, compradoDesde, compradoHasta],
   );
-  const lista = useListaServidor<ActivoFila, FiltrosActivos>({ traer: cargarPaginaActivos, filtros });
+  /* Los totales vienen con la primera tanda; los de un filtro anterior que llega tarde se descartan. */
+  const [cuenta, setCuenta] = useState<Pick<TandaDeActivos, "totales" | "lugares"> | null>(null);
+  const filtrosVigentes = useRef(filtros);
+  useEffect(() => { filtrosVigentes.current = filtros; }, [filtros]);
+  const lista = useListaServidor<FilaDeLista, FiltrosActivos>({
+    filtros,
+    traer: async (f, desde, cuantos) => {
+      const t = await cargarListaActivos(f, desde, cuantos);
+      if (desde === 0 && JSON.stringify(f) === JSON.stringify(filtrosVigentes.current)) setCuenta({ totales: t.totales, lugares: t.lugares });
+      return t.filas;
+    },
+  });
 
   const listaContratos = useMemo(() => (contratos.estado.estado === "listo" ? contratos.estado.datos : []), [contratos.estado]);
   const nombreContrato = useMemo(() => new Map(listaContratos.map((c) => [c.id, etiquetaContrato(c)])), [listaContratos]);
   const nombre = (id: string | null) => (id ? nombreContrato.get(id) ?? id : "—");
+  /* El lugar va con su nombre a secas; el código del contrato queda al pasar el mouse. */
+  const nombreLugar = useMemo(() => new Map(listaContratos.map((c) => [c.id as string, c.nombreCorto || c.nombre])), [listaContratos]);
+  const tituloLugar = (id: string) => (id === OFICINA ? "Oficina Central" : id === SIN_IDENTIFICAR ? "Por identificar" : nombreLugar.get(id) ?? id);
+  const lugarDe = (f: ActivoFila) => tituloLugar(f.ubicacion === null ? SIN_IDENTIFICAR : f.ubicacion === "oficina_central" ? OFICINA : f.contratoUbicacion ?? SIN_IDENTIFICAR);
 
   const recargarTodo = () => {
     resumen.recargar();
     lista.recargar();
   };
-  const alGuardar = () => { setElegidos(new Map()); recargarTodo(); };
+  const terminarSeleccion = () => { setElegidos(new Map()); setEligiendo(false); };
+  const alGuardar = () => { terminarSeleccion(); recargarTodo(); };
 
-  /** Pone la lista al día con Pagnol: lo que cambió, todo, o un solo activo. */
+  /** Pone la lista al día con Pagnol: lo que cambió, todo, o un solo activo (se avisa en su ficha). */
   async function actualizar(modo: "uno" | "cambios" | "todo", id?: string) {
+    const avisar = modo === "uno" ? setAvisoDetalle : setAviso;
     setSincronizando(id ?? modo);
-    setAviso(null);
+    avisar(null);
     const r = await actualizarDesdePagnol(modo, id);
     setSincronizando(null);
-    if (!r.ok) {
-      setAviso({ tono: "error", texto: r.error });
-      return;
-    }
-    setAviso({
+    if (!r.ok) return avisar({ tono: "error", texto: r.error });
+    avisar({
       tono: "ok",
-      texto: r.cambiados === 0
-        ? `Todo al día: se revisaron ${r.revisados} ${r.revisados === 1 ? "activo" : "activos"} y no cambió nada.`
-        : `Listo: se actualizaron ${r.cambiados} de ${r.revisados} ${r.revisados === 1 ? "activo revisado" : "activos revisados"}.`,
+      texto: modo === "uno"
+        ? (r.cambiados === 0 ? "Está al día con Pagnol." : "Listo: se actualizó desde Pagnol.")
+        : r.cambiados === 0
+          ? `Todo al día: se revisaron ${r.revisados} ${r.revisados === 1 ? "activo" : "activos"} y no cambió nada.`
+          : `Listo: se actualizaron ${r.cambiados} de ${r.revisados} ${r.revisados === 1 ? "activo revisado" : "activos revisados"}.`,
     });
     recargarTodo();
   }
@@ -131,8 +156,8 @@ export function VistaActivos() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sinSincronizar]);
 
-  const alternar = (f: ActivoFila) => setElegidos((m) => { const n = new Map(m); if (n.has(f.clave)) n.delete(f.clave); else n.set(f.clave, f); return n; });
-  const cargadosElegidos = lista.filas.length > 0 && lista.filas.every((f) => elegidos.has(f.clave));
+  const elegir = (fichas: ActivoFila[], poner: boolean) =>
+    setElegidos((m) => { const n = new Map(m); for (const f of fichas) { if (poner) n.set(f.clave, f); else n.delete(f.clave); } return n; });
 
   async function elegirTodosLosQueCoinciden() {
     setEligiendoTodos(true);
@@ -146,36 +171,57 @@ export function VistaActivos() {
     }
   }
 
+  function cambiarVista(v: VistaDeActivos) {
+    setVista(v);
+    setEstado("todos"); // «De baja» no existe entre los vigentes, ni «Operativo» dice lo mismo en el registro.
+  }
+  function quitarFiltros() {
+    setPropiedad("todos"); setOrigen("todos"); setRegistro("todos"); setClase("todos"); setGrupo("todos"); setEstado("todos");
+    setCompradoDesde(""); setCompradoHasta("");
+  }
+  /** Desde una cifra o la tabla por contrato: a la lista, con solo ese filtro puesto. */
+  function verEnLista(cambio: () => void) {
+    quitarFiltros(); setDonde("todos"); setTexto(""); cambio(); setPestana("inventario");
+  }
+
   const ultima = resumen.estado.estado === "listo" ? resumen.estado.datos.ultimaSync : null;
   const tramos = resumen.estado.estado === "listo" ? resumen.estado.datos.tramos : null;
+
+  /* Los filtros puestos, con su nombre: aunque el panel esté cerrado se sabe qué se está mirando. */
+  const puestos: { clave: string; titulo: string; quitar: () => void }[] = [
+    ...(grupo !== "todos" ? [{ clave: "grupo", titulo: gruposActivo.find((x) => x.id === grupo)?.titulo ?? grupo, quitar: () => setGrupo("todos") }] : []),
+    ...(estado !== "todos" ? [{ clave: "estado", titulo: filtrosEstado.find((x) => x.id === estado)?.titulo ?? estado, quitar: () => setEstado("todos") }] : []),
+    ...(propiedad !== "todos" ? [{ clave: "propiedad", titulo: propiedades.find((x) => x.id === propiedad)?.titulo ?? propiedad, quitar: () => setPropiedad("todos") }] : []),
+    ...(origen !== "todos" ? [{ clave: "origen", titulo: origen === SIN_IDENTIFICAR ? "Sin contrato de origen" : `Comprado para ${nombre(origen)}`, quitar: () => setOrigen("todos") }] : []),
+    ...(clase !== "todos" ? [{ clave: "clase", titulo: clase === "sin_tipo" ? "Sin tipo" : tituloClase(clase as ClaseActivo), quitar: () => setClase("todos") }] : []),
+    ...(registro !== "todos" ? [{ clave: "registro", titulo: origenesRegistro[registro as OrigenRegistro] ?? registro, quitar: () => setRegistro("todos") }] : []),
+    ...(compradoDesde || compradoHasta ? [{ clave: "fecha", titulo: `Comprado ${compradoDesde ? `desde ${formatearFecha(compradoDesde)}` : ""} ${compradoHasta ? `hasta ${formatearFecha(compradoHasta)}` : ""}`.trim(), quitar: () => { setCompradoDesde(""); setCompradoHasta(""); } }] : []),
+  ];
+  const t = cuenta?.totales;
+  const enLaVista = (cuenta?.lugares ?? []).reduce((s, l) => s + l.unidades, 0);
+  /* Primero Oficina Central, después los contratos; el elegido se ve aunque quede en cero. */
+  const lugares = [...(cuenta?.lugares ?? []), ...(donde !== "todos" && cuenta && !cuenta.lugares.some((l) => l.id === donde) ? [{ id: donde, unidades: 0 }] : [])]
+    .sort((a, b) => (a.id === OFICINA ? -1 : b.id === OFICINA ? 1 : b.unidades - a.unidades || tituloLugar(a.id).localeCompare(tituloLugar(b.id))));
+  /* La ficha abierta sigue a la lista: si cambió al recargar, muestra lo nuevo. */
+  const abierta = detalle && (lista.filas.flatMap((g) => g.fichas).find((f) => f.clave === detalle.clave) ?? detalle);
 
   return (
     <>
       <Encabezado
         titulo="Activos"
-        descripcion="Lo que la empresa tiene: para qué contrato se compró cada activo, en qué centro de costo está y cuánto vale hoy. Pagnol dice qué activos existen y dónde están físicamente; acá se identifican y se valorizan. Los montos son netos de IVA."
+        descripcion="Lo que tiene la empresa, dónde está y cuánto vale. Montos netos, sin IVA."
         acciones={
-          <div className="flex flex-col items-end gap-2">
-            {puedeEditar && (
-              <div className="flex flex-wrap justify-end gap-2">
-                <button type="button" onClick={() => setNuevo(true)} className="rounded-full bg-cyan-deep px-4 py-2 text-sm font-semibold text-white hover:bg-cyan-hondo">Agregar activo</button>
-                <button type="button" onClick={() => setMarcando(true)} className="rounded-full border border-mist-deep px-4 py-2 text-sm font-semibold text-ink hover:border-ink">Marcar compras como activo</button>
-                <button type="button" onClick={() => setDepreciando(true)} className="rounded-full border border-mist-deep px-4 py-2 text-sm font-semibold text-ink hover:border-ink">Depreciación</button>
-              </div>
-            )}
-            <div className="flex flex-wrap justify-end gap-2">
-              <Link href="/control-de-gestion/activos/vehiculos/" className="rounded-full border border-mist-deep px-4 py-2 text-sm font-semibold text-ink hover:border-ink">Vehículos</Link>
-              <button type="button" onClick={() => setInforme(true)} className="rounded-full border border-mist-deep px-4 py-2 text-sm font-semibold text-ink hover:border-ink">Informe a una fecha</button>
-            </div>
-            <button
-              type="button"
-              disabled={sincronizando !== null}
-              onClick={() => void actualizar("cambios")}
-              className="rounded-full border border-mist-deep px-4 py-2 text-sm font-semibold text-ink transition-colors hover:border-ink disabled:opacity-60"
-            >
-              {sincronizando === "cambios" || sincronizando === "todo" ? "Actualizando…" : "Actualizar desde Pagnol"}
-            </button>
-            <span className="text-xs text-ink-soft">Última vez: {haceCuanto(ultima)}</span>
+          <div className="flex flex-wrap items-center gap-2">
+            {puedeEditar && <button type="button" onClick={() => setNuevo(true)} className="min-h-10 rounded-full bg-cyan-deep px-5 py-2 text-sm font-semibold text-white hover:bg-cyan-hondo">Agregar activo</button>}
+            <MenuMas opciones={[
+              { titulo: "Informe a una fecha", nota: "PDF o Excel, con los filtros de la lista", alElegir: () => setInforme(true) },
+              { titulo: "Vehículos", nota: "Patentes y estado de cada uno", href: "/control-de-gestion/activos/vehiculos/" },
+              ...(puedeEditar ? [
+                { titulo: "Marcar compras como activo", nota: "Lo que se compró y no se marcó", alElegir: () => setMarcando(true) },
+                { titulo: "Depreciación", nota: "Cuánto valor pierden con los meses", alElegir: () => setDepreciando(true) },
+              ] : []),
+              { titulo: sincronizando === "cambios" || sincronizando === "todo" ? "Actualizando…" : "Actualizar desde Pagnol", nota: `Última vez: ${haceCuanto(ultima)}`, deshabilitada: sincronizando !== null, alElegir: () => void actualizar("cambios") },
+            ]} />
           </div>
         }
       />
@@ -187,189 +233,209 @@ export function VistaActivos() {
       )}
       <Contenido consulta={resumen.estado}>
         {(r) => {
-          const tituloLugar = (id: string) => (id === OFICINA ? "Oficina Central" : id === SIN_IDENTIFICAR ? "Por identificar" : nombre(id));
-          const lugares = [...r.lugares.map((l) => l.id)].sort((a, b) => (a === OFICINA ? -1 : b === OFICINA ? 1 : a === SIN_IDENTIFICAR ? 1 : b === SIN_IDENTIFICAR ? -1 : nombre(a).localeCompare(nombre(b))));
-          const resumenLugar = (id: string) => r.lugares.find((l) => l.id === id) ?? { id, cantidad: 0, valor: 0, valorActual: 0, previo: 0 };
-          const origenes = r.origenes.map((o) => o.id).sort((a, b) => nombre(a).localeCompare(nombre(b)));
-          const filaOrigen = (id: string) => r.origenes.find((o) => o.id === id)!;
-
-          const dondeDe = (f: ActivoFila) => (f.ubicacion === null ? SIN_IDENTIFICAR : f.ubicacion === "oficina_central" ? OFICINA : f.contratoUbicacion ?? SIN_IDENTIFICAR);
-
-          const columnas: Columna<ActivoFila>[] = [
-            ...(puedeEditar ? [{
-              clave: "sel", titulo: "", ancho: "w-10",
-              celda: (f: ActivoFila) => <input type="checkbox" aria-label={`Elegir ${f.codigo}`} checked={elegidos.has(f.clave)} onChange={() => alternar(f)} className="h-4 w-4 accent-cyan" />,
-            }] : []),
-            { clave: "codigo", titulo: "Activo", encabezado: true, celda: (f) => <div className="min-w-[17rem]"><span className={`text-xs text-ink-soft ${f.pagnolId ? "font-mono" : ""}`}>{f.codigo}</span><span className="block text-ink">{f.nombre}{f.cantidad > 1 && <strong className="ml-1.5 whitespace-nowrap font-semibold">× {f.cantidad.toLocaleString("es-CL")}</strong>}</span><span className="block text-xs text-ink-soft">{f.clase ? `${tituloClase(f.clase)}${f.patente ? ` · ${f.patente}` : ""} · ` : ""}{origenesRegistro[f.origenRegistro]}{f.ordenNumero ? ` · ${f.ordenNumero}` : f.documento ? ` · doc. ${f.documento}` : ""}</span>{f.observaciones && <span className="block max-w-md text-xs text-ink-soft">{f.observaciones}</span>}</div> },
-            { clave: "propiedad", titulo: "Propiedad", celda: (f) => <Chip tono={f.propiedad === "propio" ? "bueno" : "neutro"}>{propiedades.find((p) => p.id === f.propiedad)?.titulo}</Chip> },
-            { clave: "origen", titulo: "Comprado para", celda: (f) => f.origen ? <span>{nombre(f.origen)}{f.origenDeLaOrden && <span className="block text-xs text-ink-soft">{f.pagnolId ? "de su orden de compra" : "de la compra"}</span>}</span> : <span className="text-ink-soft">—</span> },
-            { clave: "donde", titulo: "Centro de costo", celda: (f) => <span>{f.ubicacion === null ? <Chip tono="aviso">Por identificar</Chip> : tituloLugar(dondeDe(f))}{(f.ubicacionPagnol || f.responsablePagnol) && <span className="block text-xs text-ink-soft">{[f.ubicacionPagnol, f.responsablePagnol && `lo tiene ${f.responsablePagnol}`].filter(Boolean).join(" · ")}</span>}</span> },
-            { clave: "valor", titulo: "Valor de compra", derecha: true, celda: (f) => f.valor && f.previo ? <span className="text-ink-soft">{formatearPesos(f.valor)}<span className="block text-xs">solo dato, no suma</span></span> : f.valor ? <span>{formatearPesos(f.valor)}{f.valorDe !== "valar" && <span className="block text-xs text-ink-soft">{f.valorDe === "pagnol" ? "de Pagnol" : "de la compra"}</span>}</span> : <span className="text-ink-soft">Sin valor</span> },
-            { clave: "actual", titulo: "Valor hoy", derecha: true, celda: (f) => f.valorActual != null ? <span>{formatearPesos(f.valorActual)}<span className="block text-xs text-ink-soft">−{f.porcentajeDepreciado ?? 0} %</span></span> : <span className="text-ink-soft">—</span> },
-            { clave: "fecha", titulo: "Compra", celda: (f) => f.fecha ? formatearFecha(f.fecha) : <span className="text-ink-soft">—</span> },
-            { clave: "estado", titulo: "Estado", celda: (f) => f.estado === "operativo" ? "Operativo" : <Chip tono={f.estado === "en_mantencion" ? "aviso" : "critico"}>{f.estado === "en_mantencion" && f.estadoOperacion === "fuera_servicio" ? "Fuera de servicio" : estadosActivo[f.estado] ?? f.estado}</Chip> },
-            {
-              clave: "acciones", titulo: "Acciones",
-              celda: (f: ActivoFila) => (
-                <span className="inline-flex flex-wrap gap-x-3 gap-y-1">
-                  {puedeEditar && <button type="button" onClick={() => setEdicion(f)} className="font-semibold text-cyan-deep hover:underline">{f.identificado ? "Editar" : "Identificar"}</button>}
-                  {f.pagnolId && (
-                    <button type="button" disabled={sincronizando !== null} onClick={() => void actualizar("uno", f.pagnolId as string)} className="font-semibold text-ink-soft hover:text-ink hover:underline disabled:opacity-50">
-                      {sincronizando === f.pagnolId ? "Actualizando…" : "Actualizar"}
-                    </button>
-                  )}
-                </span>
-              ),
-            },
-          ];
+          const origenes = r.origenes.map((o) => o.id).sort((a, b) => filaOrigen(b).valor - filaOrigen(a).valor || nombre(a).localeCompare(nombre(b)));
+          function filaOrigen(id: string) { return r.origenes.find((o) => o.id === id)!; }
+          const residual = residualDe(r.tramos);
+          const enlace = "font-semibold text-cyan-deep hover:underline";
 
           return (
             <>
-              <Resumen datos={[
-                { etiqueta: "Valor de compra de los propios", valor: formatearMonto(r.patrimonio), nota: `${r.conValor} de ${r.propios} propios con valor · neto` },
-                { etiqueta: "Valor hoy", valor: formatearMonto(r.valorActual), nota: `Con la depreciación interna: ${r.tramos.map((t) => `${t.porcentaje} % a los ${t.meses} meses`).join(", ")}${residualDe(r.tramos) ? ` · valor residual ${residualDe(r.tramos)!.porcentaje} % desde los ${residualDe(r.tramos)!.desdeMeses} meses` : ""}` },
-                ...(r.previos ? [{ etiqueta: "Ya estaban antes de junio 2026", valor: formatearMonto(r.previosValor), nota: `${r.previos} ${r.previos === 1 ? "ficha" : "fichas"} · solo como dato, no suma en ninguna cifra` }] : []),
-                { etiqueta: "Activos", valor: String(r.total), nota: `${r.unidades.toLocaleString("es-CL")} unidades · ${r.propios} propios · ${r.arrendados} arrendados · ${r.delCliente} del cliente${r.deBaja ? ` · ${r.deBaja} de baja o extraviados, solo como registro` : ""}` },
-                { etiqueta: "Arriendos", valor: formatearMonto(r.costoArriendos), nota: `${r.arrendados} ${r.arrendados === 1 ? "activo arrendado" : "activos arrendados"} · costo neto, no suma al valor` },
-                { etiqueta: "Por identificar", valor: String(r.porIdentificar), nota: r.porIdentificar ? "Vienen de Pagnol, sin contrato ni ubicación. Lo comprado en Valar no se cuenta" : "Todos identificados", acento: r.porIdentificar ? "aviso" : "bueno" },
-                { etiqueta: "Propios sin valor", valor: String(r.sinValor), nota: r.sinValor ? "No suman al valor total hasta cargarles el costo" : "Todos con valor", acento: r.sinValor ? "aviso" : "bueno" },
-              ]} />
-
-              <div className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                {lugares.map((id) => {
-                  const l = resumenLugar(id);
-                  const activo = donde === id;
-                  return (
-                    <button key={id} type="button" onClick={() => setDonde(activo ? "todos" : id)} aria-pressed={activo}
-                      className={`rounded-2xl border p-5 text-left transition-colors ${activo ? "border-cyan bg-cyan/5" : "border-mist-deep bg-white hover:border-cyan"}`}>
-                      <span className="block text-sm font-semibold text-ink">{tituloLugar(id)}</span>
-                      <span className="mt-2 block font-display text-xl font-semibold text-ink">{formatearMonto(l.valor)}</span>
-                      <span className="block text-xs text-ink-soft">Hoy vale {formatearMonto(l.valorActual)}</span>
-                      {l.previo > 0 && <span className="block text-xs text-ink-soft">Ya estaba: {formatearMonto(l.previo)}, solo dato</span>}
-                      <span className="mt-2 block text-xs text-ink-soft">{l.cantidad} {l.cantidad === 1 ? "activo" : "activos"} · {activo ? "ver todos" : "ver solo estos"}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {origenes.length > 0 && (
-                <section className="mb-6 rounded-2xl border border-mist-deep bg-white">
-                  <div className="border-b border-mist px-6 py-4">
-                    <h2 className="font-display text-lg font-semibold text-ink">Para qué contrato se compraron</h2>
-                    <p className="mt-1 text-sm text-ink-soft">Cada contrato con lo que se compró para él y dónde está hoy. Lo comprado está en su contrato y pasa solo a Oficina Central cuando el contrato se cierra.</p>
+              <dl className="grid grid-cols-3 divide-x divide-mist rounded-2xl border border-mist-deep bg-white">
+                {[
+                  { titulo: "Costaron", valor: formatearMonto(r.patrimonio), nota: "Valor de compra de los propios" },
+                  { titulo: "Valen hoy", valor: formatearMonto(r.valorActual), nota: `Descontado el uso: ${r.tramos.map((x) => `${x.porcentaje} % a los ${x.meses} meses`).join(", ")}${residual ? `; después queda en ${residual.porcentaje} %` : ""}` },
+                  { titulo: "Unidades propias", valor: formatearNumero(r.unidadesPropias), nota: `En ${formatearNumero(r.propios)} fichas` },
+                ].map((c) => (
+                  <div key={c.titulo} className="px-3 py-4 sm:px-6">
+                    <dt className="text-xs font-semibold text-ink-soft">{c.titulo}</dt>
+                    <dd className="mt-1 font-display text-lg font-semibold leading-tight text-ink sm:text-2xl">{c.valor}</dd>
+                    <dd className="mt-1 hidden text-xs text-ink-soft sm:block">{c.nota}</dd>
                   </div>
-                  <Tabla filas={origenes} claveDe={(id) => id} columnas={[
-                    { clave: "c", titulo: "Contrato de origen", encabezado: true, celda: (id) => <button type="button" onClick={() => setOrigen(origen === id ? "todos" : id)} className="text-left font-semibold text-cyan-deep hover:underline">{nombre(id)}</button> },
-                    { clave: "n", titulo: "Activos", derecha: true, celda: (id) => filaOrigen(id).cantidad },
-                    { clave: "v", titulo: "Invertido (neto)", derecha: true, celda: (id) => formatearPesos(filaOrigen(id).valor) },
-                    { clave: "va", titulo: "Vale hoy", derecha: true, celda: (id) => formatearPesos(filaOrigen(id).valorActual) },
-                    { clave: "o", titulo: "Hoy en Oficina Central", derecha: true, celda: (id) => filaOrigen(id).enOficina },
-                    { clave: "s", titulo: "En su contrato", derecha: true, celda: (id) => filaOrigen(id).enSuContrato },
-                    { clave: "x", titulo: "En otro contrato", derecha: true, celda: (id) => filaOrigen(id).enOtro },
-                    { clave: "u", titulo: "Sin ubicar", derecha: true, celda: (id) => filaOrigen(id).sinUbicar },
-                  ]} />
-                </section>
+                ))}
+              </dl>
+              {(r.previos > 0 || r.arrendados > 0 || r.delCliente > 0) && (
+                <p className="mt-3 px-1 text-xs leading-relaxed text-ink-soft">
+                  Aparte, sin sumar:{" "}
+                  {[
+                    r.previos > 0 && <button key="p" type="button" className={enlace} onClick={() => verEnLista(() => setVista("registro"))}>{formatearMonto(r.previosValor)} que ya estaban antes de junio de 2026</button>,
+                    r.arrendados > 0 && <button key="a" type="button" className={enlace} onClick={() => verEnLista(() => { setVista("vigentes"); setPropiedad("arrendado"); })}>{formatearMonto(r.costoArriendos)} en {r.arrendados} {r.arrendados === 1 ? "arrendado" : "arrendados"}</button>,
+                    r.delCliente > 0 && <button key="c" type="button" className={enlace} onClick={() => verEnLista(() => { setVista("vigentes"); setPropiedad("del_cliente"); })}>{r.delCliente} del cliente</button>,
+                  ].filter(Boolean).map((x, i) => <span key={i}>{i > 0 && " · "}{x}</span>)}
+                </p>
+              )}
+              {(r.porIdentificar > 0 || r.sinValor > 0) && (
+                <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl bg-alerta-suave px-4 py-3 text-sm text-alerta">
+                  {r.porIdentificar > 0 && <button type="button" className="text-left font-semibold hover:underline" onClick={() => verEnLista(() => { setVista("todos"); setDonde(SIN_IDENTIFICAR); })}>{r.porIdentificar} por identificar: llegaron de Pagnol sin contrato ni ubicación →</button>}
+                  {r.sinValor > 0 && <span>{r.sinValor} {r.sinValor === 1 ? "propio no tiene" : "propios no tienen"} valor y no {r.sinValor === 1 ? "suma" : "suman"} hasta cargárselo.</span>}
+                </div>
               )}
 
-              <Panel titulo="Activos" nota={`${lista.filas.length}${lista.hayMas ? "+" : ""} mostrados · ${r.total} en total · propios, arrendados y del cliente`} filtrosAbajo
-                filtros={<>
-                  <CampoFiltro etiqueta="Grupo">
-                    <Filtro etiqueta="Grupo" opciones={[{ id: "todos", titulo: "Todo" }, ...gruposActivo]} valor={grupo} alCambiar={setGrupo} />
-                  </CampoFiltro>
-                  <CampoFiltro etiqueta="Estado">
-                    <Desplegable etiqueta="Estado" valor={estado} alCambiar={setEstado} grupos={[{ opciones: [{ id: "todos", titulo: "Todos los estados" }, ...filtrosEstado] }]} />
-                  </CampoFiltro>
-                  <CampoFiltro etiqueta="Propiedad">
-                    <Filtro etiqueta="Propiedad" opciones={[{ id: "todos" as FiltroPropiedad, titulo: "Todos" }, ...propiedades]} valor={propiedad} alCambiar={setPropiedad} />
-                  </CampoFiltro>
-                  <CampoFiltro etiqueta="Está en">
-                    <Desplegable etiqueta="Está en" valor={donde} alCambiar={setDonde} grupos={[{ opciones: [{ id: "todos", titulo: "Todos los lugares" }, ...lugares.map((id) => ({ id, titulo: tituloLugar(id) }))] }]} />
-                  </CampoFiltro>
-                  <CampoFiltro etiqueta="Comprado para">
-                    <Desplegable etiqueta="Comprado para" valor={origen} alCambiar={setOrigen} grupos={[{ opciones: [{ id: "todos", titulo: "Todos los contratos" }, ...origenes.map((id) => ({ id, titulo: nombre(id) })), { id: SIN_IDENTIFICAR, titulo: "Sin contrato de origen" }] }]} />
-                  </CampoFiltro>
-                  <CampoFiltro etiqueta="Tipo">
-                    <Desplegable etiqueta="Tipo" valor={clase} alCambiar={setClase} grupos={[{ opciones: [{ id: "todos", titulo: "Todos los tipos" }, ...clasesActivo, { id: "sin_tipo", titulo: "Sin tipo" }] }]} />
-                  </CampoFiltro>
-                  <CampoFiltro etiqueta="Comprado">
-                    <span className="flex items-center gap-1.5 text-xs text-ink-soft">
-                      <input type="date" aria-label="Comprado desde" value={compradoDesde} onChange={(e) => setCompradoDesde(e.target.value)}
-                        className="rounded-lg border border-mist-deep px-2 py-1.5 text-sm text-ink" />
-                      a
-                      <input type="date" aria-label="Comprado hasta" value={compradoHasta} onChange={(e) => setCompradoHasta(e.target.value)}
-                        className="rounded-lg border border-mist-deep px-2 py-1.5 text-sm text-ink" />
-                    </span>
-                  </CampoFiltro>
-                  <CampoFiltro etiqueta="Cómo llegó">
-                    <Desplegable etiqueta="Cómo llegó" valor={registro} alCambiar={setRegistro} grupos={[{ opciones: [{ id: "todos", titulo: "De cualquier forma" }, ...(Object.keys(origenesRegistro) as OrigenRegistro[]).filter((k) => r.porRegistro[k]).map((k) => ({ id: k, titulo: `${origenesRegistro[k]} (${r.porRegistro[k]})` }))] }]} />
-                  </CampoFiltro>
-                </>}>
-                <Buscador valor={texto} alCambiar={setTexto} etiqueta="Buscar activos" placeholder="Buscar por código, nombre, contrato, pañol, OC o documento…" />
-                {puedeEditar && (
-                  <div className="mb-3 flex flex-wrap items-center gap-3 text-sm">
-                    <label className="inline-flex items-center gap-2 text-ink-soft">
-                      <input type="checkbox" checked={cargadosElegidos}
-                        onChange={() => setElegidos((m) => { const n = new Map(m); for (const f of lista.filas) { if (cargadosElegidos) n.delete(f.clave); else n.set(f.clave, f); } return n; })}
-                        className="h-4 w-4 accent-cyan" />
-                      Elegir los {lista.filas.length} que se ven
-                    </label>
-                    {lista.hayMas && (
-                      <button type="button" disabled={eligiendoTodos} onClick={() => void elegirTodosLosQueCoinciden()} className="font-semibold text-cyan-deep hover:underline disabled:opacity-50">
-                        {eligiendoTodos ? "Eligiendo…" : "Elegir todos los que coinciden con el filtro"}
+              <div className="mt-6 flex gap-6 border-b border-mist-deep" role="group" aria-label="Qué ver">
+                {([["inventario", "Inventario"], ["contratos", "Por contrato"]] as const).map(([id, titulo]) => (
+                  <button key={id} type="button" aria-pressed={pestana === id} onClick={() => setPestana(id)}
+                    className={`-mb-px min-h-11 border-b-2 px-1 text-sm font-semibold transition-colors ${pestana === id ? "border-cyan-deep text-ink" : "border-transparent text-ink-soft hover:text-ink"}`}>
+                    {titulo}
+                  </button>
+                ))}
+              </div>
+
+              {pestana === "contratos" ? (
+                <section className="mt-4 rounded-2xl border border-mist-deep bg-white">
+                  <p className="border-b border-mist px-6 py-4 text-sm text-ink-soft lg:px-8">Lo que se compró para cada contrato y dónde está hoy. Al cerrar un contrato, lo suyo pasa solo a Oficina Central.</p>
+                  <Tabla filas={origenes} claveDe={(id) => id} vacio="Todavía no hay activos comprados para un contrato." columnas={[
+                    { clave: "c", titulo: "Comprado para", encabezado: true, celda: (id) => <button type="button" onClick={() => verEnLista(() => { setVista("todos"); setOrigen(id); })} className="text-left font-semibold text-cyan-deep hover:underline">{nombre(id)}</button> },
+                    { clave: "v", titulo: "Costaron", derecha: true, celda: (id) => formatearPesos(filaOrigen(id).valor) },
+                    { clave: "va", titulo: "Valen hoy", derecha: true, celda: (id) => formatearPesos(filaOrigen(id).valorActual) },
+                    { clave: "n", titulo: "Fichas", derecha: true, celda: (id) => formatearNumero(filaOrigen(id).cantidad) },
+                    { clave: "o", titulo: "Dónde están hoy", celda: (id) => { const o = filaOrigen(id); return [o.enSuContrato && `${o.enSuContrato} en su contrato`, o.enOficina && `${o.enOficina} en Oficina Central`, o.enOtro && `${o.enOtro} en otro contrato`, o.sinUbicar && `${o.sinUbicar} sin ubicar`].filter(Boolean).join(" · "); } },
+                  ]} />
+                </section>
+              ) : (
+                <section className="mt-4 rounded-2xl border border-mist-deep bg-white">
+                  <div className="flex flex-col gap-3 px-6 pt-5 lg:px-8">
+                    <div className="flex gap-2">
+                      <input type="search" value={texto} onChange={(e) => setTexto(e.target.value)} aria-label="Buscar activos" placeholder="Buscar por nombre, código, contrato, OC o quién lo tiene…"
+                        className="min-h-11 min-w-0 flex-1 rounded-full border border-mist-deep bg-white px-4 text-sm text-ink outline-none transition-colors placeholder:text-ink-soft/70 focus:border-cyan focus:ring-2 focus:ring-cyan/20" />
+                      <button type="button" aria-expanded={verFiltros} onClick={() => setVerFiltros((v) => !v)}
+                        className={`min-h-11 shrink-0 rounded-full border px-4 text-sm font-semibold transition-colors ${verFiltros || puestos.length ? "border-ink text-ink" : "border-mist-deep text-ink-soft hover:border-ink hover:text-ink"}`}>
+                        Filtros{puestos.length > 0 && ` (${puestos.length})`}
                       </button>
-                    )}
-                    {elegidos.size > 0 && (
-                      <>
-                        <button type="button" onClick={() => setMasivo(true)} className="rounded-full bg-cyan-deep px-4 py-1.5 text-xs font-semibold text-white hover:bg-cyan-hondo">
-                          Editar {elegidos.size} {elegidos.size === 1 ? "activo" : "activos"}…
+                    </div>
+
+                    <div className="sin-barra-scroll -mx-6 flex gap-2 overflow-x-auto px-6 md:mx-0 md:flex-wrap md:px-0" role="group" aria-label="Dónde están">
+                      {[{ id: "todos", unidades: enLaVista }, ...lugares].map((l) => (
+                        <button key={l.id} type="button" aria-pressed={donde === l.id} onClick={() => setDonde(l.id)} title={nombreContrato.get(l.id)}
+                          className={`flex min-h-10 shrink-0 items-center gap-2 rounded-full border px-4 text-sm font-semibold transition-colors ${donde === l.id ? "border-ink bg-ink text-white" : "border-mist-deep text-ink hover:border-ink"}`}>
+                          <span className="max-w-[14rem] truncate">{l.id === "todos" ? "Todos los lugares" : tituloLugar(l.id)}</span>
+                          <span className={`text-xs font-normal tabular-nums ${donde === l.id ? "text-white/80" : "text-ink-soft"}`}>{formatearNumero(l.unidades)}</span>
                         </button>
-                        <button type="button" onClick={() => setElegidos(new Map())} className="text-xs font-semibold text-ink-soft hover:text-ink hover:underline">Quitar la selección</button>
-                      </>
+                      ))}
+                    </div>
+
+                    {verFiltros && (
+                      <div className="flex flex-wrap items-end gap-x-6 gap-y-3 rounded-xl bg-mist/30 p-4">
+                        <CampoFiltro etiqueta="Grupo">
+                          <Desplegable etiqueta="Grupo" valor={grupo} alCambiar={setGrupo} grupos={[{ opciones: [{ id: "todos", titulo: "Activos y herramienta menor" }, ...gruposActivo] }]} />
+                        </CampoFiltro>
+                        <CampoFiltro etiqueta="Tipo">
+                          <Desplegable etiqueta="Tipo" valor={clase} alCambiar={setClase} grupos={[{ opciones: [{ id: "todos", titulo: "Todos los tipos" }, ...clasesActivo, { id: "sin_tipo", titulo: "Sin tipo" }] }]} />
+                        </CampoFiltro>
+                        <CampoFiltro etiqueta="Estado">
+                          <Desplegable etiqueta="Estado" valor={estado} alCambiar={setEstado} grupos={[{ opciones: [{ id: "todos", titulo: "Todos los estados" }, ...filtrosEstado.filter((e) => vista !== "vigentes" || (e.id !== "de_baja" && e.id !== "extraviado"))] }]} />
+                        </CampoFiltro>
+                        <CampoFiltro etiqueta="Propiedad">
+                          <Desplegable etiqueta="Propiedad" valor={propiedad} alCambiar={setPropiedad} grupos={[{ opciones: [{ id: "todos" as FiltroPropiedad, titulo: "De cualquiera" }, ...propiedades] }]} />
+                        </CampoFiltro>
+                        <CampoFiltro etiqueta="Comprado para">
+                          <Desplegable etiqueta="Comprado para" valor={origen} alCambiar={setOrigen} grupos={[{ opciones: [{ id: "todos", titulo: "Todos los contratos" }, ...origenes.map((id) => ({ id, titulo: nombre(id) })), { id: SIN_IDENTIFICAR, titulo: "Sin contrato de origen" }] }]} />
+                        </CampoFiltro>
+                        <CampoFiltro etiqueta="Cómo llegó">
+                          <Desplegable etiqueta="Cómo llegó" valor={registro} alCambiar={setRegistro} grupos={[{ opciones: [{ id: "todos", titulo: "De cualquier forma" }, ...(Object.keys(origenesRegistro) as OrigenRegistro[]).filter((k) => r.porRegistro[k]).map((k) => ({ id: k, titulo: origenesRegistro[k] }))] }]} />
+                        </CampoFiltro>
+                        <CampoFiltro etiqueta="Fecha de compra">
+                          <span className="flex flex-wrap items-center gap-1.5 text-xs text-ink-soft">
+                            <input type="date" aria-label="Comprado desde" value={compradoDesde} onChange={(e) => setCompradoDesde(e.target.value)} className="rounded-lg border border-mist-deep bg-white px-2 py-1.5 text-sm text-ink" />
+                            a
+                            <input type="date" aria-label="Comprado hasta" value={compradoHasta} onChange={(e) => setCompradoHasta(e.target.value)} className="rounded-lg border border-mist-deep bg-white px-2 py-1.5 text-sm text-ink" />
+                          </span>
+                        </CampoFiltro>
+                      </div>
                     )}
+
+                    {puestos.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {puestos.map((p) => (
+                          <button key={p.clave} type="button" onClick={p.quitar} aria-label={`Quitar el filtro ${p.titulo}`}
+                            className="inline-flex min-h-8 max-w-full items-center gap-2 rounded-full bg-cyan/10 px-3 text-xs font-semibold text-cyan-deep hover:bg-cyan/20">
+                            <span className="truncate">{p.titulo}</span><span aria-hidden="true">✕</span>
+                          </button>
+                        ))}
+                        <button type="button" onClick={quitarFiltros} className="text-xs font-semibold text-ink-soft hover:text-ink hover:underline">Quitar todos</button>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-mist py-3">
+                      <Filtro etiqueta="Qué se muestra" valor={vista} alCambiar={cambiarVista}
+                        opciones={[{ id: "vigentes", titulo: "Vigentes" }, { id: "registro", titulo: "Solo registro" }, { id: "todos", titulo: "Todo" }]} />
+                      <div className="flex flex-wrap items-center gap-3">
+                        <Desplegable etiqueta="Ordenar" valor={orden} alCambiar={setOrden} grupos={[{ opciones: [{ id: "reciente" as OrdenDeActivos, titulo: "Lo más reciente" }, { id: "valor", titulo: "Lo que más costó" }, { id: "nombre", titulo: "Por nombre" }] }]} />
+                        {puedeEditar && !eligiendo && <button type="button" onClick={() => setEligiendo(true)} className="min-h-9 text-sm font-semibold text-cyan-deep hover:underline">Elegir varios</button>}
+                      </div>
+                    </div>
                   </div>
-                )}
-                {lista.error ? (
-                  <p role="alert" className="px-6 py-10 text-center text-sm text-peligro lg:px-8">
-                    No se pudo cargar la lista: {lista.error}{" "}
-                    <button type="button" onClick={lista.recargar} className="font-semibold underline">Reintentar</button>
+
+                  <p role="status" className="border-y border-mist bg-mist/20 px-6 py-2.5 text-xs text-ink-soft lg:px-8">
+                    {t ? <>
+                      <strong className="font-semibold text-ink">{formatearNumero(t.unidades)} {t.unidades === 1 ? "unidad" : "unidades"}</strong> en {formatearNumero(t.fichas)} {t.fichas === 1 ? "ficha" : "fichas"}
+                      {t.suma > 0 && <> · los propios costaron {formatearPesos(t.suma)} y valen {formatearPesos(t.sumaActual)} hoy</>}
+                      {vista === "registro" && <> · {formatearPesos(t.valor)} solo como dato. Son los que ya estaban antes de junio de 2026, los dados de baja y los extraviados: no suman en ninguna cifra.</>}
+                    </> : "Contando…"}
                   </p>
-                ) : lista.cargando && lista.filas.length === 0 ? (
-                  <p className="px-6 py-14 text-center text-sm text-ink-soft lg:px-8">{sinSincronizar ? "Trayendo los activos desde Pagnol por primera vez…" : "Cargando activos…"}</p>
-                ) : (
-                  <Tabla filas={lista.filas} claveDe={(f) => f.clave} columnas={columnas}
-                    vacio={texto.trim() ? "Ningún activo coincide con la búsqueda." : "No hay activos para este filtro."}
-                    pie={<><Total colSpan={puedeEditar ? 5 : 4}>Valor neto de los propios que se ven</Total><Total derecha>{formatearPesos(lista.filas.filter(sumaAlPatrimonio).reduce((t, f) => t + (f.valor ?? 0), 0))}</Total><Total derecha>{formatearPesos(lista.filas.filter(sumaAlPatrimonio).reduce((t, f) => t + (f.valorActual ?? 0), 0))}</Total><Total colSpan={3} /></>} />
-                )}
-                {lista.hayMas && !lista.error && (
-                  <div className="flex justify-center border-t border-mist px-6 py-4">
-                    <button type="button" onClick={lista.cargarMas} disabled={lista.cargandoMas}
-                      className="rounded-full border border-mist-deep px-5 py-2 text-sm font-semibold text-ink-soft transition-colors hover:border-ink hover:text-ink disabled:opacity-60">
-                      {lista.cargandoMas ? "Cargando…" : "Cargar más"}
-                    </button>
-                  </div>
-                )}
-              </Panel>
+
+                  {lista.error ? (
+                    <p role="alert" className="px-6 py-10 text-center text-sm text-peligro lg:px-8">
+                      No se pudo cargar la lista: {lista.error}{" "}
+                      <button type="button" onClick={lista.recargar} className="font-semibold underline">Reintentar</button>
+                    </p>
+                  ) : lista.cargando && lista.filas.length === 0 ? (
+                    <p className="px-6 py-14 text-center text-sm text-ink-soft lg:px-8">{sinSincronizar ? "Trayendo los activos desde Pagnol por primera vez…" : "Cargando activos…"}</p>
+                  ) : lista.filas.length === 0 ? (
+                    <div className="px-6 py-14 text-center text-sm text-ink-soft lg:px-8">
+                      <p>{texto.trim() ? `Nada coincide con «${texto.trim()}».` : "No hay activos con estos filtros."}</p>
+                      {vista === "vigentes" && <button type="button" onClick={() => cambiarVista("todos")} className="mt-2 font-semibold text-cyan-deep hover:underline">Buscar también en los que son solo registro</button>}
+                    </div>
+                  ) : (
+                    <div className={lista.cargando ? "opacity-60 transition-opacity" : undefined}>
+                      <ListaActivos filas={lista.filas} lugarDe={lugarDe} elegidos={elegidos} eligiendo={eligiendo} alElegir={elegir}
+                        alAbrir={(f) => { setAvisoDetalle(null); setDetalle(f); }} />
+                    </div>
+                  )}
+                  {lista.hayMas && !lista.error && (
+                    <div className="flex justify-center border-t border-mist px-6 py-4">
+                      <button type="button" onClick={lista.cargarMas} disabled={lista.cargandoMas}
+                        className="rounded-full border border-mist-deep px-5 py-2 text-sm font-semibold text-ink-soft transition-colors hover:border-ink hover:text-ink disabled:opacity-60">
+                        {lista.cargandoMas ? "Cargando…" : `Cargar más${t ? ` (${formatearNumero(t.filas - lista.filas.length)} filas)` : ""}`}
+                      </button>
+                    </div>
+                  )}
+                  {eligiendo && (
+                    <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-b-2xl border-t border-mist-deep bg-white px-6 py-3 text-sm shadow-[0_-8px_16px_-12px_rgba(0,0,0,0.25)] max-md:pb-20 lg:px-8 lg:pr-44">
+                      <span className="text-ink-soft">{elegidos.size === 0 ? "Marca los que quieras editar juntos" : `${formatearNumero(elegidos.size)} ${elegidos.size === 1 ? "elegido" : "elegidos"}`}</span>
+                      <button type="button" disabled={eligiendoTodos || !t?.fichas} onClick={() => void elegirTodosLosQueCoinciden()} className="font-semibold text-cyan-deep hover:underline disabled:opacity-50">
+                        {eligiendoTodos ? "Eligiendo…" : `Elegir los ${formatearNumero(t?.fichas ?? 0)}`}
+                      </button>
+                      <span className="flex gap-3 sm:ml-auto">
+                        <button type="button" onClick={terminarSeleccion} className="font-semibold text-ink-soft hover:text-ink hover:underline">Cancelar</button>
+                        <button type="button" disabled={elegidos.size === 0} onClick={() => setMasivo(true)} className="rounded-full bg-cyan-deep px-5 py-2 font-semibold text-white hover:bg-cyan-hondo disabled:opacity-50">Editar</button>
+                      </span>
+                    </div>
+                  )}
+                </section>
+              )}
             </>
           );
         }}
       </Contenido>
 
-      {edicion && <FormularioActivos key={edicion.clave} filas={[edicion]} contratos={listaContratos} tramos={tramos} alCerrar={() => setEdicion(null)} alGuardado={alGuardar} />}
+      {abierta && (
+        <DetalleActivo key={abierta.clave} activo={abierta} tramos={tramos} lugar={lugarDe(abierta)} origen={nombre(abierta.origen)}
+          actualizando={sincronizando === abierta.pagnolId && sincronizando !== null} aviso={avisoDetalle}
+          alEditar={puedeEditar ? () => { setEdicion(abierta); setDetalle(null); } : null}
+          alActualizar={abierta.pagnolId ? () => void actualizar("uno", abierta.pagnolId as string) : null}
+          alCerrar={() => setDetalle(null)} />
+      )}
+      {edicion && <FormularioActivos key={edicion.clave} filas={[edicion]} contratos={listaContratos} alCerrar={() => setEdicion(null)} alGuardado={alGuardar} />}
       {nuevo && <FormularioNuevoActivo contratos={listaContratos} alCerrar={() => setNuevo(false)} alGuardado={(codigo) => { setAviso({ tono: "ok", texto: `Listo: ${codigo} quedó creado en Pagnol y valorizado en Valar.` }); recargarTodo(); }} />}
       {marcando && <MarcarLineas contratos={listaContratos} alCerrar={() => { setMarcando(false); recargarTodo(); }} />}
       {depreciando && tramos && <FormularioDepreciacion tramos={tramos} puedeEditar={puedeEditar} alCerrar={() => setDepreciando(false)} alGuardado={recargarTodo} />}
       {informe && tramos && <DialogoInforme filtros={filtros} tramos={tramos} alCerrar={() => setInforme(false)}
         descripcionFiltros={[
-          propiedad !== "todos" ? propiedades.find((x) => x.id === propiedad)?.titulo : null,
-          clase !== "todos" ? (clase === "sin_tipo" ? "Sin tipo" : tituloClase(clase as ClaseActivo)) : null,
-          grupo !== "todos" ? gruposActivo.find((x) => x.id === grupo)?.titulo : null,
-          estado !== "todos" ? filtrosEstado.find((x) => x.id === estado)?.titulo : null,
-          donde !== "todos" ? `en ${donde === OFICINA ? "Oficina Central" : nombre(donde)}` : null,
-          origen !== "todos" ? `comprado para ${nombre(origen)}` : null,
-          compradoDesde || compradoHasta ? `comprados ${compradoDesde ? `desde ${formatearFecha(compradoDesde)}` : ""} ${compradoHasta ? `hasta ${formatearFecha(compradoHasta)}` : ""}`.trim() : null,
+          vista === "vigentes" ? "Vigentes" : vista === "registro" ? "Solo registro" : null,
+          ...puestos.map((p) => p.titulo),
+          donde !== "todos" ? `en ${tituloLugar(donde)}` : null,
           texto.trim() ? `«${texto.trim()}»` : null,
         ].filter(Boolean).join(" · ") || "Todos los activos"} />}
-      {masivo && <FormularioActivos key="masivo" filas={[...elegidos.values()]} contratos={listaContratos} tramos={tramos} alCerrar={() => setMasivo(false)} alGuardado={alGuardar} />}
+      {masivo && <FormularioActivos key="masivo" filas={[...elegidos.values()]} contratos={listaContratos} alCerrar={() => setMasivo(false)} alGuardado={alGuardar} />}
     </>
   );
 }
@@ -384,10 +450,9 @@ const SIN_CAMBIO = "__igual__";
  * así se identifican decenas de golpe (todos al mismo contrato, todos en Oficina
  * Central…) sin pisar lo que ya tenían.
  */
-function FormularioActivos({ filas, contratos, tramos, alCerrar, alGuardado }: {
+function FormularioActivos({ filas, contratos, alCerrar, alGuardado }: {
   filas: ActivoFila[];
   contratos: ContratoBreve[];
-  tramos: Tramo[] | null;
   alCerrar: () => void;
   alGuardado: () => void;
 }) {
@@ -457,7 +522,6 @@ function FormularioActivos({ filas, contratos, tramos, alCerrar, alGuardado }: {
           : "Para qué contrato se compró, dónde está hoy, de quién es y cuánto costó. El valor de Pagnol se usa mientras no pongas uno.")
         : "Solo se cambia lo que elijas; lo demás queda como estaba en cada activo."}>
       <form onSubmit={guardar}>
-        {uno && <FichaDelActivo activo={uno} tramos={tramos} />}
         <Campos>
           <CampoSeleccion etiqueta="Propiedad" opciones={[...sinCambio, ...propiedades]} {...f.campo("propiedad")}
             ayuda="Solo los propios suman al valor. Un arriendo o un equipo del cliente se rastrea pero no es patrimonio." />
@@ -553,40 +617,6 @@ function DialogoInforme({ filtros, tramos, descripcionFiltros, alCerrar }: {
         <BotonImprimir onClick={() => { if (cargando === null) void pdf(); }}>{cargando === "pdf" ? "Armando…" : "Informe PDF"}</BotonImprimir>
       </div>
     </Dialogo>
-  );
-}
-
-/* ── La ficha: de dónde vino, dónde está y cuánto vale a una fecha ─────────── */
-
-function FichaDelActivo({ activo, tramos }: { activo: ActivoFila; tramos: Tramo[] | null }) {
-  const [corte, setCorte] = useState(hoyLocal());
-  const deprecia = activo.propiedad === "propio" && !activo.previo && !!activo.valor && !!tramos;
-  const pct = deprecia ? porcentajeDepreciado(tramos!, activo.fecha, corte) : null;
-  const dato = (titulo: string, valor: React.ReactNode) => (
-    <div><dt className="text-xs text-ink-soft">{titulo}</dt><dd className="text-sm text-ink">{valor}</dd></div>
-  );
-  return (
-    <div className="border-b border-mist bg-mist/30 px-6 py-4">
-      <dl className="grid gap-3 sm:grid-cols-3">
-        {dato("Cómo llegó", `${origenesRegistro[activo.origenRegistro]}${activo.cantidad > 1 ? ` · ${activo.cantidad.toLocaleString("es-CL")} unidades` : ""}`)}
-        {dato("Documento", activo.ordenNumero ?? (activo.documento ? `Doc. ${activo.documento}` : "—"))}
-        {dato("Dónde está (Pagnol)", [activo.ubicacionPagnol, activo.responsablePagnol && `lo tiene ${activo.responsablePagnol}`].filter(Boolean).join(" · ") || "Sin dato en Pagnol")}
-      </dl>
-      {deprecia && (
-        <div className="mt-4 flex flex-wrap items-end gap-4">
-          <label className="text-xs text-ink-soft">
-            Valor a la fecha
-            <input type="date" value={corte} onChange={(e) => setCorte(e.target.value || hoyLocal())}
-              className="mt-1 block rounded-lg border border-mist-deep px-3 py-1.5 text-sm text-ink" />
-          </label>
-          <p className="text-sm text-ink">
-            Compra {formatearPesos(activo.valor!)} · depreciado {pct} % ·{" "}
-            <strong>vale {formatearPesos(valorDepreciado(activo.valor!, tramos!, activo.fecha, corte))}</strong>
-            {!activo.fecha && <span className="block text-xs text-aviso">Sin fecha de compra no se deprecia: indícala abajo.</span>}
-          </p>
-        </div>
-      )}
-    </div>
   );
 }
 
