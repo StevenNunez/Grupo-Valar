@@ -35,7 +35,7 @@ export function InformeActivosImprimible({ filas, desde, corte, filtros, tramos,
       </section>
       <p className="mt-3 text-[10px] text-ink-soft">
         Depreciación interna de gestión (no tributaria): {tramos.map((t) => `${t.porcentaje} % a los ${t.meses} meses`).join(", ")}; después del último tramo el valor queda fijo.
-        Lo arrendado, lo del cliente y lo dado de baja o extraviado se listan sin valor: no son patrimonio.
+        Lo arrendado, lo del cliente y lo dado de baja o extraviado se listan sin valor: no son patrimonio. Lo que ya estaba antes de junio de 2026 muestra su valor solo como dato y no suma.
       </p>
 
       <section className="mt-6">
@@ -57,7 +57,7 @@ export function InformeActivosImprimible({ filas, desde, corte, filtros, tramos,
             {filas.map((f) => (
               <tr key={f.codigo + f.nombre} className="border-b border-mist">
                 <td className="py-1 pr-2 font-mono">{f.codigo}</td>
-                <td className="py-1 pr-2">{f.nombre}{f.propiedad !== "propio" && <span className="text-ink-soft"> · {f.propiedad === "arrendado" ? "arrendado" : "del cliente"}</span>}</td>
+                <td className="py-1 pr-2">{f.nombre}{f.previo && <span className="text-ink-soft"> · ya estaba, no suma</span>}{f.propiedad !== "propio" && <span className="text-ink-soft"> · {f.propiedad === "arrendado" ? "arrendado" : "del cliente"}</span>}</td>
                 <td className="py-1 pr-2">{f.tipo}</td>
                 <td className="py-1 pr-2">{f.fecha ? formatearFecha(f.fecha) : "—"}</td>
                 <td className="py-1 pr-2 text-right tabular-nums">{f.valorCompra != null ? formatearPesos(f.valorCompra) : "—"}</td>

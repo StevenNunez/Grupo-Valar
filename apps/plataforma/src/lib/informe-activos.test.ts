@@ -8,7 +8,7 @@ const activo = (x: Partial<ActivoFila>): ActivoFila => ({
   identificado: true, propiedad: "propio", origen: null, origenDeLaOrden: false, ubicacion: "oficina_central",
   contratoUbicacion: null, valor: 1_000_000, valorDe: "valar", fecha: "2026-01-01", observaciones: "",
   origenRegistro: "manual", clase: "herramienta_electrica", patente: null, estadoOperacion: null,
-  porcentajeDepreciado: null, valorActual: null, ubicacionPagnol: null, responsablePagnol: null,
+  porcentajeDepreciado: null, valorActual: null, cantidad: 1, grupo: "activo", previo: false, ubicacionPagnol: null, responsablePagnol: null,
   documento: null, ordenNumero: null, compraId: null, ...x,
 });
 
@@ -27,6 +27,12 @@ describe("informe de activos", () => {
     expect(f.valorCorte).toBe(600_000);
     expect(f.depreciacionPeriodo).toBe(0);
     expect(residualDe(tramos)).toEqual({ porcentaje: 60, desdeMeses: 12 });
+  });
+  it("lo que ya estaba se lista con su valor, pero no suma", () => {
+    const [f] = filasInformeActivos([activo({ previo: true })], tramos, "2026-01-01", "2026-12-31");
+    expect(f.valorCompra).toBe(1_000_000);
+    expect(f.valorCorte).toBeNull();
+    expect(f.depreciacionPeriodo).toBeNull();
   });
   it("lo dado de baja se lista sin valor, como en la pantalla", () => {
     const [f] = filasInformeActivos([activo({ estado: "de_baja" })], tramos, "2026-01-01", "2026-12-31");

@@ -51,6 +51,15 @@ export const clasesActivo: { id: ClaseActivo; titulo: string }[] = [
 ];
 export const tituloClase = (c: ClaseActivo | null) => clasesActivo.find((x) => x.id === c)?.titulo ?? "Sin tipo";
 
+/* ── Grupo (0173) ─────────────────────────────────────────────────────────── */
+
+/** Activo: una ficha por bien. Herramienta menor (llaves, conos…): una ficha con su cantidad. */
+export type GrupoActivo = "activo" | "herramienta_menor";
+export const gruposActivo: { id: GrupoActivo; titulo: string }[] = [
+  { id: "activo", titulo: "Activos" },
+  { id: "herramienta_menor", titulo: "Herramienta menor" },
+];
+
 export type EstadoOperacion = "operativo" | "mantencion" | "fuera_servicio";
 export const estadosOperacion: { id: EstadoOperacion; titulo: string; tono: "bueno" | "aviso" | "critico" }[] = [
   { id: "operativo", titulo: "Operativo", tono: "bueno" },
@@ -65,6 +74,14 @@ export const estadosActivo: Record<string, string> = {
   extraviado: "Extraviado",
   de_baja: "De baja",
 };
+
+/** Los estados con los que se puede filtrar la lista: lo dado de baja queda como registro (0173). */
+export const filtrosEstado = [
+  { id: "operativo", titulo: "Operativos" },
+  { id: "en_mantencion", titulo: "En mantención o fuera de servicio" },
+  { id: "de_baja", titulo: "De baja" },
+  { id: "extraviado", titulo: "Extraviados" },
+];
 
 export type ActivoFila = {
   /** Llave de la fila: el id de Pagnol, o `linea:<id>` si sale de una línea de compra. */
@@ -87,7 +104,12 @@ export type ActivoFila = {
   ubicacion: Ubicacion | null;
   /** El contrato donde está, si `ubicacion` es `contrato`. */
   contratoUbicacion: string | null;
-  /** Neto en CLP: el de Valar y, si no hay, el de Pagnol (o el de la línea de compra). */
+  /** Unidades de la ficha y su grupo (0173). */
+  cantidad: number;
+  grupo: GrupoActivo;
+  /** Ya estaba antes de junio de 2026: su valor es solo un dato y no suma en ninguna cifra (0173). */
+  previo: boolean;
+  /** Neto en CLP, total de la ficha: el de Valar y, si no hay, el de Pagnol (o el de la línea de compra). */
   valor: number | null;
   valorDe: "valar" | "pagnol" | "compra" | null;
   fecha: string | null;
@@ -109,10 +131,11 @@ export type ActivoFila = {
   compraId: string | null;
 };
 
-export type OrigenRegistro = "manual" | "orden_compra" | "contado" | "rendicion" | "caja_chica" | "tarjeta" | "integracion" | "pagnol";
+export type OrigenRegistro = "manual" | "inventario" | "orden_compra" | "contado" | "rendicion" | "caja_chica" | "tarjeta" | "integracion" | "pagnol";
 
 export const origenesRegistro: Record<OrigenRegistro, string> = {
   manual: "Ingreso manual",
+  inventario: "Inventario",
   orden_compra: "Orden de compra",
   contado: "Compra al contado",
   rendicion: "Rendición",
@@ -152,6 +175,9 @@ type FilaVista = {
   clase?: ClaseActivo | null;
   patente?: string | null;
   estado_operacion?: EstadoOperacion | null;
+  cantidad?: number | string | null;
+  grupo?: GrupoActivo | null;
+  previo?: boolean | null;
 };
 
 const aFila = (r: FilaVista): ActivoFila => ({
@@ -183,6 +209,9 @@ const aFila = (r: FilaVista): ActivoFila => ({
   clase: r.clase ?? null,
   patente: r.patente ?? null,
   estadoOperacion: r.estado_operacion ?? null,
+  cantidad: Number(r.cantidad ?? 1),
+  grupo: r.grupo ?? "activo",
+  previo: r.previo ?? false,
 });
 
 export const SIN_IDENTIFICAR = "sin_identificar";
@@ -198,6 +227,9 @@ export type FiltrosActivos = {
   registro?: string;
   /** `todos`, `sin_tipo` o una clase (0155). */
   clase?: string;
+  /** `todos` o un grupo; `todos` o un estado (0173). */
+  grupo?: string;
+  estado?: string;
   /** Fecha de compra desde / hasta (YYYY-MM-DD), o vacío. */
   compradoDesde?: string;
   compradoHasta?: string;
@@ -213,6 +245,8 @@ function consulta(f: FiltrosActivos) {
   if (f.origen !== "todos") q = f.origen === SIN_IDENTIFICAR ? q.is("origen", null) : q.eq("origen", f.origen);
   if (f.registro && f.registro !== "todos") q = q.eq("origen_registro", f.registro);
   if (f.clase && f.clase !== "todos") q = f.clase === "sin_tipo" ? q.is("clase", null) : q.eq("clase", f.clase);
+  if (f.grupo && f.grupo !== "todos") q = q.eq("grupo", f.grupo);
+  if (f.estado && f.estado !== "todos") q = q.eq("estado", f.estado);
   if (f.compradoDesde) q = q.gte("fecha", f.compradoDesde);
   if (f.compradoHasta) q = q.lte("fecha", f.compradoHasta);
   const texto = limpiarBusqueda(f.texto);
@@ -239,11 +273,19 @@ export async function cargarTodosLosActivos(f: FiltrosActivos): Promise<ActivoFi
 function mensajeDeVista(mensaje: string): string {
   return /activos_vista|resumen_activos/.test(mensaje) && /exist|schema cache/i.test(mensaje)
     ? "Falta aplicar la migración 0148 en la base."
+    : /activos_vista\.(grupo|cantidad)/.test(mensaje)
+    ? "Falta aplicar la migración 0173 en la base."
     : mensaje;
 }
 
 export type ResumenActivos = {
   total: number;
+  /** Unidades de todas las fichas, y fichas de baja o extraviadas (0173). */
+  unidades: number;
+  deBaja: number;
+  /** Los que ya estaban antes de contar: cuántos son y cuánto valen, sin sumar. */
+  previos: number;
+  previosValor: number;
   propios: number;
   arrendados: number;
   delCliente: number;
@@ -259,12 +301,16 @@ export type ResumenActivos = {
   /** La última vez que se puso al día con Pagnol (de un aviso o de un «Actualizar»). */
   ultimaSync: string | null;
   completaSync: string | null;
-  lugares: { id: string; cantidad: number; valor: number; valorActual: number }[];
+  lugares: { id: string; cantidad: number; valor: number; valorActual: number; previo: number }[];
   origenes: { id: string; cantidad: number; valor: number; valorActual: number; enOficina: number; enSuContrato: number; enOtro: number; sinUbicar: number }[];
 };
 
 type ResumenCrudo = {
   total: number;
+  unidades?: number | string;
+  de_baja?: number;
+  previos?: number;
+  previos_valor?: number | string;
   propios: number;
   arrendados: number;
   del_cliente: number;
@@ -278,7 +324,7 @@ type ResumenCrudo = {
   por_identificar: number;
   ultima_sync: string | null;
   completa_sync: string | null;
-  lugares: { id: string; cantidad: number; valor: number | string; valor_actual: number | string }[];
+  lugares: { id: string; cantidad: number; valor: number | string; valor_actual: number | string; previo?: number | string }[];
   origenes: { id: string; cantidad: number; valor: number | string; valor_actual: number | string; en_oficina: number; en_su_contrato: number; en_otro: number; sin_ubicar: number }[];
 };
 
@@ -289,6 +335,10 @@ export async function cargarResumenActivos(): Promise<ResumenActivos> {
   const r = data as ResumenCrudo;
   return {
     total: r.total,
+    unidades: Number(r.unidades ?? r.total),
+    deBaja: r.de_baja ?? 0,
+    previos: r.previos ?? 0,
+    previosValor: Number(r.previos_valor ?? 0),
     propios: r.propios,
     arrendados: r.arrendados,
     delCliente: r.del_cliente,
@@ -302,7 +352,7 @@ export async function cargarResumenActivos(): Promise<ResumenActivos> {
     porIdentificar: r.por_identificar,
     ultimaSync: r.ultima_sync,
     completaSync: r.completa_sync,
-    lugares: r.lugares.map((l) => ({ id: l.id, cantidad: l.cantidad, valor: Number(l.valor), valorActual: Number(l.valor_actual ?? 0) })),
+    lugares: r.lugares.map((l) => ({ id: l.id, cantidad: l.cantidad, valor: Number(l.valor), valorActual: Number(l.valor_actual ?? 0), previo: Number(l.previo ?? 0) })),
     origenes: r.origenes.map((o) => ({
       id: o.id,
       cantidad: o.cantidad,
@@ -347,6 +397,10 @@ export type CambiosDeActivo = Partial<{
   clase: ClaseActivo | null;
   patente: string | null;
   estadoOperacion: EstadoOperacion | null;
+  grupo: GrupoActivo;
+  previo: boolean;
+  /** Solo de lo que sale de una compra: el de Pagnol se cambia en Pagnol. */
+  estado: string;
 }>;
 
 /** Guarda lo identificado de uno o varios activos (crea la fila de Valar si no existía). */
@@ -374,6 +428,10 @@ export async function guardarActivos(filas: ActivoFila[], c: CambiosDeActivo) {
       ...(c.clase !== undefined ? { clase: c.clase } : {}),
       ...(c.patente !== undefined ? { patente: c.patente?.trim().toUpperCase() || null } : {}),
       ...(c.estadoOperacion !== undefined ? { estado_operacion: c.estadoOperacion } : {}),
+      // 0173
+      ...(c.grupo !== undefined ? { grupo: c.grupo } : {}),
+      ...(c.previo !== undefined ? { previo: c.previo } : {}),
+      ...(c.estado !== undefined && f.lineaId ? { estado: c.estado } : {}),
       identificado: true,
     };
   });
@@ -390,8 +448,8 @@ export async function guardarActivos(filas: ActivoFila[], c: CambiosDeActivo) {
   }
 }
 
-/** ¿Suma al patrimonio? Los propios que no están dados de baja ni extraviados. */
-export const sumaAlPatrimonio = (f: ActivoFila) => f.propiedad === "propio" && f.estado !== "de_baja" && f.estado !== "extraviado";
+/** ¿Suma al patrimonio? Los propios que no están dados de baja ni extraviados, ni estaban de antes. */
+export const sumaAlPatrimonio = (f: ActivoFila) => f.propiedad === "propio" && f.estado !== "de_baja" && f.estado !== "extraviado" && !f.previo;
 
 /* ── Depreciación interna (0148) ──────────────────────────────────────────── */
 

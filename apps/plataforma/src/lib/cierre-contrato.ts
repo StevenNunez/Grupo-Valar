@@ -121,7 +121,8 @@ async function activosDelContrato(contratoId: string): Promise<ActivoFila[]> {
     cargarTodosLosActivos({ ...base, origen: contratoId }),
     cargarTodosLosActivos({ ...base, donde: contratoId }),
   ]);
-  const unicos = new Map([...comprados, ...estan].map((a) => [a.clave, a]));
+  // Lo que ya estaba de antes (0173) no es del contrato: se ve en Activos, no en su cierre.
+  const unicos = new Map([...comprados, ...estan].filter((a) => !a.previo).map((a) => [a.clave, a]));
   return [...unicos.values()].sort((a, b) => (a.fecha ?? "").localeCompare(b.fecha ?? ""));
 }
 

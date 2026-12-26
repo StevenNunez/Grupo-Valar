@@ -323,6 +323,11 @@ export interface components {
             contrato: components["schemas"]["Ref"] & unknown;
             /** @description Quién lo tiene en su poder (última entrega sin devolución). `null` si está en el pañol. */
             responsable: string | null;
+            /** @description Unidades de la ficha: las del pañol más las entregadas. */
+            cantidad?: number;
+            /** @description De quién es: `propio`, `arrendado` o suministrado por el cliente. */
+            propiedad?: string | null;
+            /** @description Neto por unidad. */
             valor_compra: number | null;
             /** @description Fecha (YYYY-MM-DD). */
             fecha_compra: string | null;

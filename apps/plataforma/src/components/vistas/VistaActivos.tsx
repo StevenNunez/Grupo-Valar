@@ -9,8 +9,8 @@ import { CampoFiltro, Contenido, Desplegable, Encabezado, Filtro, Panel, Resumen
 import {
   actualizarDesdePagnol, buscarLineasDeCompra, cargarPaginaActivos, cargarResumenActivos, cargarTodosLosActivos, crearActivoManual,
   clasesActivo, estadosActivo, estadosOperacion, guardarActivos, guardarTramos, marcarLineaActivo, origenesRegistro, tituloClase,
-  propiedades, SIN_IDENTIFICAR, sumaAlPatrimonio,
-  type ActivoFila, type CambiosDeActivo, type ClaseActivo, type EstadoOperacion, type FiltrosActivos, type LineaDeCompra, type OrigenRegistro, type Propiedad, type Ubicacion,
+  filtrosEstado, gruposActivo, propiedades, SIN_IDENTIFICAR, sumaAlPatrimonio,
+  type ActivoFila, type CambiosDeActivo, type ClaseActivo, type EstadoOperacion, type FiltrosActivos, type GrupoActivo, type LineaDeCompra, type OrigenRegistro, type Propiedad, type Ubicacion,
 } from "@/lib/activos";
 import { hoyLocal, porcentajeDepreciado, valorDepreciado, type Tramo } from "@/lib/depreciacion";
 
@@ -67,6 +67,9 @@ export function VistaActivos() {
   const [registro, setRegistro] = useFiltro<string>("activos:registro", "todos");
   /* Tipo de activo y fecha de compra (0155). */
   const [clase, setClase] = useFiltro<string>("activos:clase", "todos");
+  /* Grupo y estado (0173): lo de baja queda como registro y se puede ver aparte. */
+  const [grupo, setGrupo] = useFiltro<string>("activos:grupo", "todos");
+  const [estado, setEstado] = useFiltro<string>("activos:estado", "todos");
   const [compradoDesde, setCompradoDesde] = useState("");
   const [compradoHasta, setCompradoHasta] = useState("");
   const [informe, setInforme] = useState(false);
@@ -84,8 +87,8 @@ export function VistaActivos() {
   const puedeEditar = usePuede("gestion.editar");
 
   const filtros = useMemo<FiltrosActivos>(
-    () => ({ texto: textoBuscado, propiedad, donde, origen, registro, clase, compradoDesde, compradoHasta }),
-    [textoBuscado, propiedad, donde, origen, registro, clase, compradoDesde, compradoHasta],
+    () => ({ texto: textoBuscado, propiedad, donde, origen, registro, clase, grupo, estado, compradoDesde, compradoHasta }),
+    [textoBuscado, propiedad, donde, origen, registro, clase, grupo, estado, compradoDesde, compradoHasta],
   );
   const lista = useListaServidor<ActivoFila, FiltrosActivos>({ traer: cargarPaginaActivos, filtros });
 
@@ -186,7 +189,7 @@ export function VistaActivos() {
         {(r) => {
           const tituloLugar = (id: string) => (id === OFICINA ? "Oficina Central" : id === SIN_IDENTIFICAR ? "Por identificar" : nombre(id));
           const lugares = [...r.lugares.map((l) => l.id)].sort((a, b) => (a === OFICINA ? -1 : b === OFICINA ? 1 : a === SIN_IDENTIFICAR ? 1 : b === SIN_IDENTIFICAR ? -1 : nombre(a).localeCompare(nombre(b))));
-          const resumenLugar = (id: string) => r.lugares.find((l) => l.id === id) ?? { id, cantidad: 0, valor: 0, valorActual: 0 };
+          const resumenLugar = (id: string) => r.lugares.find((l) => l.id === id) ?? { id, cantidad: 0, valor: 0, valorActual: 0, previo: 0 };
           const origenes = r.origenes.map((o) => o.id).sort((a, b) => nombre(a).localeCompare(nombre(b)));
           const filaOrigen = (id: string) => r.origenes.find((o) => o.id === id)!;
 
@@ -197,14 +200,14 @@ export function VistaActivos() {
               clave: "sel", titulo: "", ancho: "w-10",
               celda: (f: ActivoFila) => <input type="checkbox" aria-label={`Elegir ${f.codigo}`} checked={elegidos.has(f.clave)} onChange={() => alternar(f)} className="h-4 w-4 accent-cyan" />,
             }] : []),
-            { clave: "codigo", titulo: "Activo", encabezado: true, celda: (f) => <div><span className={`text-xs text-ink-soft ${f.pagnolId ? "font-mono" : ""}`}>{f.codigo}</span><span className="block text-ink">{f.nombre}</span><span className="block text-xs text-ink-soft">{f.clase ? `${tituloClase(f.clase)}${f.patente ? ` · ${f.patente}` : ""} · ` : ""}{origenesRegistro[f.origenRegistro]}{f.ordenNumero ? ` · ${f.ordenNumero}` : f.documento ? ` · doc. ${f.documento}` : ""}</span></div> },
+            { clave: "codigo", titulo: "Activo", encabezado: true, celda: (f) => <div className="min-w-[17rem]"><span className={`text-xs text-ink-soft ${f.pagnolId ? "font-mono" : ""}`}>{f.codigo}</span><span className="block text-ink">{f.nombre}{f.cantidad > 1 && <strong className="ml-1.5 whitespace-nowrap font-semibold">× {f.cantidad.toLocaleString("es-CL")}</strong>}</span><span className="block text-xs text-ink-soft">{f.clase ? `${tituloClase(f.clase)}${f.patente ? ` · ${f.patente}` : ""} · ` : ""}{origenesRegistro[f.origenRegistro]}{f.ordenNumero ? ` · ${f.ordenNumero}` : f.documento ? ` · doc. ${f.documento}` : ""}</span>{f.observaciones && <span className="block max-w-md text-xs text-ink-soft">{f.observaciones}</span>}</div> },
             { clave: "propiedad", titulo: "Propiedad", celda: (f) => <Chip tono={f.propiedad === "propio" ? "bueno" : "neutro"}>{propiedades.find((p) => p.id === f.propiedad)?.titulo}</Chip> },
             { clave: "origen", titulo: "Comprado para", celda: (f) => f.origen ? <span>{nombre(f.origen)}{f.origenDeLaOrden && <span className="block text-xs text-ink-soft">{f.pagnolId ? "de su orden de compra" : "de la compra"}</span>}</span> : <span className="text-ink-soft">—</span> },
             { clave: "donde", titulo: "Centro de costo", celda: (f) => <span>{f.ubicacion === null ? <Chip tono="aviso">Por identificar</Chip> : tituloLugar(dondeDe(f))}{(f.ubicacionPagnol || f.responsablePagnol) && <span className="block text-xs text-ink-soft">{[f.ubicacionPagnol, f.responsablePagnol && `lo tiene ${f.responsablePagnol}`].filter(Boolean).join(" · ")}</span>}</span> },
-            { clave: "valor", titulo: "Valor de compra", derecha: true, celda: (f) => f.valor ? <span>{formatearPesos(f.valor)}{f.valorDe !== "valar" && <span className="block text-xs text-ink-soft">{f.valorDe === "pagnol" ? "de Pagnol" : "de la compra"}</span>}</span> : <span className="text-ink-soft">Sin valor</span> },
+            { clave: "valor", titulo: "Valor de compra", derecha: true, celda: (f) => f.valor && f.previo ? <span className="text-ink-soft">{formatearPesos(f.valor)}<span className="block text-xs">solo dato, no suma</span></span> : f.valor ? <span>{formatearPesos(f.valor)}{f.valorDe !== "valar" && <span className="block text-xs text-ink-soft">{f.valorDe === "pagnol" ? "de Pagnol" : "de la compra"}</span>}</span> : <span className="text-ink-soft">Sin valor</span> },
             { clave: "actual", titulo: "Valor hoy", derecha: true, celda: (f) => f.valorActual != null ? <span>{formatearPesos(f.valorActual)}<span className="block text-xs text-ink-soft">−{f.porcentajeDepreciado ?? 0} %</span></span> : <span className="text-ink-soft">—</span> },
             { clave: "fecha", titulo: "Compra", celda: (f) => f.fecha ? formatearFecha(f.fecha) : <span className="text-ink-soft">—</span> },
-            { clave: "estado", titulo: "Estado", celda: (f) => estadosActivo[f.estado] ?? f.estado },
+            { clave: "estado", titulo: "Estado", celda: (f) => f.estado === "operativo" ? "Operativo" : <Chip tono={f.estado === "en_mantencion" ? "aviso" : "critico"}>{f.estado === "en_mantencion" && f.estadoOperacion === "fuera_servicio" ? "Fuera de servicio" : estadosActivo[f.estado] ?? f.estado}</Chip> },
             {
               clave: "acciones", titulo: "Acciones",
               celda: (f: ActivoFila) => (
@@ -225,7 +228,8 @@ export function VistaActivos() {
               <Resumen datos={[
                 { etiqueta: "Valor de compra de los propios", valor: formatearMonto(r.patrimonio), nota: `${r.conValor} de ${r.propios} propios con valor · neto` },
                 { etiqueta: "Valor hoy", valor: formatearMonto(r.valorActual), nota: `Con la depreciación interna: ${r.tramos.map((t) => `${t.porcentaje} % a los ${t.meses} meses`).join(", ")}${residualDe(r.tramos) ? ` · valor residual ${residualDe(r.tramos)!.porcentaje} % desde los ${residualDe(r.tramos)!.desdeMeses} meses` : ""}` },
-                { etiqueta: "Activos", valor: String(r.total), nota: `${r.propios} propios · ${r.arrendados} arrendados · ${r.delCliente} del cliente` },
+                ...(r.previos ? [{ etiqueta: "Ya estaban antes de junio 2026", valor: formatearMonto(r.previosValor), nota: `${r.previos} ${r.previos === 1 ? "ficha" : "fichas"} · solo como dato, no suma en ninguna cifra` }] : []),
+                { etiqueta: "Activos", valor: String(r.total), nota: `${r.unidades.toLocaleString("es-CL")} unidades · ${r.propios} propios · ${r.arrendados} arrendados · ${r.delCliente} del cliente${r.deBaja ? ` · ${r.deBaja} de baja o extraviados, solo como registro` : ""}` },
                 { etiqueta: "Arriendos", valor: formatearMonto(r.costoArriendos), nota: `${r.arrendados} ${r.arrendados === 1 ? "activo arrendado" : "activos arrendados"} · costo neto, no suma al valor` },
                 { etiqueta: "Por identificar", valor: String(r.porIdentificar), nota: r.porIdentificar ? "Vienen de Pagnol, sin contrato ni ubicación. Lo comprado en Valar no se cuenta" : "Todos identificados", acento: r.porIdentificar ? "aviso" : "bueno" },
                 { etiqueta: "Propios sin valor", valor: String(r.sinValor), nota: r.sinValor ? "No suman al valor total hasta cargarles el costo" : "Todos con valor", acento: r.sinValor ? "aviso" : "bueno" },
@@ -241,6 +245,7 @@ export function VistaActivos() {
                       <span className="block text-sm font-semibold text-ink">{tituloLugar(id)}</span>
                       <span className="mt-2 block font-display text-xl font-semibold text-ink">{formatearMonto(l.valor)}</span>
                       <span className="block text-xs text-ink-soft">Hoy vale {formatearMonto(l.valorActual)}</span>
+                      {l.previo > 0 && <span className="block text-xs text-ink-soft">Ya estaba: {formatearMonto(l.previo)}, solo dato</span>}
                       <span className="mt-2 block text-xs text-ink-soft">{l.cantidad} {l.cantidad === 1 ? "activo" : "activos"} · {activo ? "ver todos" : "ver solo estos"}</span>
                     </button>
                   );
@@ -268,6 +273,12 @@ export function VistaActivos() {
 
               <Panel titulo="Activos" nota={`${lista.filas.length}${lista.hayMas ? "+" : ""} mostrados · ${r.total} en total · propios, arrendados y del cliente`} filtrosAbajo
                 filtros={<>
+                  <CampoFiltro etiqueta="Grupo">
+                    <Filtro etiqueta="Grupo" opciones={[{ id: "todos", titulo: "Todo" }, ...gruposActivo]} valor={grupo} alCambiar={setGrupo} />
+                  </CampoFiltro>
+                  <CampoFiltro etiqueta="Estado">
+                    <Desplegable etiqueta="Estado" valor={estado} alCambiar={setEstado} grupos={[{ opciones: [{ id: "todos", titulo: "Todos los estados" }, ...filtrosEstado] }]} />
+                  </CampoFiltro>
                   <CampoFiltro etiqueta="Propiedad">
                     <Filtro etiqueta="Propiedad" opciones={[{ id: "todos" as FiltroPropiedad, titulo: "Todos" }, ...propiedades]} valor={propiedad} alCambiar={setPropiedad} />
                   </CampoFiltro>
@@ -351,6 +362,8 @@ export function VistaActivos() {
         descripcionFiltros={[
           propiedad !== "todos" ? propiedades.find((x) => x.id === propiedad)?.titulo : null,
           clase !== "todos" ? (clase === "sin_tipo" ? "Sin tipo" : tituloClase(clase as ClaseActivo)) : null,
+          grupo !== "todos" ? gruposActivo.find((x) => x.id === grupo)?.titulo : null,
+          estado !== "todos" ? filtrosEstado.find((x) => x.id === estado)?.titulo : null,
           donde !== "todos" ? `en ${donde === OFICINA ? "Oficina Central" : nombre(donde)}` : null,
           origen !== "todos" ? `comprado para ${nombre(origen)}` : null,
           compradoDesde || compradoHasta ? `comprados ${compradoDesde ? `desde ${formatearFecha(compradoDesde)}` : ""} ${compradoHasta ? `hasta ${formatearFecha(compradoHasta)}` : ""}`.trim() : null,
@@ -390,6 +403,9 @@ function FormularioActivos({ filas, contratos, tramos, alCerrar, alGuardado }: {
     clase: uno ? uno.clase ?? "" : SIN_CAMBIO,
     patente: uno?.patente ?? "",
     estadoOperacion: uno?.estadoOperacion ?? "operativo",
+    grupo: uno ? uno.grupo as string : SIN_CAMBIO,
+    estado: uno?.estado ?? "operativo",
+    previo: uno ? (uno.previo ? "si" : "no") : SIN_CAMBIO,
   });
   const d = f.datos;
   const contratosOpc = contratos.map((c) => ({ id: c.id as string, titulo: etiquetaContrato(c) }));
@@ -414,6 +430,9 @@ function FormularioActivos({ filas, contratos, tramos, alCerrar, alGuardado }: {
     } else if (d.contratoUbicacion) {
       c.contratoUbicacion = d.contratoUbicacion;
     }
+    if (!noCambia(d.grupo) && d.grupo !== uno?.grupo) c.grupo = d.grupo as GrupoActivo;
+    if (!noCambia(d.previo) && (d.previo === "si") !== uno?.previo) c.previo = d.previo === "si";
+    if (uno?.lineaId && d.estado !== uno.estado) c.estado = d.estado;
     if (!noCambia(d.clase)) c.clase = (d.clase || null) as ClaseActivo | null;
     if (uno && d.clase === "vehiculo") {
       c.patente = d.patente;
@@ -442,6 +461,12 @@ function FormularioActivos({ filas, contratos, tramos, alCerrar, alGuardado }: {
         <Campos>
           <CampoSeleccion etiqueta="Propiedad" opciones={[...sinCambio, ...propiedades]} {...f.campo("propiedad")}
             ayuda="Solo los propios suman al valor. Un arriendo o un equipo del cliente se rastrea pero no es patrimonio." />
+          <CampoSeleccion etiqueta="Grupo" opciones={[...sinCambio, { id: "activo", titulo: "Activo" }, { id: "herramienta_menor", titulo: "Herramienta menor" }]} {...f.campo("grupo")}
+            ayuda="Activo: máquinas, equipos, muebles, vehículos. Herramienta menor: llaves, alicates, conos." />
+          <CampoSeleccion etiqueta="¿Suma en Control de Gestión?" opciones={[...sinCambio, { id: "no", titulo: "Sí" }, { id: "si", titulo: "No, ya estaba de antes" }]} {...f.campo("previo")}
+            ayuda="Los activos se cuentan desde junio de 2026. De lo anterior se ve el valor como dato, sin sumar." />
+          {uno?.lineaId && <CampoSeleccion etiqueta="Estado" opciones={Object.entries(estadosActivo).map(([id, titulo]) => ({ id, titulo }))} {...f.campo("estado")}
+            ayuda="De baja o extraviado: queda en la lista como registro y deja de sumar valor." />}
           <CampoSeleccion etiqueta="Tipo de activo" opciones={[...sinCambio, { id: "", titulo: "— Sin tipo —" }, ...clasesActivo]} {...f.campo("clase")}
             ayuda="Para filtrar la lista. Los vehículos aparecen además en «Vehículos», con su patente y estado." />
           {uno && d.clase === "vehiculo" && <>
@@ -457,7 +482,7 @@ function FormularioActivos({ filas, contratos, tramos, alCerrar, alGuardado }: {
           )}
           {uno && <>
             <CampoDinero etiqueta={arriendo ? "Costo del arriendo (neto)" : "Valor de compra (neto)"} {...f.campo("valor")}
-              ayuda={uno.valorDe !== "valar" && d.valor === 0 && uno.valor ? `${uno.valorDe === "compra" ? "La compra tiene" : "Pagnol tiene"} ${formatearPesos(uno.valor)}. Déjalo en 0 para usar ese.` : "En 0 se usa el de Pagnol o el de la compra, si tiene."} />
+              ayuda={uno.cantidad > 1 ? `Total de las ${uno.cantidad} unidades.` : uno.valorDe !== "valar" && d.valor === 0 && uno.valor ? `${uno.valorDe === "compra" ? "La compra tiene" : "Pagnol tiene"} ${formatearPesos(uno.valor)}. Déjalo en 0 para usar ese.` : "En 0 se usa el de Pagnol o el de la compra, si tiene."} />
             <CampoFecha etiqueta={arriendo ? "Arrendado desde" : "Fecha de compra"} {...f.campo("fecha")} />
             <Ancho><CampoTexto etiqueta="Observaciones" {...f.campo("observaciones")} /></Ancho>
           </>}
@@ -503,9 +528,9 @@ function DialogoInforme({ filtros, tramos, descripcionFiltros, alCerrar }: {
     setCargando(null);
     if (!r) return;
     descargarCsv(nombreDeArchivo(`activos al ${corte}`),
-      ["Código", "Activo", "Tipo", "Propiedad", "Fecha de compra", "Valor de compra", "% depreciado al inicio", "Valor al inicio", "% depreciado al corte", "Valor al corte", "Depreciación del período"],
+      ["Código", "Activo", "Tipo", "Propiedad", "Fecha de compra", "Valor de compra", "% depreciado al inicio", "Valor al inicio", "% depreciado al corte", "Valor al corte", "Depreciación del período", "¿Suma?"],
       r.map((f) => [f.codigo, f.nombre, f.tipo, f.propiedad, f.fecha, f.valorCompra, f.pctDesde == null ? null : String(f.pctDesde).replace(".", ","), f.valorDesde,
-        f.pctCorte == null ? null : String(f.pctCorte).replace(".", ","), f.valorCorte, f.depreciacionPeriodo]));
+        f.pctCorte == null ? null : String(f.pctCorte).replace(".", ","), f.valorCorte, f.depreciacionPeriodo, f.previo ? "No, ya estaba" : f.valorCorte == null ? "No" : "Sí"]));
   }
 
   if (imprimiendo && filas) {
@@ -535,7 +560,7 @@ function DialogoInforme({ filtros, tramos, descripcionFiltros, alCerrar }: {
 
 function FichaDelActivo({ activo, tramos }: { activo: ActivoFila; tramos: Tramo[] | null }) {
   const [corte, setCorte] = useState(hoyLocal());
-  const deprecia = activo.propiedad === "propio" && !!activo.valor && !!tramos;
+  const deprecia = activo.propiedad === "propio" && !activo.previo && !!activo.valor && !!tramos;
   const pct = deprecia ? porcentajeDepreciado(tramos!, activo.fecha, corte) : null;
   const dato = (titulo: string, valor: React.ReactNode) => (
     <div><dt className="text-xs text-ink-soft">{titulo}</dt><dd className="text-sm text-ink">{valor}</dd></div>
@@ -543,7 +568,7 @@ function FichaDelActivo({ activo, tramos }: { activo: ActivoFila; tramos: Tramo[
   return (
     <div className="border-b border-mist bg-mist/30 px-6 py-4">
       <dl className="grid gap-3 sm:grid-cols-3">
-        {dato("Cómo llegó", origenesRegistro[activo.origenRegistro])}
+        {dato("Cómo llegó", `${origenesRegistro[activo.origenRegistro]}${activo.cantidad > 1 ? ` · ${activo.cantidad.toLocaleString("es-CL")} unidades` : ""}`)}
         {dato("Documento", activo.ordenNumero ?? (activo.documento ? `Doc. ${activo.documento}` : "—"))}
         {dato("Dónde está (Pagnol)", [activo.ubicacionPagnol, activo.responsablePagnol && `lo tiene ${activo.responsablePagnol}`].filter(Boolean).join(" · ") || "Sin dato en Pagnol")}
       </dl>

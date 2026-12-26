@@ -13,6 +13,8 @@ export type FilaInformeActivo = {
   nombre: string;
   tipo: string;
   propiedad: string;
+  /** Ya estaba antes de contar: se lista con su valor, sin sumar (0173). */
+  previo: boolean;
   fecha: string | null;
   valorCompra: number | null;
   /** % depreciado al inicio del período y al corte. */
@@ -38,9 +40,10 @@ export function filasInformeActivos(activos: ActivoFila[], tramos: Tramo[], desd
       const valorCorte = deprecia ? Math.round(a.valor! * (1 - pctCorte! / 100)) : null;
       return {
         codigo: a.codigo,
-        nombre: a.nombre,
+        nombre: a.cantidad > 1 ? `${a.nombre} × ${a.cantidad}` : a.nombre,
         tipo: tituloClase(a.clase),
         propiedad: a.propiedad,
+        previo: a.previo,
         fecha: a.fecha,
         valorCompra: a.valor,
         pctDesde,
