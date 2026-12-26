@@ -21,6 +21,9 @@ export function FormularioAcceso() {
   const [error, setError] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
 
+  // La pantalla siguiente se trae mientras escribe la clave: al ingresar ya está.
+  useEffect(() => router.prefetch(DESTINO), [router]);
+
   // Si ya hay sesión válida, no tiene sentido volver a pedir la clave.
   useEffect(() => {
     if (sesion.estado === "con-sesion") {

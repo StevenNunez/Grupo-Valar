@@ -30,14 +30,32 @@ export type Consulta<T> = {
    olvida al cerrar sesión: nadie ve lo que vio otro. */
 
 const memoria = new Map<string, unknown>();
-const PREFIJO = "consulta:";
+/* Con otro prefijo que el de antes de diciembre de 2026: aquellos datos podían
+   tener un Map guardado como {} y rompían la pantalla al abrirla. */
+const PREFIJO = "consulta2:";
+
+/* JSON no sabe de Map ni de Set: los deja en {} sin avisar, y la pantalla que
+   después hace `.get()` se cae. Van con una marca y vuelven a ser lo que eran. */
+export function aTexto(datos: unknown): string {
+  return JSON.stringify(datos, (_, v: unknown) =>
+    v instanceof Map ? { $mapa: [...v] } : v instanceof Set ? { $conjunto: [...v] } : v,
+  );
+}
+
+export function deTexto<T>(texto: string): T {
+  return JSON.parse(texto, (_, v) => {
+    if (v && Array.isArray(v.$mapa)) return new Map(v.$mapa);
+    if (v && Array.isArray(v.$conjunto)) return new Set(v.$conjunto);
+    return v;
+  }) as T;
+}
 
 function leerGuardado<T>(clave: string): T | undefined {
   if (memoria.has(clave)) return memoria.get(clave) as T;
   try {
     const texto = sessionStorage.getItem(PREFIJO + clave);
     if (texto === null) return undefined;
-    const datos = JSON.parse(texto) as T;
+    const datos = deTexto<T>(texto);
     memoria.set(clave, datos);
     return datos;
   } catch {
@@ -48,7 +66,7 @@ function leerGuardado<T>(clave: string): T | undefined {
 function guardar(clave: string, datos: unknown) {
   memoria.set(clave, datos);
   try {
-    sessionStorage.setItem(PREFIJO + clave, JSON.stringify(datos));
+    sessionStorage.setItem(PREFIJO + clave, aTexto(datos));
   } catch {
     // Sin espacio o sin almacenamiento: queda en memoria, que es lo principal.
   }
@@ -59,7 +77,8 @@ export function olvidarConsultas() {
   memoria.clear();
   try {
     for (const k of Object.keys(sessionStorage)) {
-      if (k.startsWith(PREFIJO)) sessionStorage.removeItem(k);
+      // También lo guardado con el prefijo anterior.
+      if (/^consulta2?:/.test(k)) sessionStorage.removeItem(k);
     }
   } catch {
     // Nada que borrar.
@@ -83,8 +102,8 @@ const esperar = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
  * @param clave  Si viene, la pantalla abre con lo último que se vio y lo
- *               refresca sin volver a "cargando". Los datos tienen que ser
- *               JSON plano (nada de Set, Map ni Date).
+ *               refresca sin volver a "cargando". Los datos son JSON,
+ *               y además Map y Set; nada de Date.
  */
 export function useConsulta<T>(consultar: () => Promise<T>, clave?: string): Consulta<T> {
   const [estado, setEstado] = useState<EstadoConsulta<T>>(() => {

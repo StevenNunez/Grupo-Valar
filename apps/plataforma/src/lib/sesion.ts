@@ -219,6 +219,11 @@ function huella(u: Usuario) {
 const CLAVE_USUARIO = "sesion:usuario";
 
 function guardarUsuario(u: Usuario) {
+  // También en memoria: la pantalla de ingreso lo lee y, al pasar a los módulos en
+  // la misma visita, el panel abre con él de inmediato. Si es el mismo, se deja el
+  // objeto que ya está en pantalla.
+  const enMemoria = leidoUnaVez?.valor;
+  if (!enMemoria || enMemoria.id !== u.id || huella(enMemoria) !== huella(u)) leidoUnaVez = { valor: u };
   try {
     sessionStorage.setItem(CLAVE_USUARIO, JSON.stringify({ ...u, permisos: [...u.permisos] }));
   } catch {
@@ -281,7 +286,11 @@ export function useSesion(): EstadoSesion {
   useEffect(() => {
     let vigente = true;
     let actual: { id: string; correo: string; huella: string } | null = null;
-    const previo = usuarioGuardado();
+    /* Lo que de verdad se está mostrando. Tiene que salir de la misma lectura que
+       `guardado`: antes se releía sessionStorage, y al venir del ingreso ahí ya
+       estaba el perfil aunque la pantalla no lo tuviera. Se daba por mostrado, no
+       se pintaba nunca y la persona quedaba en el esqueleto hasta recargar. */
+    const previo = usuarioGuardadoEstable();
 
     /* Volver a abrir desde cero, como cuando la persona recargaba a mano. */
     const recargarPagina = () => window.location.reload();
@@ -373,7 +382,7 @@ export function useSesion(): EstadoSesion {
         actual = { id, correo, huella: ahora };
         guardarUsuario(usuario);
         setEstado({ estado: "con-sesion", usuario });
-      });
+      }).catch((e: unknown) => console.warn("No se pudo releer el acceso:", e));
     }
     document.addEventListener("visibilitychange", alVolver);
 
