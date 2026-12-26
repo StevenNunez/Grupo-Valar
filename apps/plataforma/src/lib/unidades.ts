@@ -74,3 +74,15 @@ export function tituloDeUnidad(opciones: Unidad[], contratos: ContratoBreve[], i
   const c = contratos.find((x) => x.id === madre);
   return `${propio} · anexo del contrato ${madre}${c ? ` ${c.nombreCorto || c.nombre}` : ""}`;
 }
+
+/**
+ * El nombre de una unidad para una tabla: el corto, con el que se la conoce, y
+ * debajo su código o de qué contrato es el anexo. El completo queda en `completo`.
+ */
+export function nombreDeUnidad(opciones: Unidad[], contratos: ContratoBreve[], id: string) {
+  const [madre] = id.split("#");
+  const c = contratos.find((x) => x.id === madre);
+  const titulo = opciones.find((o) => o.id === id)?.titulo ?? (c?.nombreCorto || c?.nombre || id);
+  const detalle = id.includes("#") ? `Anexo de ${c?.nombreCorto || c?.nombre || madre}` : madre;
+  return { titulo, detalle, completo: [c?.nombre, c?.faena].filter(Boolean).join(" · ") };
+}

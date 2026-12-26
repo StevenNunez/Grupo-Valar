@@ -137,7 +137,7 @@ function Contenidos({ filas: todas, finiquitos: todosFiniquitos, edicion, alCamb
       ]} />
 
       <Panel titulo="Detalle por mes"
-        nota={`${visibles.length} de ${todas.length} nóminas · las tarjetas siguen los filtros · costo por HH ${formatearPesos(horas > 0 ? Math.round(costo / horas) : 0)}`}
+        nota={`${visibles.length} de ${todas.length} nóminas · las tarjetas siguen los filtros · costo por HH ${formatearPesos(horas > 0 ? Math.round(visibles.filter((f) => f.horas_hombre > 0).reduce((t, f) => t + f.costo_total, 0) / horas) : 0)}`}
         filtrosAbajo
         filtros={<>
           <CampoFiltro etiqueta="Período">
@@ -184,10 +184,10 @@ const columnas = (edicion: ReturnType<typeof useEdicion<NominaOficina>>): Column
     {f.observaciones && <span className="text-xs text-ink-soft">{f.observaciones}</span>}
   </> },
   { clave: "dotacion", titulo: "Dotación", derecha: true, celda: (f) => <span className="text-ink-soft">{formatearNumero(f.dotacion)}</span> },
-  { clave: "hh", titulo: "Horas hombre", derecha: true, celda: (f) => <span className="text-ink-soft">{formatearNumero(f.horas_hombre)}</span> },
-  { clave: "haberes", titulo: "Total haberes", derecha: true, celda: (f) => <span className="text-ink-soft">{formatearMonto(f.total_haberes)}</span> },
-  { clave: "aporte", titulo: "Aporte patronal", derecha: true, celda: (f) => <span className="text-ink-soft">{formatearMonto(f.aporte_patronal)}</span> },
-  { clave: "hhExtra", titulo: "Costo total de las HH extra", derecha: true, celda: (f) => <span className="text-ink-soft">{formatearMonto(f.horas_extra_monto)}</span> },
+  { clave: "hh", titulo: "Horas", derecha: true, celda: (f) => <span className="text-ink-soft">{f.horas_hombre > 0 ? formatearNumero(f.horas_hombre) : "—"}</span> },
+  { clave: "haberes", titulo: "Haberes", derecha: true, celda: (f) => <span className="text-ink-soft">{formatearMonto(f.total_haberes)}</span> },
+  { clave: "aporte", titulo: "Aporte", derecha: true, celda: (f) => <span className="text-ink-soft">{formatearMonto(f.aporte_patronal)}</span> },
+  { clave: "hhExtra", titulo: "HH extra", derecha: true, celda: (f) => <span className="text-ink-soft">{formatearMonto(f.horas_extra_monto)}</span> },
   { clave: "costo", titulo: "Costo total", derecha: true, celda: (f) => <span className="font-semibold text-ink">{formatearMonto(f.costo_total)}</span> },
   { clave: "acciones", titulo: "", derecha: true, celda: (f) => (
     <AccionesFila permiso={PERMISO}

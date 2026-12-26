@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { SeccionRespaldos, useRespaldos } from "@/components/ui/Respaldos";
 import { DialogoAdjuntos } from "./ui/Adjuntos";
 import {
@@ -18,7 +19,7 @@ import {
 } from "./ui/Formulario";
 import { AccionesFila, BotonNuevo, DialogoHistorial, useEdicion } from "./ui/Historial";
 import { SelectorAnexo } from "./ui/SelectorAnexo";
-import { Tabla, Total, type Columna } from "./ui/Tabla";
+import { Tabla, TituloGrupo, Total, type Columna } from "./ui/Tabla";
 import { Panel } from "./ui/Vista";
 import { actualizar, crearConId } from "@/lib/crud";
 import { categoriasDe, type Categoria } from "@/lib/categorias";
@@ -34,12 +35,15 @@ import { formatearFecha, formatearMonto, formatearPesos, mesLargo } from "@/lib/
 
 const TABLA = "finiquitos";
 const PERMISO = "personal.editar";
+/** Los que se ven de entrada; el total siempre es de todos. */
+const A_LA_VISTA = 8;
 
 export function PanelFiniquitos({
   de,
   filas,
   contratos = [],
   categorias = [],
+  unidad,
   alCambiar,
 }: {
   de: "contratos" | "oficina";
@@ -48,11 +52,19 @@ export function PanelFiniquitos({
   /** Solo para los de contratos. */
   contratos?: ContratoBreve[];
   categorias?: Categoria[];
+  /** El contrato o anexo de cada uno, cuando se conocen los anexos. Sin él, el contrato. */
+  unidad?: (f: Finiquito) => { titulo: string; detalle: string; completo: string };
   alCambiar: () => void;
 }) {
   const edicion = useEdicion<Finiquito>(TABLA);
   const total = filas.reduce((t, f) => t + f.total, 0);
-  const nombreContrato = (id: string | null) => contratos.find((c) => c.id === id)?.nombre ?? id ?? "";
+  const [todos, setTodos] = useState(false);
+  const nombre =
+    unidad ??
+    ((f: Finiquito) => {
+      const c = contratos.find((x) => x.id === f.contratoId);
+      return { titulo: c?.nombreCorto || c?.nombre || (f.contratoId ?? ""), detalle: f.contratoId ?? "", completo: c?.nombre ?? "" };
+    });
   const titulo = (f: Finiquito) => `Finiquito de ${f.trabajador} · ${mesLargo(f.periodo)}`;
 
   const columnas: Columna<Finiquito>[] = [
@@ -83,31 +95,27 @@ export function PanelFiniquitos({
           clave: "contrato",
           titulo: "Contrato",
           celda: (f: Finiquito) => (
-            <>
-              <span className="block text-ink">{nombreContrato(f.contratoId)}</span>
-              <span className="text-xs text-ink-soft">{f.contratoId}</span>
-            </>
+            <span title={nombre(f).completo}>
+              <span className="block text-ink">{nombre(f).titulo}</span>
+              <span className="text-xs text-ink-soft">{nombre(f).detalle}</span>
+            </span>
           ),
         }]
       : []),
     {
-      clave: "mes",
-      titulo: "Mes",
-      celda: (f) => (
-        <>
-          <span className="block whitespace-nowrap text-ink-soft">{mesLargo(f.periodo)}</span>
-          {f.estado === "proyectado" ? (
-            <span className="text-xs font-semibold text-alerta">Proyectado, por pagar</span>
-          ) : (
-            f.fechaPago && <span className="text-xs text-ink-soft">pagado {formatearFecha(f.fechaPago)}</span>
-          )}
-        </>
-      ),
-    },
-    {
       clave: "causal",
       titulo: "Causal",
       celda: (f) => <span className="text-ink-soft">{causalesFiniquito.find((c) => c.id === f.causal)?.titulo.replace(/ \(art\..*\)$/, "") ?? "—"}</span>,
+    },
+    {
+      clave: "pago",
+      titulo: "Pago",
+      celda: (f) =>
+        f.estado === "proyectado" ? (
+          <span className="text-xs font-semibold text-alerta">Proyectado, por pagar</span>
+        ) : (
+          <span className="whitespace-nowrap text-ink-soft">{f.fechaPago ? formatearFecha(f.fechaPago) : "Pagado"}</span>
+        ),
     },
     { clave: "total", titulo: "Total", derecha: true, celda: (f) => <span className="font-semibold text-ink">{formatearMonto(f.total)}</span> },
     {
@@ -131,13 +139,20 @@ export function PanelFiniquitos({
     <>
       <Panel
         titulo="Finiquitos"
-        nota="Un registro por trabajador, en el mes en que se paga. Suma a Recursos humanos, siempre desglosado; uno proyectado queda como por pagar. El finiquito firmado se adjunta con el clip."
+        nota="Uno por trabajador, en el mes en que se paga. Van aparte de la nómina y suman a Recursos humanos."
         filtros={<BotonNuevo permiso={PERMISO} onClick={edicion.abrirNuevo}>Nuevo finiquito</BotonNuevo>}
       >
         <Tabla
           columnas={columnas}
-          filas={filas}
+          filas={todos ? filas : filas.slice(0, A_LA_VISTA)}
           claveDe={(f) => f.id}
+          grupoDe={(f) => {
+            const del = filas.filter((x) => x.periodo === f.periodo);
+            return {
+              clave: f.periodo,
+              contenido: <TituloGrupo titulo={mesLargo(f.periodo)} suma={`${del.length} ${del.length === 1 ? "finiquito" : "finiquitos"} · ${formatearMonto(del.reduce((t, x) => t + x.total, 0))}`} />,
+            };
+          }}
           vacio="Sin finiquitos en este período."
           pie={filas.length > 1 ? <>
             <Total colSpan={de === "contratos" ? 4 : 3}>Total</Total>
@@ -145,6 +160,13 @@ export function PanelFiniquitos({
             <Total />
           </> : undefined}
         />
+        {filas.length > A_LA_VISTA && (
+          <div className="border-t border-mist px-6 py-3 lg:px-8">
+            <button type="button" onClick={() => setTodos(!todos)} className="min-h-9 text-sm font-semibold text-cyan-deep hover:underline">
+              {todos ? "Ver menos" : `Ver los ${filas.length} finiquitos`}
+            </button>
+          </div>
+        )}
       </Panel>
 
       {edicion.editando && (

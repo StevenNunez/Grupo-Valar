@@ -2,13 +2,13 @@
 
 import { useFiltro } from "@/lib/vista-guardada";
 import { useMemo, useState } from "react";
-import { Tabla, Total, type Columna } from "../ui/Tabla";
+import { Tabla, TituloGrupo, Total, type Columna } from "../ui/Tabla";
 import { CampoFiltro, Contenido, Desplegable, Encabezado, Filtro, Panel, Resumen } from "../ui/Vista";
 import { FormularioPersonal } from "../formularios/FormularioPersonal";
 import { DialogoAdjuntos } from "../ui/Adjuntos";
 import { AccionesFila, BotonNuevo, DialogoHistorial, useEdicion } from "../ui/Historial";
-import { anexoRaiz, cargarAnexos, type Anexo } from "@/lib/anexos";
-import { opcionesDeUnidad, tituloDeUnidad, unidadDe, unidades } from "@/lib/unidades";
+import { cargarAnexos, type Anexo } from "@/lib/anexos";
+import { nombreDeUnidad, opcionesDeUnidad, tituloDeUnidad, unidadDe, unidades } from "@/lib/unidades";
 import { useUsuario } from "@/lib/sesion";
 import { BotonExcel, BotonImprimir, Impresion } from "../ui/Impresion";
 import { costoParadaDe, InformePersonalImprimible, type FiniquitoInforme, type RegistroInforme } from "../InformePersonalImprimible";
@@ -53,7 +53,7 @@ export function VistaPersonal() {
     <>
       <Encabezado
         titulo="Personal"
-        descripcion="Los haberes del mes por contrato, como vienen en la nómina de pagos: sueldo base, horas extra y no imponibles. La nómina se adjunta con el clip de la fila, que es el documento que respalda estas cifras."
+        descripcion="Lo que cuesta el personal de cada contrato, mes a mes. La nómina que lo respalda se adjunta con el clip de la fila."
         acciones={<BotonNuevo permiso="personal.editar" onClick={edicion.abrirNuevo}>Nuevo registro</BotonNuevo>}
       />
 
@@ -145,11 +145,14 @@ function Contenidos({
   // Período y contrato recortan los dos orígenes; el estatus decide qué se mira.
   const filas = useMemo(
     () =>
-      datos.personal.filter(
-        (f) =>
-          enPeriodo(mes, delMes(f.periodo)) &&
-          (contrato === "todos" || unidadDe(anexos, f.contratoId, f.anexoId) === contrato),
-      ),
+      datos.personal
+        .filter(
+          (f) =>
+            enPeriodo(mes, delMes(f.periodo)) &&
+            (contrato === "todos" || unidadDe(anexos, f.contratoId, f.anexoId) === contrato),
+        )
+        // Por mes, del más nuevo al más antiguo, y en cada mes primero lo que más cuesta.
+        .sort((a, b) => delMes(b.periodo).localeCompare(delMes(a.periodo)) || b.costoTotal - a.costoTotal),
     [datos.personal, anexos, mes, contrato],
   );
   const finiquitosDelFiltro = useMemo(
@@ -192,14 +195,33 @@ function Contenidos({
     .filter((f) => f.periodo === ultimoMes)
     .reduce((t, f) => t + f.dotacion, 0);
 
-  const costoPorHora = horas > 0 ? costo / horas : 0;
-  const cuando = mes === "todos" ? "Acumulado" : mes === "cerrados" ? "Meses cerrados" : mesLargo(mes);
+  // Solo con los registros que traen sus horas: dividir también lo que no las trae inflaba el valor.
+  const conHoras = visibles.filter((f) => f.horasHombre > 0);
+  const sinHoras = visibles.length - conHoras.length;
+  const costoPorHora = horas > 0 ? conHoras.reduce((t, f) => t + f.costoTotal, 0) / horas : 0;
 
-  const nombreAnexo = (id: string | null) => {
-    if (!id) return null;
-    const a = anexos.find((x) => x.id === anexoRaiz(anexos, id));
-    return a ? a.nombre?.trim() || `Anexo N°${a.numero}` : null;
+  const nombre = (f: { contratoId: string | null; anexoId: string | null }) =>
+    nombreDeUnidad(opcionesContrato, datos.contratos, unidadDe(anexos, f.contratoId ?? "", f.anexoId));
+  const alcance = [
+    contrato === "todos" ? "Todos los contratos" : nombreDeUnidad(opcionesContrato, datos.contratos, contrato).titulo,
+    mes === "todos" ? "Todos los meses" : mes === "cerrados" ? "Meses cerrados" : mesLargo(mes),
+    estatus !== "todos" && estatusPersonal.find((e) => e.id === estatus)?.titulo,
+  ].filter(Boolean).join(" · ");
+  const soloFiniquitos = estatus === "finiquitos" || estatus === "reserva";
+  const conHhExtra = visibles.filter((f) => f.horasExtraCantidad > 0 || f.horasExtraMonto > 0);
+
+  const grupoDelMes = (f: CostoPersonal) => {
+    const del = visibles.filter((x) => delMes(x.periodo) === delMes(f.periodo));
+    const personas = del.reduce((t, x) => t + x.dotacion, 0);
+    return {
+      clave: delMes(f.periodo),
+      contenido: <TituloGrupo titulo={mesLargo(f.periodo)} suma={`${formatearNumero(personas)} personas · ${formatearMonto(del.reduce((t, x) => t + x.costoTotal, 0))}`} />,
+    };
   };
+  const grupoHhExtra = (f: CostoPersonal) => ({
+    clave: delMes(f.periodo),
+    contenido: <TituloGrupo titulo={mesLargo(f.periodo)} suma={formatearMonto(conHhExtra.filter((x) => delMes(x.periodo) === delMes(f.periodo)).reduce((t, x) => t + x.horasExtraMonto, 0))} />,
+  });
 
   /* ── El informe: lo mismo que está a la vista, para imprimir o llevar a Excel ── */
   const tituloUnidad = (id: string) => tituloDeUnidad(opcionesContrato, datos.contratos, id);
@@ -258,17 +280,45 @@ function Contenidos({
         </Impresion>
       )}
 
+      <div className="mb-6 flex flex-wrap items-end gap-x-6 gap-y-4">
+        <CampoFiltro etiqueta="Período">
+          <Desplegable
+            etiqueta="Período"
+            valor={mes}
+            alCambiar={setMes}
+            grupos={gruposDePeriodo(meses)}
+          />
+        </CampoFiltro>
+        <CampoFiltro etiqueta="Contrato">
+          <Desplegable
+            etiqueta="Contrato"
+            valor={contrato}
+            alCambiar={setContrato}
+            grupos={[{ opciones: opcionesContrato.map((o) => ({ ...o, titulo: o.id === "todos" ? "Todos los contratos" : o.titulo })) }]}
+          />
+        </CampoFiltro>
+        <CampoFiltro etiqueta="Estatus">
+          <Filtro etiqueta="Estatus" opciones={estatusPersonal} valor={estatus} alCambiar={setEstatus} />
+        </CampoFiltro>
+        {/* El informe sale con estos mismos filtros: Carpas + Todos los meses = todo el personal de Carpas. */}
+        <div className="flex flex-wrap gap-2 sm:ml-auto">
+          <BotonImprimir onClick={() => setImprimiendo(true)} />
+          <BotonExcel onClick={descargar} disabled={registrosInforme.length === 0 && finiquitosInforme.length === 0} />
+        </div>
+      </div>
+
+      <h2 className="mb-3 font-display text-lg font-semibold text-ink">{alcance}</h2>
       <Resumen
         datos={[
           {
             etiqueta: "Pago de personal",
             valor: formatearMonto(costo),
-            nota: `${cuando} · haberes ${formatearMonto(remuneraciones)} · aporte patronal ${formatearMonto(aporte)} · los finiquitos van aparte`,
+            nota: `Haberes ${formatearMonto(remuneraciones)} + aporte patronal ${formatearMonto(aporte)}`,
           },
           {
             etiqueta: "Parada de planta",
             valor: formatearMonto(costoParada),
-            nota: `${cuando} · extraordinario · el resto, ${formatearMonto(costoOrdinario)}, es ordinario (incluye otras HH extra)`,
+            nota: `Extraordinario, dentro del pago. Lo ordinario: ${formatearMonto(costoOrdinario)}`,
           },
           {
             etiqueta: "Dotación actual",
@@ -278,58 +328,31 @@ function Contenidos({
           {
             etiqueta: "Horas hombre",
             valor: formatearNumero(horas),
-            nota: costoHhExtra > 0 ? `${cuando} · HH extra ${formatearMonto(costoHhExtra)}` : `${cuando}, sin HH extra`,
+            nota: [horas > 0 && `${formatearPesos(Math.round(costoPorHora))} por hora${sinHoras > 0 ? `, sin contar ${sinHoras} ${sinHoras === 1 ? "registro" : "registros"} sin horas` : ""}`, costoHhExtra > 0 && `HH extra ${formatearMonto(costoHhExtra)}`].filter(Boolean).join(" · ") || "Sin horas cargadas",
           },
           {
             etiqueta: "Finiquitos",
             valor: formatearMonto(finiquitos),
-            nota: `${proyectados > 0 ? `${formatearMonto(proyectados)} proyectados · ` : ""}${finiquitosVisibles.length} ${finiquitosVisibles.length === 1 ? "finiquito" : "finiquitos"}${conReserva.length > 0 ? ` · ${conReserva.length} con reserva de derechos` : ""}`,
+            nota: `${proyectados > 0 ? `${formatearMonto(proyectados)} proyectados · ` : ""}${finiquitosVisibles.length} ${finiquitosVisibles.length === 1 ? "finiquito" : "finiquitos"}, aparte del pago${conReserva.length > 0 ? ` · ${conReserva.length} con reserva de derechos` : ""}`,
             acento: conReserva.length > 0 ? "aviso" : undefined,
           },
         ]}
       />
 
+      {!soloFiniquitos && (
       <Panel
-        titulo="Detalle por contrato y mes"
-        nota={`${visibles.length} de ${datos.personal.length} registros · las tarjetas siguen los filtros · costo por HH ${formatearPesos(Math.round(costoPorHora))}`}
-        filtrosAbajo
-        filtros={
-          <>
-            <CampoFiltro etiqueta="Período">
-              <Desplegable
-                etiqueta="Período"
-                valor={mes}
-                alCambiar={setMes}
-                grupos={gruposDePeriodo(meses)}
-              />
-            </CampoFiltro>
-            <CampoFiltro etiqueta="Contrato">
-              <Desplegable
-                etiqueta="Contrato"
-                valor={contrato}
-                alCambiar={setContrato}
-                grupos={[{ opciones: opcionesContrato.map((o) => ({ ...o, titulo: o.id === "todos" ? "Todos los contratos" : o.titulo })) }]}
-              />
-            </CampoFiltro>
-            <CampoFiltro etiqueta="Estatus">
-              <Filtro etiqueta="Estatus" opciones={estatusPersonal} valor={estatus} alCambiar={setEstatus} />
-            </CampoFiltro>
-            {/* El informe sale con estos mismos filtros: Carpas + Todos los meses = todo el personal de Carpas. */}
-            <div className="flex flex-wrap gap-2 sm:ml-auto">
-              <BotonImprimir onClick={() => setImprimiendo(true)} />
-              <BotonExcel onClick={descargar} disabled={registrosInforme.length === 0 && finiquitosInforme.length === 0} />
-            </div>
-          </>
-        }
+        titulo="Detalle por contrato"
+        nota={`${visibles.length} de ${datos.personal.length} registros, por mes`}
       >
         <Tabla
-          columnas={columnas(edicion, nombreAnexo)}
+          columnas={columnas(edicion, nombre)}
           filas={visibles}
           claveDe={(f) => f.id}
-          vacio={estatus === "finiquitos" || estatus === "reserva" ? "Este estatus solo mira finiquitos (abajo)." : "Ningún registro con este filtro."}
+          grupoDe={grupoDelMes}
+          vacio="Ningún registro con este filtro."
           pie={
             <>
-              <Total colSpan={3}>Total</Total>
+              <Total colSpan={2}>Total</Total>
               <Total derecha>{formatearNumero(horas)}</Total>
               <Total derecha>{formatearMonto(remuneraciones)}</Total>
               <Total derecha>{formatearMonto(aporte)}</Total>
@@ -340,24 +363,29 @@ function Contenidos({
           }
         />
       </Panel>
+      )}
 
-      <div className="mt-6">
+      {estatus !== "hhExtra" && (
+      <div className={soloFiniquitos ? "" : "mt-6"}>
         <PanelFiniquitos
           de="contratos"
           filas={finiquitosVisibles}
           contratos={datos.contratos}
           categorias={datos.categorias}
+          unidad={nombre}
           alCambiar={alCambiar}
         />
       </div>
+      )}
 
-      {visibles.some((f) => f.horasExtraCantidad > 0 || f.horasExtraMonto > 0) && (
+      {conHhExtra.length > 0 && (
         <div className="mt-6">
-          <Panel titulo="Desglose de horas extra" nota="Horas y costo de cada motivo, que antes se resumían en la planilla de Misceláneos.">
+          <Panel titulo="Desglose de horas extra" nota="Cuántas horas y cuánto costó cada motivo.">
             <Tabla
-              filas={visibles.filter((f) => f.horasExtraCantidad > 0 || f.horasExtraMonto > 0)}
+              filas={conHhExtra}
+              grupoDe={grupoHhExtra}
               claveDe={(f) => f.id}
-              columnas={columnasHorasExtra}
+              columnas={columnasHorasExtra(nombre)}
             />
           </Panel>
         </div>
@@ -366,16 +394,27 @@ function Contenidos({
   );
 }
 
-const columnasHorasExtra: Columna<CostoPersonal>[] = [
-  { clave: "mes", titulo: "Mes", encabezado: true, celda: (f) => <><span className="block font-semibold text-ink">{mesLargo(f.periodo)}</span><span className="text-xs text-ink-soft">{f.contratoId}</span></> },
+/** El nombre con el que se conoce al contrato o anexo; el completo, al pasar el mouse. */
+type Nombre = (f: CostoPersonal) => ReturnType<typeof nombreDeUnidad>;
+
+function CeldaUnidad({ titulo, detalle, completo }: ReturnType<Nombre>) {
+  return (
+    <span title={completo}>
+      <span className="block font-semibold text-ink">{titulo}</span>
+      <span className="mt-0.5 block text-xs font-normal text-ink-soft">{detalle}</span>
+    </span>
+  );
+}
+
+const columnasHorasExtra = (nombre: Nombre): Columna<CostoPersonal>[] => [
+  { clave: "contrato", titulo: "Contrato", encabezado: true, celda: (f) => <CeldaUnidad {...nombre(f)} /> },
   ...motivosHhExtra.map((m) => ({
     clave: m.horas,
     titulo: m.corto,
     derecha: true,
     celda: (f: CostoPersonal) => <HorasYCosto horas={horasDe(f)[m.horas]} costo={f.montosHh[m.monto]} />,
   })),
-  { clave: "total", titulo: "Total HH extra", derecha: true, celda: (f) => <strong className="text-ink">{formatearNumero(f.horasExtraCantidad)}</strong> },
-  { clave: "costo", titulo: "Costo HH extra", derecha: true, celda: (f) => <strong className="text-ink">{formatearPesos(f.horasExtraMonto)}</strong> },
+  { clave: "total", titulo: "Total", derecha: true, fija: true, celda: (f) => <strong className="text-ink"><HorasYCosto horas={f.horasExtraCantidad} costo={f.horasExtraMonto} /></strong> },
 ];
 
 const horasDe = (f: CostoPersonal) => ({
@@ -391,7 +430,7 @@ export function HorasYCosto({ horas, costo }: { horas: number; costo: number }) 
   if (!horas && !costo) return <span className="text-ink-soft">—</span>;
   return (
     <>
-      <span className="block">{formatearNumero(horas)} HH</span>
+      <span className="block whitespace-nowrap">{horas ? `${formatearNumero(horas)} HH` : "Sin horas"}</span>
       <span className="text-xs text-ink-soft">{formatearPesos(costo)}</span>
     </>
   );
@@ -399,26 +438,13 @@ export function HorasYCosto({ horas, costo }: { horas: number; costo: number }) 
 
 const columnas = (
   edicion: ReturnType<typeof useEdicion<CostoPersonal>>,
-  nombreAnexo: (id: string | null) => string | null,
+  nombre: Nombre,
 ): Columna<CostoPersonal>[] => [
   {
     clave: "contrato",
     titulo: "Contrato",
     encabezado: true,
-    celda: (f) => (
-      <>
-        <span className="block font-semibold text-ink">{f.contrato}</span>
-        <span className="mt-0.5 block text-xs text-ink-soft">
-          {f.contratoId} · {f.faena}
-          {nombreAnexo(f.anexoId) ? ` · Anexo: ${nombreAnexo(f.anexoId)}` : ""}
-        </span>
-      </>
-    ),
-  },
-  {
-    clave: "periodo",
-    titulo: "Mes",
-    celda: (f) => <span className="whitespace-nowrap text-ink-soft">{mesLargo(f.periodo)}</span>,
+    celda: (f) => <CeldaUnidad {...nombre(f)} />,
   },
   {
     clave: "dotacion",
@@ -428,27 +454,27 @@ const columnas = (
   },
   {
     clave: "hh",
-    titulo: "Horas hombre",
+    titulo: "Horas",
     derecha: true,
-    celda: (f) => <span className="text-ink-soft">{formatearNumero(f.horasHombre)}</span>,
+    celda: (f) => <span className="text-ink-soft">{f.horasHombre > 0 ? formatearNumero(f.horasHombre) : "—"}</span>,
   },
   {
     clave: "remuneraciones",
-    titulo: "Total haberes",
+    titulo: "Haberes",
     derecha: true,
     celda: (f) => <span className="text-ink-soft">{formatearMonto(f.remuneraciones)}</span>,
   },
   {
     clave: "aporte",
-    titulo: "Aporte patronal",
+    titulo: "Aporte",
     derecha: true,
     celda: (f) => <span className="text-ink-soft">{formatearMonto(f.aportePatronal)}</span>,
   },
   {
     clave: "hhExtra",
-    titulo: "Costo total de las HH extra",
+    titulo: "HH extra",
     derecha: true,
-    celda: (f) => <span className="text-ink-soft">{formatearMonto(f.horasExtraMonto)}</span>,
+    celda: (f) => <span className="text-ink-soft">{f.horasExtraMonto > 0 ? formatearMonto(f.horasExtraMonto) : "—"}</span>,
   },
   {
     clave: "total",
@@ -459,14 +485,15 @@ const columnas = (
   {
     clave: "acciones",
     titulo: "",
+    fija: true,
     derecha: true,
     celda: (f) => (
       <AccionesFila
           permiso="personal.editar"
         alEditar={() => edicion.abrirEdicion(f)}
-        alVerHistorial={() => edicion.verHistorial(f.id, `${f.id} · ${f.contrato}`)}
-        alVerAdjuntos={() => edicion.verAdjuntos(f.id, `${f.id} · ${f.contrato}`)}
-        alVerRespaldo={() => edicion.abrirRespaldo(f.id, `${f.id} · ${f.contrato}`)}
+        alVerHistorial={() => edicion.verHistorial(f.id, `${nombre(f).titulo} · ${mesLargo(f.periodo)}`)}
+        alVerAdjuntos={() => edicion.verAdjuntos(f.id, `${nombre(f).titulo} · ${mesLargo(f.periodo)}`)}
+        alVerRespaldo={() => edicion.abrirRespaldo(f.id, `${nombre(f).titulo} · ${mesLargo(f.periodo)}`)}
         cuantosAdjuntos={edicion.cuantosAdjuntos(f.id)}
       />
     ),

@@ -1,3 +1,5 @@
+import { Fragment } from "react";
+
 /**
  * Tabla del módulo. Una sola definición para las cinco vistas, así todas se
  * ven y se comportan igual: encabezado en versalita, filas que se iluminan al
@@ -30,6 +32,7 @@ export function Tabla<T>({
   claveDe,
   vacio = "Todavía no hay registros.",
   pie,
+  grupoDe,
 }: {
   columnas: Columna<T>[];
   filas: T[];
@@ -37,6 +40,8 @@ export function Tabla<T>({
   vacio?: string;
   /** Fila de totales, opcional. */
   pie?: React.ReactNode;
+  /** Junta las filas seguidas de una misma clave (p. ej. el mes) bajo un subtítulo. Vienen ya ordenadas. */
+  grupoDe?: (fila: T) => { clave: string; contenido: React.ReactNode };
 }) {
   if (filas.length === 0) {
     return (
@@ -64,9 +69,19 @@ export function Tabla<T>({
         </thead>
 
         <tbody className="max-md:block max-md:px-4 max-md:py-3">
-          {filas.map((fila) => (
+          {filas.map((fila, n) => {
+            const grupo = grupoDe?.(fila);
+            const abre = grupo && (n === 0 || grupoDe?.(filas[n - 1]).clave !== grupo.clave);
+            return (
+            <Fragment key={claveDe(fila)}>
+            {abre && (
+              <tr className="border-b border-mist bg-mist/40 max-md:mb-3 max-md:mt-1 max-md:block max-md:rounded-lg">
+                <th scope="rowgroup" colSpan={columnas.length} className="px-6 py-2.5 text-left font-normal max-md:block max-md:px-4 lg:px-8">
+                  {grupo.contenido}
+                </th>
+              </tr>
+            )}
             <tr
-              key={claveDe(fila)}
               className="group border-b border-mist transition-colors last:border-0 hover:bg-mist/30 max-md:mb-3 max-md:block max-md:rounded-xl max-md:border max-md:border-mist-deep max-md:bg-white max-md:px-4 max-md:py-3 max-md:last:mb-0"
             >
               {columnas.map((c, i) =>
@@ -96,7 +111,9 @@ export function Tabla<T>({
                 ),
               )}
             </tr>
-          ))}
+            </Fragment>
+            );
+          })}
         </tbody>
 
         {pie && (
@@ -150,5 +167,15 @@ export function Total({
     >
       {children}
     </td>
+  );
+}
+
+/** El subtítulo de un grupo: qué es, a la izquierda, y lo que suma, a la derecha. */
+export function TituloGrupo({ titulo, suma }: { titulo: string; suma: string }) {
+  return (
+    <span className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+      <span className="font-semibold text-ink">{titulo}</span>
+      <span className="text-ink-soft tabular-nums">{suma}</span>
+    </span>
   );
 }
