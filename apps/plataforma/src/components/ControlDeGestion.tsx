@@ -85,6 +85,12 @@ function Tablero({ datos }: { datos: Datos }) {
         nombre: u.nombre,
         anexos: enAlcance.filter((a) => a.contratoId === u.contratoId && a.anexoId !== null).map((a) => ({ id: a.id, nombre: a.nombre })),
       }))
+      // Un anexo abierto de un contrato ya cerrado (o al revés) se elige por sí solo (0176).
+      .concat(
+        enAlcance
+          .filter((u) => u.anexoId !== null && !enAlcance.some((c) => c.id === u.contratoId))
+          .map((u) => ({ id: u.id, nombre: `${u.nombre} (${u.contrato})`, anexos: [] })),
+      )
       .sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
     if (hayOficina) lista.push({ id: OFICINA, nombre: "Oficina Central", anexos: [] });
     return lista;

@@ -70,6 +70,9 @@ export type Anexo = {
    * cuelga (0170). Un anexo (lo normal) es un contrato más y no la mueve (0089).
    */
   sumaAlContrato: boolean;
+  /** Cuándo se cerró a mano (0176). Un anexo se cierra solo, aparte de su contrato. */
+  cerradoEn: string | null;
+  cierreObservaciones: string;
 };
 
 /** Cómo se nombra un anexo en los selectores: "Anexo N°2 · Carpas". */
@@ -109,6 +112,8 @@ export async function cargarAnexos(contratoId?: string): Promise<Anexo[]> {
     condiciones: (f.condiciones as Record<string, unknown> | null) ?? {},
     padreId: (f.anexo_padre_id as string | null) ?? null,
     sumaAlContrato: f.suma_al_contrato === true,
+    cerradoEn: (f.cerrado_en as string | null | undefined) ?? null,
+    cierreObservaciones: (f.cierre_observaciones as string | null | undefined) ?? "",
   }));
 }
 
@@ -150,11 +155,12 @@ export function anexoRaiz(anexos: Anexo[], id: string): string {
 /**
  * El estado que se muestra de un anexo. «Vigente» en la base solo quiere decir
  * que no está anulado ni en negociación; si su plazo ya pasó, en pantalla dice
- * «Terminado». El plazo es el más largo entre el suyo y el de sus adendas
+ * «Plazo cumplido», y «Cerrado» recién cuando alguien lo cierra. El plazo es el más largo entre el suyo y el de sus adendas
  * vigentes (una adenda puede alargarlo). Sin fecha de término no termina.
  */
 export function estadoVisibleAnexo(a: Anexo, todos: Anexo[]): { titulo: string; terminado: boolean } {
   const titulo = estadosAnexo.find((e) => e.id === a.estado)?.titulo ?? a.estado;
+  if (a.cerradoEn) return { titulo: "Cerrado", terminado: true };
   if (a.estado !== "vigente") return { titulo, terminado: false };
   let termino = a.nuevaFechaTermino;
   const pendientes = [a.id];
@@ -168,7 +174,18 @@ export function estadoVisibleAnexo(a: Anexo, todos: Anexo[]): { titulo: string; 
       if (x.nuevaFechaTermino && (!termino || x.nuevaFechaTermino > termino)) termino = x.nuevaFechaTermino;
     }
   }
-  return termino && diasHastaFecha(termino) < 0 ? { titulo: "Terminado", terminado: true } : { titulo, terminado: false };
+  return termino && diasHastaFecha(termino) < 0 ? { titulo: "Plazo cumplido", terminado: true } : { titulo, terminado: false };
+}
+
+/**
+ * A qué unidad suma lo cargado a un anexo: el anexo principal del que cuelga, o
+ * nulo si es del contrato base (un adicional del contrato no es una unidad).
+ * Es la misma regla de `anexos_unidad` en la base (0170).
+ */
+export function unidadDeAnexo(anexos: Anexo[], id: string | null): string | null {
+  if (!id) return null;
+  const raiz = anexoRaiz(anexos, id);
+  return anexos.find((a) => a.id === raiz)?.sumaAlContrato ? null : raiz;
 }
 
 /** El correlativo que le toca al próximo, dentro de su contrato. */

@@ -3,8 +3,7 @@
 import { CifraInforme as Cifra, HojaInforme, hoyIso, porcentajeDe, TituloInforme as Titulo } from "./ui/PiezasInforme";
 import { CuerpoInformeEgresos } from "./InformeEgresosImprimible";
 import { costoParadaDe, CuerpoInformePersonal } from "./InformePersonalImprimible";
-import { partesInforme, type DatosCierre, type DetalleCierre, type ParteInforme } from "@/lib/cierre-contrato";
-import type { Contrato } from "@/lib/control-de-gestion";
+import { partesInforme, type DatosCierre, type DetalleCierre, type ParteInforme, type TitularCierre } from "@/lib/cierre-contrato";
 import { causalesFiniquito } from "@/lib/finiquitos";
 import { nombreEdp, nombreSituacion, pagadoPorMandante, situacionEp, type Ciclo } from "@/lib/ingresos";
 import { descargarCsv, nombreDeArchivo } from "@/lib/csv";
@@ -28,14 +27,14 @@ import { estadosActivo, propiedades, sumaAlPatrimonio, type ActivoFila } from "@
 const vigentes = (ciclos: Ciclo[]) => ciclos.filter((c) => situacionEp(c) !== "rechazado");
 
 export function InformeCierreImprimible({
-  contrato,
+  titular,
   cierre,
   detalle,
   partes,
   observaciones,
   emitidoPor,
 }: {
-  contrato: Contrato;
+  titular: TitularCierre;
   cierre: DatosCierre;
   detalle: DetalleCierre;
   partes: ParteInforme[];
@@ -48,15 +47,16 @@ export function InformeCierreImprimible({
 
   return (
     <HojaInforme
-      titulo="CIERRE DE CONTRATO"
-      unidad={`${contrato.id} · ${contrato.nombreCorto || contrato.nombre}`}
+      titulo={`CIERRE DE ${titular.que.toUpperCase()}`}
+      unidad={titular.anexoId ? titular.nombre : `${titular.codigo} · ${titular.nombre}`}
       periodo={periodo}
-      origen="Cierre de contrato"
+      origen={`Cierre de ${titular.que}`}
       emitidoPor={emitidoPor}
     >
       <p className="mt-4 text-xs text-ink-soft">
-        {contrato.cliente}
-        {contrato.cerradoEn ? ` · Cerrado el ${formatearFecha(contrato.cerradoEn)}` : " · Contrato aún no cerrado"} · Partes: General
+        {titular.anexoId ? `${titular.codigo} · ` : ""}
+        {titular.cliente}
+        {titular.cerradoEn ? ` · Cerrado el ${formatearFecha(titular.cerradoEn)}` : " · Aún no cerrado"} · Partes: General
         {incluidas.map((p) => `, ${p.titulo}`).join("")} · Montos netos salvo que se indique · Emitido el {formatearFecha(hoyIso())} por {emitidoPor}
       </p>
 
@@ -77,7 +77,7 @@ export function InformeCierreImprimible({
       {partes.includes("gastos") && (
         <Parte numero={numero++} titulo="Pago Proveedores">
           <p className="mt-2 text-xs text-ink-soft">
-            Compras, órdenes de compra y servicios del contrato, todos los meses. Una orden de compra cuenta desde que se emite
+            Compras, órdenes de compra y servicios del {titular.que}, todos los meses. Una orden de compra cuenta desde que se emite
             {detalle.gastosAnulados > 0 ? ` · ${detalle.gastosAnulados} ${detalle.gastosAnulados === 1 ? "anulado no incluido" : "anulados no incluidos"}` : ""}.
           </p>
           {detalle.gastos.length === 0 ? <SinDatos /> : <CuerpoInformeEgresos filas={detalle.gastos} />}
@@ -87,7 +87,7 @@ export function InformeCierreImprimible({
       {partes.includes("sueldos") && (
         <Parte numero={numero++} titulo="Sueldos">
           <p className="mt-2 text-xs text-ink-soft">
-            Costo de personal del contrato, todos los meses. Los finiquitos van aparte de la nómina y también son parte del consumo.
+            Costo de personal del {titular.que}, todos los meses. Los finiquitos van aparte de la nómina y también son parte del consumo.
           </p>
           {detalle.personal.length === 0 && detalle.finiquitos.length === 0 ? (
             <SinDatos />
@@ -95,7 +95,7 @@ export function InformeCierreImprimible({
             <CuerpoInformePersonal
               registros={detalle.personal}
               finiquitos={detalle.finiquitos}
-              tituloFiniquitos="Finiquitos del contrato, dentro del consumo"
+              tituloFiniquitos={`Finiquitos del ${titular.que}, dentro del consumo`}
             />
           )}
         </Parte>
@@ -103,7 +103,7 @@ export function InformeCierreImprimible({
 
       {partes.includes("activos") && (
         <Parte numero={numero++} titulo="Activos">
-          <ParteActivos contratoId={contrato.id} activos={detalle.activos} />
+          <ParteActivos contratoId={titular.contratoId} activos={detalle.activos} />
         </Parte>
       )}
     </HojaInforme>
@@ -122,14 +122,14 @@ function ParteActivos({ contratoId, activos }: { contratoId: string; activos: Ac
   return (
     <>
       <p className="mt-2 text-xs text-ink-soft">
-        Comprados para el contrato o que están hoy en él. Un activo también fue gasto del contrato en su mes; acá se ve cuánto vale
-        hoy con la depreciación interna. Los que siguen en el contrato pasan a Oficina Central al cerrarlo.
+        Comprados para él o que están hoy en él. Un activo también fue gasto en su mes; acá se ve cuánto vale
+        hoy con la depreciación interna. Los que siguen en obra pasan a Oficina Central al cerrarlo.
       </p>
       <div className="mt-3 grid grid-cols-4 gap-3">
         <Cifra etiqueta="Activos propios comprados" valor={String(propios.length)} />
         <Cifra etiqueta="Invertido (neto)" valor={formatearPesos(invertido)} />
         <Cifra etiqueta="Valen hoy" valor={formatearPesos(hoy)} />
-        <Cifra etiqueta="Siguen en el contrato" valor={String(quedan.length)} />
+        <Cifra etiqueta="Siguen en obra" valor={String(quedan.length)} />
       </div>
       <table className="mt-4 w-full text-[11px]">
         <thead>
@@ -177,7 +177,7 @@ function Parte({ numero, titulo, primera = false, children }: { numero: number; 
 }
 
 function SinDatos() {
-  return <p className="mt-4 text-sm text-ink-soft">Este contrato no tiene registros de esta parte.</p>;
+  return <p className="mt-4 text-sm text-ink-soft">No hay registros de esta parte.</p>;
 }
 
 function General({ cierre, observaciones, composicion }: { cierre: DatosCierre; observaciones: string; composicion: DetalleCierre | null }) {
@@ -272,7 +272,7 @@ function Composicion({ cierre, detalle }: { cierre: DatosCierre; detalle: Detall
             </tr>
           ))}
           <tr className="border-t-2 border-ink font-semibold">
-            <td className="py-2" colSpan={2}>Consumo del contrato</td>
+            <td className="py-2" colSpan={2}>Consumo total</td>
             <td className="py-2 text-right tabular-nums">{formatearPesos(c.consumo)}</td>
             <td />
           </tr>
@@ -379,13 +379,13 @@ function EstadosDePago({ ciclos }: { ciclos: Ciclo[] }) {
 /* ── El mismo informe en Excel: un CSV con una sección por parte ──────────── */
 
 export function descargarExcelCierre({
-  contrato,
+  titular,
   cierre,
   detalle,
   partes,
   observaciones,
 }: {
-  contrato: Contrato;
+  titular: TitularCierre;
   cierre: DatosCierre;
   detalle: DetalleCierre;
   partes: ParteInforme[];
@@ -463,12 +463,12 @@ export function descargarExcelCierre({
       ["Código", "Activo", "Propiedad", "Cómo llegó", "Comprado para", "Fecha de compra", "Dónde está", "Ubicación en Pagnol", "Estado", "Valor de compra (neto)", "% depreciado", "Vale hoy"],
       detalle.activos.map((a) => [
         a.codigo, a.nombre, propiedades.find((p) => p.id === a.propiedad)?.titulo ?? a.propiedad, a.origenRegistro, a.origen ?? "",
-        a.fecha ?? "", dondeEsta(a, contrato.id), a.ubicacionPagnol ?? "", estadosActivo[a.estado] ?? a.estado,
+        a.fecha ?? "", dondeEsta(a, titular.contratoId), a.ubicacionPagnol ?? "", estadosActivo[a.estado] ?? a.estado,
         a.valor ?? "", a.porcentajeDepreciado ?? "", a.valorActual ?? "",
       ]),
     );
   }
 
   const [encabezado, ...resto] = filas as string[][];
-  descargarCsv(`cierre-${nombreDeArchivo(`${contrato.id} ${contrato.nombreCorto || contrato.nombre}`)}`, encabezado, resto);
+  descargarCsv(`cierre-${nombreDeArchivo(`${titular.contratoId} ${titular.nombre}`)}`, encabezado, resto);
 }

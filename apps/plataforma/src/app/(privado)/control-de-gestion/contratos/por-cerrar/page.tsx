@@ -1,8 +1,6 @@
-import type { Metadata } from "next";
-import { VistaContratos } from "@/components/vistas/VistaContratos";
+import { redirect } from "next/navigation";
 
-export const metadata: Metadata = { title: "Contratos terminados por cerrar" };
-
+/** Un contrato con el plazo cumplido sigue entre los vigentes hasta que se cierra: los enlaces viejos caen ahí. */
 export default function Pagina() {
-  return <VistaContratos vista="por-cerrar" />;
+  redirect("/control-de-gestion/contratos/vigentes/");
 }

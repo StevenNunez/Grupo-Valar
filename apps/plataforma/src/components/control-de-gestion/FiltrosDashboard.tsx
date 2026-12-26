@@ -20,8 +20,8 @@ export type GrupoContrato = { id: string; nombre: string; anexos: { id: string; 
 export type Alcance = "vigentes" | "cerrados" | "todos";
 
 const alcances: { id: Alcance; titulo: string }[] = [
-  // Incluye los terminados que nadie ha cerrado: todavía se cobran y les llegan gastos.
-  { id: "vigentes", titulo: "En curso (sin cerrar)" },
+  // Todo lo que nadie ha cerrado, aunque se haya cumplido su plazo.
+  { id: "vigentes", titulo: "Vigentes" },
   { id: "cerrados", titulo: "Cerrados" },
   { id: "todos", titulo: "Todos" },
 ];

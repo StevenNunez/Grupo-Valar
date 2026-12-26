@@ -156,7 +156,8 @@ export function armarUnidades(
         nombre: a.nombre?.trim() || etiquetaAnexo(a),
         contrato: nombre,
         cliente: c.cliente,
-        cerrado: estaCerrado(c.vigencia),
+        // Se cierra solo, aparte de su contrato (0176). Si el contrato se canceló, no queda nada abierto.
+        cerrado: a.cerradoEn !== null || c.vigencia === "cancelado",
         base,
         adicionales,
         cuantosAdicionales: colgados.length,

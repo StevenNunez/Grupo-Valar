@@ -98,6 +98,8 @@ export type ActivoFila = {
   propiedad: Propiedad;
   /** Contrato para el que se compró (no cambia). */
   origen: string | null;
+  /** El anexo para el que se compró, si se cierra aparte (0176); nulo = el contrato. */
+  anexoOrigen: string | null;
   /** El origen no lo puso nadie: salió de la orden de compra con la que llegó. */
   origenDeLaOrden: boolean;
   /** Dónde está hoy; nulo si todavía no se identificó. */
@@ -178,6 +180,7 @@ type FilaVista = {
   cantidad?: number | string | null;
   grupo?: GrupoActivo | null;
   previo?: boolean | null;
+  anexo_origen?: string | null;
 };
 
 const aFila = (r: FilaVista): ActivoFila => ({
@@ -212,6 +215,7 @@ const aFila = (r: FilaVista): ActivoFila => ({
   cantidad: Number(r.cantidad ?? 1),
   grupo: r.grupo ?? "activo",
   previo: r.previo ?? false,
+  anexoOrigen: r.anexo_origen ?? null,
 });
 
 export const SIN_IDENTIFICAR = "sin_identificar";

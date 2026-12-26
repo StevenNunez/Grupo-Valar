@@ -4,8 +4,9 @@ import { cargarFiniquitos, type Finiquito } from "./finiquitos";
 import { cargarCategorias, type Categoria } from "./categorias";
 import { cargarContratosBreve, type ContratoBreve } from "./contratos";
 import { actualizar } from "./crud";
-import { cargarCifras, resultadoDe, utilidadFinal, type Resultado } from "./cifras";
-import { anexoRaiz, cargarAnexos, etiquetaAnexo, type Anexo } from "./anexos";
+import { cargarCifras, idUnidad, resultadoDe, utilidadFinal, type Resultado } from "./cifras";
+import { cargarAnexos, etiquetaAnexo, unidadDeAnexo, type Anexo } from "./anexos";
+import { estaCerrado, type Contrato } from "./control-de-gestion";
 import { cargarCiclo, type Ciclo } from "./ingresos";
 import { cargarEgresosTerceros, cargarPersonal, cargarServicios, type CostoPersonal, type EgresoTercero, type Servicio } from "./egresos";
 import { boletasDeHonorarios, cuenta, filaInformeEgreso } from "./egresos-estado";
@@ -14,16 +15,61 @@ import type { FiniquitoInforme, RegistroInforme } from "@/components/InformePers
 import { cargarTodosLosActivos, type ActivoFila } from "./activos";
 
 /**
- * Cierre económico de un contrato.
+ * Cierre económico de un contrato, o de un anexo.
  *
- * Las mismas cifras del Dashboard y de Contratos (`lib/cifras`), del contrato
- * con todos sus anexos y de todos los meses:
+ * Las mismas cifras del Dashboard y de Contratos (`lib/cifras`), de todos los
+ * meses. Un anexo se mide y se cierra como un contrato independiente (0176): ni
+ * la ficha del contrato trae lo del anexo, ni al revés.
  *
  *   resultado    cobrado − consumo. Los finiquitos ya están dentro del consumo
  *   utilidad     resultado + los activos que quedaron, a valor de compra
  *
  * Los reembolsables se le cobran al mandante y van aparte.
  */
+
+/** Lo que se cierra: un contrato sin lo de sus anexos, o uno de sus anexos. */
+export type TitularCierre = {
+  contratoId: string;
+  anexoId: string | null;
+  /** Cómo se nombra en pantalla y en el informe. */
+  nombre: string;
+  /** La línea de abajo: el código y, en un anexo, de qué contrato es. */
+  codigo: string;
+  cliente: string;
+  /** "contrato" o "anexo", para los textos. */
+  que: "contrato" | "anexo";
+  cerrado: boolean;
+  /** Cerrado a mano: se puede reabrir (un contrato cancelado no). */
+  reabrible: boolean;
+  cerradoEn: string | null;
+  observaciones: string;
+};
+
+export const titularContrato = (c: Contrato): TitularCierre => ({
+  contratoId: c.id,
+  anexoId: null,
+  nombre: c.nombreCorto || c.nombre,
+  codigo: c.id,
+  cliente: c.cliente,
+  que: "contrato",
+  cerrado: estaCerrado(c.vigencia),
+  reabrible: c.vigencia === "cerrado",
+  cerradoEn: c.cerradoEn,
+  observaciones: c.cierreObservaciones,
+});
+
+export const titularAnexo = (c: Contrato, a: Anexo): TitularCierre => ({
+  contratoId: c.id,
+  anexoId: a.id,
+  nombre: a.nombre?.trim() || etiquetaAnexo(a),
+  codigo: `Anexo N° ${a.numero} de ${c.nombreCorto || c.nombre} · ${c.id}`,
+  cliente: c.cliente,
+  que: "anexo",
+  cerrado: a.cerradoEn !== null || c.vigencia === "cancelado",
+  reabrible: a.cerradoEn !== null && c.vigencia !== "cancelado",
+  cerradoEn: a.cerradoEn,
+  observaciones: a.cierreObservaciones,
+});
 
 export type MesCierre = { periodo: string; venta: number; costo: number };
 
@@ -41,13 +87,16 @@ export type DatosCierre = {
   categorias: Categoria[];
 };
 
-export async function cargarCierre(contratoId: string): Promise<DatosCierre> {
-  const [{ unidades, filas }, finiquitos, contratos, categorias] = await Promise.all([
+export async function cargarCierre({ contratoId, anexoId }: TitularCierre): Promise<DatosCierre> {
+  const [{ unidades: todas, filas: movimientos, anexos }, finiquitos, contratos, categorias] = await Promise.all([
     cargarCifras(contratoId),
     cargarFiniquitos("contratos"),
     cargarContratosBreve(),
     cargarCategorias(),
   ]);
+  const suya = idUnidad(contratoId, anexoId);
+  const unidades = todas.filter((u) => u.id === suya);
+  const filas = movimientos.filter((f) => f.unidadId === suya);
   const cifras = resultadoDe(unidades, filas);
 
   const porMes = new Map<string, MesCierre>();
@@ -65,29 +114,25 @@ export async function cargarCierre(contratoId: string): Promise<DatosCierre> {
     utilidad: utilidadFinal(cifras),
     rentabilidadPct: cifras.margenPct === null ? null : Math.round(cifras.margenPct * 10) / 10,
     meses: [...porMes.values()].sort((a, b) => a.periodo.localeCompare(b.periodo)),
-    listaFiniquitos: finiquitos.filter((f) => f.contratoId === contratoId),
+    listaFiniquitos: finiquitos.filter((f) => f.contratoId === contratoId && unidadDeAnexo(anexos, f.anexoId) === anexoId),
     contratos,
     categorias,
   };
 }
 
-/** Pasa el contrato a la vista de cerrados. No toca ningún movimiento; sus activos se ven en Oficina Central (0172). */
-export function cerrarContrato(id: string, fecha: string, observaciones: string) {
-  return actualizar("contratos", id, {
-    estado: "cerrado",
-    cerrado_en: fecha,
-    cierre_observaciones: observaciones.trim() || null,
-  });
-}
+/** Un anexo se cierra con su fecha y un contrato, además, con su estado: así ninguno arrastra al otro. */
+const guardar = (t: TitularCierre, delContrato: Record<string, unknown>, deAmbos: Record<string, unknown>) =>
+  t.anexoId ? actualizar("anexos", t.anexoId, deAmbos) : actualizar("contratos", t.contratoId, { ...delContrato, ...deAmbos });
 
-export function guardarObservacionesCierre(id: string, observaciones: string) {
-  return actualizar("contratos", id, { cierre_observaciones: observaciones.trim() || null });
-}
+/** Lo pasa a la vista de cerrados. No toca ningún movimiento; sus activos se ven en Oficina Central (0172, 0176). */
+export const cerrar = (t: TitularCierre, fecha: string, observaciones: string) =>
+  guardar(t, { estado: "cerrado" }, { cerrado_en: fecha, cierre_observaciones: observaciones.trim() || null });
 
-/** Vuelve a los vigentes: su vigencia se recalcula con las fechas. */
-export function reabrirContrato(id: string) {
-  return actualizar("contratos", id, { estado: "activo", cerrado_en: null });
-}
+export const guardarObservacionesCierre = (t: TitularCierre, observaciones: string) =>
+  guardar(t, {}, { cierre_observaciones: observaciones.trim() || null });
+
+/** Vuelve a los vigentes: la vigencia se recalcula con las fechas. */
+export const reabrir = (t: TitularCierre) => guardar(t, { estado: "activo" }, { cerrado_en: null });
 
 /* ── El informe de cierre: el detalle de cada parte ──────────────────────── */
 
@@ -102,71 +147,70 @@ export const partesInforme: { id: ParteInforme; titulo: string; descripcion: str
 ];
 
 export type DetalleCierre = {
-  /** El nombre de cada unidad del contrato (la base y sus anexos). */
-  nombreUnidad: (anexoId: string | null) => string;
   ciclos: Ciclo[];
   gastos: FilaInforme[];
   /** Gastos anulados: se dice cuántos quedaron fuera. */
   gastosAnulados: number;
   personal: RegistroInforme[];
   finiquitos: FiniquitoInforme[];
-  /** Comprados para el contrato o que están en él (0148). */
+  /** Comprados para él, o que están en él (0148). */
   activos: ActivoFila[];
 };
 
-/** Los activos del contrato: los comprados para él y los que están hoy en él, sin repetir. */
-async function activosDelContrato(contratoId: string): Promise<ActivoFila[]> {
+/**
+ * Los comprados para él y, si es el contrato, los que están hoy en él, sin
+ * repetir. Lo comprado para un anexo con cierre propio va en el del anexo.
+ */
+async function activosDe({ contratoId, anexoId }: TitularCierre): Promise<ActivoFila[]> {
   const base = { texto: "", propiedad: "todos" as const, donde: "todos", origen: "todos" };
   const [comprados, estan] = await Promise.all([
     cargarTodosLosActivos({ ...base, origen: contratoId }),
-    cargarTodosLosActivos({ ...base, donde: contratoId }),
+    anexoId ? Promise.resolve([] as ActivoFila[]) : cargarTodosLosActivos({ ...base, donde: contratoId }),
   ]);
   // Lo que ya estaba de antes (0173) no es del contrato: se ve en Activos, no en su cierre.
-  const unicos = new Map([...comprados, ...estan].filter((a) => !a.previo).map((a) => [a.clave, a]));
+  const unicos = new Map([...comprados, ...estan].filter((a) => !a.previo && (a.origen === contratoId ? a.anexoOrigen : null) === anexoId).map((a) => [a.clave, a]));
   return [...unicos.values()].sort((a, b) => (a.fecha ?? "").localeCompare(b.fecha ?? ""));
 }
 
 /** Trae solo lo que piden las partes elegidas. Los finiquitos vienen con la ficha. */
 export async function cargarDetalleCierre(
-  contratoId: string,
+  titular: TitularCierre,
   partes: ParteInforme[],
   finiquitos: Finiquito[],
 ): Promise<DetalleCierre> {
+  const { contratoId, anexoId } = titular;
   const quiere = (p: ParteInforme) => partes.includes(p);
   const [anexos, ciclos, egresos, servicios, personal, activos] = await Promise.all([
-    cargarAnexos().catch(() => [] as Anexo[]),
+    // Si fallara, lo de los anexos se colaría en el contrato: mejor que el informe avise.
+    cargarAnexos(contratoId),
     quiere("edp") ? cargarCiclo(contratoId) : Promise.resolve([] as Ciclo[]),
     quiere("gastos") ? cargarEgresosTerceros(contratoId) : Promise.resolve([] as EgresoTercero[]),
     quiere("gastos") ? cargarServicios(contratoId) : Promise.resolve([] as Servicio[]),
     quiere("sueldos") ? cargarPersonal(contratoId) : Promise.resolve([] as CostoPersonal[]),
     // Sin acceso a Activos (oficina_central.ver), la parte sale vacía en vez de romper el informe.
-    quiere("activos") ? activosDelContrato(contratoId).catch(() => [] as ActivoFila[]) : Promise.resolve([] as ActivoFila[]),
+    quiere("activos") ? activosDe(titular).catch(() => [] as ActivoFila[]) : Promise.resolve([] as ActivoFila[]),
   ]);
 
-  const delContrato = anexos.filter((a) => a.contratoId === contratoId);
-  const nombreUnidad = (anexoId: string | null) => {
-    if (!anexoId) return "Contrato base";
-    const raiz = delContrato.find((a) => a.id === anexoRaiz(delContrato, anexoId));
-    return raiz ? raiz.nombre?.trim() || etiquetaAnexo(raiz) : anexoId;
-  };
+  const esSuyo = (f: { contratoId: string | null; anexoId: string | null }) =>
+    f.contratoId === contratoId && unidadDeAnexo(anexos, f.anexoId) === anexoId;
+  const unidad = titular.nombre;
 
   const boletas = boletasDeHonorarios(servicios);
-  const egresosDelContrato = egresos.filter((e) => e.contratoId === contratoId);
-  const gastos = egresosDelContrato.filter(cuenta).map((e) => filaInformeEgreso(e, boletas, nombreUnidad(e.anexoId)));
+  const suyos = egresos.filter(esSuyo);
+  const gastos = suyos.filter(cuenta).map((e) => filaInformeEgreso(e, boletas, unidad));
 
   return {
-    nombreUnidad,
     ciclos: ciclos
-      .filter((c) => c.contratoId === contratoId)
+      .filter(esSuyo)
       .sort((a, b) => a.periodo.localeCompare(b.periodo) || a.numero - b.numero || a.tipoEdp.localeCompare(b.tipoEdp)),
     gastos,
-    gastosAnulados: egresosDelContrato.length - gastos.length,
+    gastosAnulados: suyos.length - gastos.length,
     personal: personal
-      .filter((p) => p.contratoId === contratoId)
-      .map((p) => ({ ...p, unidad: nombreUnidad(p.anexoId) })),
+      .filter(esSuyo)
+      .map((p) => ({ ...p, unidad })),
     finiquitos: finiquitos
-      .filter((f) => f.contratoId === contratoId)
-      .map((f) => ({ ...f, unidad: nombreUnidad(f.anexoId) })),
+      .filter(esSuyo)
+      .map((f) => ({ ...f, unidad })),
     activos,
   };
 }

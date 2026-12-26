@@ -12,20 +12,20 @@ import { useConsulta } from "@/lib/consulta";
 import {
   cargarCierre,
   cargarDetalleCierre,
-  cerrarContrato,
+  cerrar,
   partesInforme,
   type DetalleCierre,
   type ParteInforme,
   guardarObservacionesCierre,
-  reabrirContrato,
+  reabrir,
   type DatosCierre,
+  type TitularCierre,
 } from "@/lib/cierre-contrato";
-import type { Contrato } from "@/lib/control-de-gestion";
 import { formatearFecha, formatearMonto, mesLargo } from "@/lib/formato";
 import { usePuede, useUsuario } from "@/lib/sesion";
 
 /**
- * Ficha de cierre económico de un contrato.
+ * Ficha de cierre económico de un contrato, o de un anexo (que se cierra aparte).
  *
  * Es otra pantalla que la ficha operativa: acá no se mide el mes, se cierra la
  * cuenta. Lo cobrado menos el consumo (finiquitos incluidos) da el resultado, y
@@ -40,20 +40,20 @@ const claseBoton =
   "rounded-full px-5 py-2.5 text-sm font-semibold transition-colors disabled:cursor-wait disabled:opacity-60";
 
 export function FichaCierre({
-  contrato,
+  titular,
   alCerrar,
   alCambiar,
 }: {
-  contrato: Contrato;
+  titular: TitularCierre;
   alCerrar: () => void;
   /** Recarga la lista de contratos cuando el estado cambió. */
   alCambiar: () => void;
 }) {
-  const { estado, recargar } = useConsulta<DatosCierre>(() => cargarCierre(contrato.id));
-  const yaCerrado = contrato.vigencia === "cerrado" || contrato.vigencia === "cancelado";
+  const { estado, recargar } = useConsulta<DatosCierre>(() => cargarCierre(titular));
+  const yaCerrado = titular.cerrado;
   const puedeEditar = usePuede("contratos.editar");
-  const [observaciones, setObservaciones] = useState(contrato.cierreObservaciones);
-  const [fecha, setFecha] = useState(contrato.cerradoEn ?? hoy());
+  const [observaciones, setObservaciones] = useState(titular.observaciones);
+  const [fecha, setFecha] = useState(titular.cerradoEn ?? hoy());
   const [confirmando, setConfirmando] = useState(false);
   const [trabajando, setTrabajando] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -78,8 +78,8 @@ export function FichaCierre({
       abierto
       alCerrar={alCerrar}
       ancho="max-w-5xl"
-      titulo={yaCerrado ? `Cierre · ${contrato.nombre}` : `Cerrar contrato · ${contrato.nombre}`}
-      descripcion={`${contrato.id} · ${contrato.cliente}${contrato.cerradoEn ? ` · cerrado el ${formatearFecha(contrato.cerradoEn)}` : ""}`}
+      titulo={yaCerrado ? `Cierre · ${titular.nombre}` : `Cerrar ${titular.que} · ${titular.nombre}`}
+      descripcion={`${titular.codigo} · ${titular.cliente}${titular.cerradoEn ? ` · cerrado el ${formatearFecha(titular.cerradoEn)}` : ""}`}
     >
       <div className="px-6 py-6">
         <Contenido consulta={estado}>
@@ -92,7 +92,7 @@ export function FichaCierre({
                   Mes a mes
                 </h3>
                 {d.meses.length === 0 ? (
-                  <p className="mt-2 text-sm text-ink-soft">Este contrato no tiene cobros ni consumo cargados.</p>
+                  <p className="mt-2 text-sm text-ink-soft">Este {titular.que} no tiene cobros ni consumo cargados.</p>
                 ) : (
                   <div className="mt-2 overflow-x-auto rounded-xl border border-mist-deep">
                     <table className="w-full text-sm">
@@ -123,7 +123,7 @@ export function FichaCierre({
 
               <section className="mt-6" aria-labelledby="cierre-finiquitos">
                 <h3 id="cierre-finiquitos" className="mb-1 text-xs font-semibold uppercase tracking-[0.14em] text-ink-soft">
-                  Finiquitos del contrato
+                  Finiquitos del {titular.que}
                 </h3>
                 <p className="mb-3 text-sm text-ink-soft">
                   Ya están dentro del consumo, en Recursos humanos. Si falta uno por pagar, agrégalo como
@@ -138,7 +138,7 @@ export function FichaCierre({
                 />
               </section>
 
-              <InformeDelCierre contrato={contrato} cierre={d} observaciones={observaciones} />
+              <InformeDelCierre titular={titular} cierre={d} observaciones={observaciones} />
 
               <section className="mt-6">
                 <label htmlFor="cierre-obs" className="text-xs font-semibold uppercase tracking-[0.14em] text-ink-soft">
@@ -166,14 +166,14 @@ export function FichaCierre({
           </p>
         )}
         <div className="flex flex-wrap items-center justify-end gap-3">
-          {puedeEditar && yaCerrado && contrato.vigencia === "cerrado" && (
+          {puedeEditar && titular.reabrible && (
             <button
               type="button"
               disabled={trabajando}
-              onClick={() => ejecutar(() => reabrirContrato(contrato.id), true)}
+              onClick={() => ejecutar(() => reabrir(titular), true)}
               className={`${claseBoton} mr-auto text-peligro hover:bg-peligro-suave`}
             >
-              Reabrir contrato
+              Reabrir {titular.que}
             </button>
           )}
           {puedeEditar && !yaCerrado && (
@@ -198,7 +198,7 @@ export function FichaCierre({
             <button
               type="button"
               disabled={trabajando}
-              onClick={() => ejecutar(() => guardarObservacionesCierre(contrato.id, observaciones), false)}
+              onClick={() => ejecutar(() => guardarObservacionesCierre(titular, observaciones), false)}
               className={`${claseBoton} bg-cyan-deep text-white hover:bg-cyan-hondo`}
             >
               {trabajando ? "Guardando…" : "Guardar observaciones"}
@@ -210,14 +210,14 @@ export function FichaCierre({
               onClick={() => setConfirmando(true)}
               className={`${claseBoton} bg-cyan-deep text-white hover:bg-cyan-hondo`}
             >
-              Cerrar contrato
+              Cerrar {titular.que}
             </button>
           )}
           {puedeEditar && !yaCerrado && confirmando && (
             <button
               type="button"
               disabled={trabajando || !fecha}
-              onClick={() => ejecutar(() => cerrarContrato(contrato.id, fecha, observaciones), true)}
+              onClick={() => ejecutar(() => cerrar(titular, fecha, observaciones), true)}
               className={`${claseBoton} bg-peligro text-white hover:bg-peligro`}
             >
               {trabajando ? "Cerrando…" : "Confirmar: pasa a Cerrados"}
@@ -226,7 +226,8 @@ export function FichaCierre({
         </div>
         {!yaCerrado && confirmando && (
           <p className="mt-3 text-right text-xs text-ink-soft">
-            Sale de los vigentes y del Dashboard operativo, y los activos que estén en él pasan a Oficina Central. No se borra nada: lo puedes reabrir.
+            Sale de los vigentes y del Dashboard operativo, y sus activos pasan a Oficina Central.{" "}
+            {titular.anexoId ? "El contrato del que cuelga sigue igual." : "Sus anexos se cierran aparte."} No se borra nada: lo puedes reabrir.
           </p>
         )}
       </div>
@@ -287,7 +288,7 @@ function Cifras({ d }: { d: DatosCierre }) {
  * elijan. Se eligen con botones y no con casillas: una casilla cuenta como
  * «cambio sin guardar» para la ventana y la haría preguntar al cerrar.
  */
-function InformeDelCierre({ contrato, cierre, observaciones }: { contrato: Contrato; cierre: DatosCierre; observaciones: string }) {
+function InformeDelCierre({ titular, cierre, observaciones }: { titular: TitularCierre; cierre: DatosCierre; observaciones: string }) {
   const usuario = useUsuario();
   const [partes, setPartes] = useState<ParteInforme[]>(partesInforme.map((p) => p.id));
   const [preparando, setPreparando] = useState<"pdf" | "excel" | null>(null);
@@ -301,9 +302,9 @@ function InformeDelCierre({ contrato, cierre, observaciones }: { contrato: Contr
     setPreparando(como);
     setError(null);
     try {
-      const detalle = await cargarDetalleCierre(contrato.id, partes, cierre.listaFiniquitos);
+      const detalle = await cargarDetalleCierre(titular, partes, cierre.listaFiniquitos);
       if (como === "pdf") setVista(detalle);
-      else descargarExcelCierre({ contrato, cierre, detalle, partes, observaciones });
+      else descargarExcelCierre({ titular, cierre, detalle, partes, observaciones });
     } catch (e) {
       setError(mensajeParaPersona(e, "InformeDelCierre"));
     } finally {
@@ -350,9 +351,9 @@ function InformeDelCierre({ contrato, cierre, observaciones }: { contrato: Contr
       )}
 
       {vista && (
-        <Impresion titulo={`Vista previa del informe de cierre · ${contrato.nombreCorto || contrato.nombre}`} alCerrar={() => setVista(null)}>
+        <Impresion titulo={`Vista previa del informe de cierre · ${titular.nombre}`} alCerrar={() => setVista(null)}>
           <InformeCierreImprimible
-            contrato={contrato}
+            titular={titular}
             cierre={cierre}
             detalle={vista}
             partes={partes}

@@ -111,25 +111,22 @@ export const formasContrato: { id: FormaContrato; titulo: string; ayuda: string 
 export type Vigencia = "vigente" | "por-vencer" | "por-comenzar" | "vencido" | "cerrado" | "cancelado";
 
 /**
- * Orden de las listas: vigente → por vencer → por comenzar → terminado → cerrado → cancelado.
- * «vencido» = terminó su plazo pero sigue abierto: todavía se cobra y llegan
- * gastos. Recién sale de la operación cuando alguien lo cierra.
+ * Orden de las listas: lo abierto → por comenzar → cerrado → cancelado.
+ * «vencido» = se cumplió su plazo, y nada más: sigue entre los vigentes, en su
+ * mismo lugar, hasta que alguien lo cierra a mano.
  */
 export const ordenVigencia: Record<Vigencia, number> = {
-  vigente: 0, "por-vencer": 1, "por-comenzar": 2, vencido: 3, cerrado: 4, cancelado: 5,
+  vigente: 0, "por-vencer": 0, vencido: 0, "por-comenzar": 1, cerrado: 2, cancelado: 3,
 };
 
 /** Los que ya salieron de la operación y viven en la vista de cerrados. */
 export const estaCerrado = (v: Vigencia) => v === "cerrado" || v === "cancelado";
 
-/** Ya pasó su fecha de término y nadie lo ha cerrado: vive en «Terminados · por cerrar». */
-export const estaPorCerrar = (v: Vigencia) => v === "vencido";
-
 export const vigencias: Record<Vigencia, string> = {
   vigente: "Vigente",
   "por-vencer": "Por vencer",
   "por-comenzar": "Por comenzar",
-  vencido: "Terminado · por cerrar",
+  vencido: "Plazo cumplido",
   cerrado: "Cerrado",
   cancelado: "Cancelado",
 };

@@ -13,13 +13,13 @@ import { DialogoAdjuntos } from "../ui/Adjuntos";
 import { AccionesFila, BotonNuevo, DialogoHistorial, useEdicion } from "../ui/Historial";
 import { Contenido, Encabezado, Resumen } from "../ui/Vista";
 import { useConsulta } from "@/lib/consulta";
-import { estadoVisibleAnexo, type Anexo } from "@/lib/anexos";
+import type { Anexo } from "@/lib/anexos";
+import { titularAnexo, titularContrato, type TitularCierre } from "@/lib/cierre-contrato";
 import { cargarCifras, resultadoDe, textoPlazo, type DatosContratos, type FilaCifras, type Resultado, type Unidad } from "@/lib/cifras";
 import { usePuede } from "@/lib/sesion";
 import { diasHastaFecha, formatearFecha, formatearMonto, formatearUf } from "@/lib/formato";
 import {
   estaCerrado,
-  estaPorCerrar,
   formasContrato,
   modalidades,
   ordenVigencia,
@@ -41,14 +41,13 @@ const tonoVigencia: Record<Vigencia, Tono> = {
 const terminado = (c: Contrato) => estaCerrado(c.vigencia);
 
 /**
- * Vigentes: en plazo. Por cerrar: ya terminó su plazo, pero sigue abierto porque
- * falta cobrar o llegan gastos. Cerrados: se cerraron a mano o se cancelaron.
+ * Vigentes: todo lo que nadie ha cerrado, aunque se haya cumplido su plazo.
+ * Cerrados: se cerraron a mano o se cancelaron.
  */
-type Vista = "vigentes" | "por-cerrar" | "cerrados";
+type Vista = "vigentes" | "cerrados";
 
 const enVista: Record<Vista, (c: Contrato) => boolean> = {
-  vigentes: (c) => !terminado(c) && !estaPorCerrar(c.vigencia),
-  "por-cerrar": (c) => estaPorCerrar(c.vigencia),
+  vigentes: (c) => !terminado(c),
   cerrados: terminado,
 };
 
@@ -58,11 +57,6 @@ const textosVista: Record<Vista, { titulo: string; descripcion: string; vacio: s
     descripcion: "La base del módulo: todo lo demás —estados de pago, facturas, compras y personal— cuelga de un contrato. La venta se ingresa a mano; lo cobrado y el consumo salen de lo que se carga.",
     vacio: "No hay contratos vigentes.",
   },
-  "por-cerrar": {
-    titulo: "Contratos terminados · por cerrar",
-    descripcion: "Ya pasó su fecha de término, pero siguen abiertos: falta cobrar o todavía llegan gastos. Se les sigue cargando todo como a un vigente; cuando esté todo cobrado y pagado, ciérralo.",
-    vacio: "Ningún contrato terminado espera cierre.",
-  },
   cerrados: {
     titulo: "Contratos cerrados",
     descripcion: "Cierre económico: lo cobrado, el consumo y la utilidad final de cada contrato que terminó. Cerrar no borra nada; la venta histórica sigue en los informes.",
@@ -70,7 +64,7 @@ const textosVista: Record<Vista, { titulo: string; descripcion: string; vacio: s
   },
 };
 
-/** Vigente → por vencer → por comenzar → terminado → cerrado; dentro de cada uno, por nombre. */
+/** Lo abierto → por comenzar → cerrado; dentro de cada uno, por nombre. */
 const porEstado = (a: Contrato, b: Contrato) =>
   ordenVigencia[a.vigencia] - ordenVigencia[b.vigencia] || a.nombre.localeCompare(b.nombre, "es");
 
@@ -226,22 +220,27 @@ function Contenidos({
   alVerCategorias: (c: Contrato) => void;
 }) {
   const { contratos: filas, anexos: anexosTodos, unidades, filas: movimientos } = datos;
-  const [cierre, setCierre] = useState<Contrato | null>(null);
+  const [cierre, setCierre] = useState<TitularCierre | null>(null);
 
   const visibles = useMemo(
     () => filas.filter(enVista[vista]).sort(porEstado),
     [filas, vista],
   );
 
-  const porId = new Map(visibles.map((c) => [c.id, c]));
+  const porId = new Map(filas.map((c) => [c.id, c]));
   const unidadDe = new Map(unidades.map((u) => [u.id, u]));
   const deContratos = visibles.map((c) => unidadDe.get(c.id)).filter((u): u is Unidad => u !== undefined);
-  const deAnexos = unidades.filter((u) => u.anexoId !== null && porId.has(u.contratoId));
+  // Cada anexo va donde le toca por su propio cierre, esté donde esté su contrato (0176).
+  const deAnexos = unidades.filter((u) => u.anexoId !== null && u.cerrado === (vista === "cerrados"));
+  const cerrarAnexo = (u: Unidad) => {
+    const a = anexosTodos.find((x) => x.id === u.anexoId);
+    if (a) setCierre(titularAnexo(porId.get(u.contratoId)!, a));
+  };
 
-  const vigentes = filas.filter((c) => c.vigencia === "vigente");
+  const vigentes = filas.filter((c) => c.vigencia === "vigente" || c.vigencia === "vencido");
+  const conPlazoCumplido = filas.filter((c) => c.vigencia === "vencido").length;
   const porVencer = filas.filter((c) => c.vigencia === "por-vencer");
   const porComenzar = filas.filter((c) => c.vigencia === "por-comenzar");
-  const porCerrar = filas.filter((c) => estaPorCerrar(c.vigencia));
   const cerrados = filas.filter(terminado);
   // El anexo es un contrato más: sus cifras van aparte, nunca sumadas a las del contrato.
   const conMonto = filas.filter((c) => c.presupuesto > 0).length;
@@ -250,7 +249,7 @@ function Contenidos({
      lista la sección Anexos. */
   const principales = anexosTodos.filter((a) => a.padreId === null && !a.sumaAlContrato);
   const anexosVigentes = principales.filter((a) => a.estado === "vigente");
-  const anexosTerminados = anexosVigentes.filter((a) => estadoVisibleAnexo(a, anexosTodos).terminado).length;
+  const anexosCerrados = unidades.filter((u) => u.anexoId !== null && u.cerrado).length;
   const enNegociacion = principales.filter((a) => a.estado === "borrador").length;
   const anulados = principales.filter((a) => a.estado === "anulado").length;
   const montoAnexos = unidades.filter((u) => u.anexoId !== null).reduce((t, u) => t + (u.ventaVigente ?? 0), 0);
@@ -263,10 +262,9 @@ function Contenidos({
             etiqueta: "N° de contratos",
             valor: String(filas.length),
             nota: [
-              `${vigentes.length} vigentes`,
+              `${vigentes.length} vigentes${conPlazoCumplido > 0 ? ` (${conPlazoCumplido} con el plazo cumplido)` : ""}`,
               `${porVencer.length} por vencer`,
               porComenzar.length > 0 && `${porComenzar.length} por comenzar`,
-              porCerrar.length > 0 && `${porCerrar.length} terminados por cerrar`,
               `${cerrados.length} cerrados`,
             ].filter(Boolean).join(" · "),
           },
@@ -284,8 +282,8 @@ function Contenidos({
             nota: principales.length === 0
               ? "Sin anexos"
               : [
-                  `${anexosVigentes.length - anexosTerminados} vigentes`,
-                  anexosTerminados > 0 && `${anexosTerminados} terminados`,
+                  `${anexosVigentes.length - anexosCerrados} vigentes`,
+                  anexosCerrados > 0 && `${anexosCerrados} ${anexosCerrados === 1 ? "cerrado" : "cerrados"}`,
                   `${enNegociacion} en negociación`,
                   `${anulados} anulados`,
                 ].filter(Boolean).join(" · "),
@@ -298,7 +296,7 @@ function Contenidos({
         ]}
       />
 
-      {visibles.length === 0 ? (
+      {visibles.length === 0 && deAnexos.length > 0 ? null : visibles.length === 0 ? (
         <p className="rounded-2xl border border-dashed border-mist-deep bg-white px-6 py-14 text-center text-sm text-ink-soft">
           {filas.length === 0
             ? "Todavía no hay contratos. Crea el primero para poder cargar movimientos."
@@ -310,7 +308,7 @@ function Contenidos({
               Acceso Vial y Refuerzo Gasoducto Taltal…») deformaba todas las
               columnas. En la tarjeta el nombre ocupa lo que necesita. */}
           {visibles.map((c) => vista === "cerrados" ? (
-            <TarjetaCierre key={c.id} c={c} alAbrir={() => setCierre(c)} />
+            <TarjetaCierre key={c.id} c={c} alAbrir={() => setCierre(titularContrato(c))} />
           ) : (
             <TarjetaContrato
               key={c.id}
@@ -318,7 +316,7 @@ function Contenidos({
               u={unidadDe.get(c.id)}
               movimientos={movimientos}
               alAgregarAdicional={() => alAgregarAdicional(c)}
-              alCerrarContrato={() => setCierre(c)}
+              alCerrarContrato={() => setCierre(titularContrato(c))}
               edicion={edicion}
               alGestionarAnexos={() => alVerAnexos(c)}
               alCambiar={alCambiar}
@@ -339,12 +337,13 @@ function Contenidos({
               movimientos={movimientos}
               alAgregarAdicional={vista === "cerrados" ? undefined : () => alAgregarAdicional(porId.get(u.contratoId)!, u.anexoId!)}
               alGestionar={() => alVerAnexos(porId.get(u.contratoId)!)}
+              alVerCierre={() => cerrarAnexo(u)}
             />
           ))}
         </Seccion>
       )}
 
-      {cierre && <FichaCierre contrato={cierre} alCerrar={() => setCierre(null)} alCambiar={alCambiar} />}
+      {cierre && <FichaCierre titular={cierre} alCerrar={() => setCierre(null)} alCambiar={alCambiar} />}
     </>
   );
 }
@@ -428,12 +427,15 @@ function TarjetaDeAnexo({
   movimientos,
   alAgregarAdicional,
   alGestionar,
+  alVerCierre,
 }: {
   u: Unidad;
   anexos: Anexo[];
   movimientos: FilaCifras[];
   alAgregarAdicional?: () => void;
   alGestionar: () => void;
+  /** Su ficha de cierre, aparte de la del contrato. */
+  alVerCierre: () => void;
 }) {
   const [abierto, setAbierto] = useState(false);
   const a = anexos.find((x) => x.id === u.anexoId);
@@ -449,12 +451,16 @@ function TarjetaDeAnexo({
         </div>
         {a && <ChipEstadoAnexo a={a} todos={anexos} />}
       </div>
-      <p className="mt-2 text-xs text-ink-soft">{textoPlazo(u)}</p>
+      <p className="mt-2 text-xs text-ink-soft">
+        {textoPlazo(u)}
+        {a?.cerradoEn ? ` · cerrado el ${formatearFecha(a.cerradoEn)}` : ""}
+      </p>
       <CifrasDeTarjeta u={u} r={r} />
       <div className="mt-4 flex flex-wrap gap-2 border-t border-mist pt-3">
         <Desplegar abierto={abierto} onClick={() => setAbierto((v) => !v)}>Detalle</Desplegar>
         {alAgregarAdicional && <BotonTarjeta onClick={alAgregarAdicional}>Agregar adicional</BotonTarjeta>}
         <BotonTarjeta onClick={alGestionar} permiso={null}>Ver anexos del contrato</BotonTarjeta>
+        <BotonTarjeta onClick={alVerCierre} permiso={u.cerrado ? null : "contratos.editar"}>{u.cerrado ? "Abrir ficha de cierre" : "Cerrar anexo"}</BotonTarjeta>
       </div>
       {abierto && (
         <div className="mt-3 rounded-xl bg-mist/40 p-4">
@@ -471,8 +477,9 @@ function TarjetaCierre({ c, alAbrir }: { c: Contrato; alAbrir: () => void }) {
     <article className="flex flex-col rounded-2xl border border-mist-deep bg-mist/30 p-5 lg:p-6">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="font-display text-base font-semibold leading-snug text-ink">{c.nombre}</h3>
+          <h3 className="font-display text-base font-semibold leading-snug text-ink">{c.nombreCorto || c.nombre}</h3>
           <p className="mt-1 text-xs text-ink-soft">
+            {c.nombreCorto && <span className="block">{c.nombre}</span>}
             {c.id} · {c.cliente} · {c.faena}
           </p>
         </div>
@@ -542,8 +549,9 @@ function TarjetaContrato({
     <article className="flex flex-col rounded-2xl border border-mist-deep bg-white p-5 lg:p-6">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="font-display text-base font-semibold leading-snug text-ink">{c.nombre}</h3>
+          <h3 className="font-display text-base font-semibold leading-snug text-ink">{c.nombreCorto || c.nombre}</h3>
           <p className="mt-1 text-xs text-ink-soft">
+            {c.nombreCorto && <span className="block">{c.nombre}</span>}
             {c.id} · {c.cliente} · {c.faena}
           </p>
         </div>
