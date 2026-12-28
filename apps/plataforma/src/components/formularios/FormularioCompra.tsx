@@ -116,7 +116,8 @@ function cabeceraDe(compra: Compra | null, contratos: ContratoBreve[], sugerida?
       periodo_control: sugerida ? `${sugerida.fecha.slice(0, 7)}-01` : mesActual(),
       iva: 0,
       estado_pago: "pendiente",
-      fecha_pago: hoy(),
+      // La de una factura del SII ya pagada casi nunca es la de hoy: se pide.
+      fecha_pago: sugerida ? "" : hoy(),
       ...(sugerida ? { iva: sugerida.iva } : {}),
     };
   }
@@ -172,8 +173,8 @@ export function FormularioCompra({
   /** Las categorías de costo, propias de cada contrato. */
   categorias: Categoria[];
   alCerrar: () => void;
-  /** Recibe el código de la compra guardada. */
-  alGuardado: (codigo?: string) => void;
+  /** Recibe el código de la compra guardada y lo que le queda por pagar. */
+  alGuardado: (codigo?: string, porPagar?: number) => void;
 }) {
   const f = useFormulario<Cabecera>(cabeceraDe(compra, contratos, compra ? undefined : sugerida));
   const editando = compra !== null;
@@ -349,7 +350,8 @@ export function FormularioCompra({
       },
       () => {
         if (!editando) void respaldos.subirA(codigo);
-        alGuardado(codigo);
+        const pagado = f.datos.estado_pago === "pagada" ? neto + iva : hechos.reduce((t, a) => t + a.monto, 0);
+        alGuardado(codigo, neto + iva - (paraNomina ? 0 : pagado));
         alCerrar();
       },
     ));
@@ -436,13 +438,15 @@ export function FormularioCompra({
   return (
     <>
       <Dialogo
-        titulo={editando ? "Editar compra" : paraNomina ? "Factura o gasto nuevo" : "Nueva compra"}
+        titulo={editando ? "Editar compra" : paraNomina ? "Factura o gasto nuevo" : sugerida ? "Registrar factura" : "Nueva compra"}
         descripcion={
           editando
             ? `${compra.id} · cada cambio queda registrado con tu nombre y la hora.`
             : paraNomina
               ? "Una factura sin orden de compra (aunque todavía no aparezca en el SII) o un gasto al contado: el documento y sus líneas."
-              : "Una compra sin orden de compra, al contado: el documento y sus líneas."
+              : sugerida
+                ? "Una factura del SII sin orden de compra. Elige si queda por pagar o si ya se pagó, y qué día."
+                : "Una compra sin orden de compra, al contado: el documento y sus líneas."
         }
         abierto
         alCerrar={alCerrar}
@@ -506,7 +510,7 @@ export function FormularioCompra({
             ) : (<>
             <CampoSeleccion
               etiqueta="Estado de pago"
-              opciones={estadosPago}
+              opciones={sugerida ? estadosPago.filter((e) => e.id !== "anulada") : estadosPago}
               ayuda={editando
                 ? "Una compra hecha por fuera (ya pagada) se ingresa directo como pagada. Los pagos en partes se corrigen en Pagos."
                 : "Ya pagada entera: elige «Pagada» y su día. Pagada en partes: déjala pendiente y anota los pagos abajo."}
@@ -563,7 +567,7 @@ export function FormularioCompra({
               <Ancho>
                 <CampoTexto
                   etiqueta="Nombre escrito en el documento"
-                  ayuda="Esta compra es anterior al maestro. Elige el proveedor arriba para engancharla."
+                  ayuda={sugerida ? "Este proveedor no está en el maestro. Agrégalo arriba, o déjalo así y queda con este nombre." : "Esta compra es anterior al maestro. Elige el proveedor arriba para engancharla."}
                   {...f.campo("proveedor")}
                 />
               </Ancho>

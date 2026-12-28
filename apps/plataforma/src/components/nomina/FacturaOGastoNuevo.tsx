@@ -18,7 +18,8 @@ import { usePuede } from "@/lib/sesion";
  * «Factura o gasto nuevo»: una factura sin OC (aunque todavía no aparezca en el
  * SII) o un gasto al contado, que queda por pagar para la nómina. Es el mismo
  * formulario de Egresos. Se abre desde la nómina y desde Facturas del SII (con
- * la factura ya puesta). Oficina Central no es un contrato: su gasto es un
+ * la factura ya puesta): desde el SII también se puede ingresar ya pagada, con su
+ * día; desde la nómina siempre queda por pagar. Oficina Central no es un contrato: su gasto es un
  * egreso suyo (0146), que también queda por pagar.
  */
 
@@ -37,7 +38,8 @@ async function cargarApoyo(): Promise<Apoyo> {
 export function FacturaOGastoNuevo({ sugerido, alCerrar, alGuardado }: {
   sugerido?: DocumentoSugerido;
   alCerrar: () => void;
-  alGuardado: () => void;
+  /** Con lo que quedó por pagar (0 si se ingresó ya pagada). */
+  alGuardado: (porPagar?: number) => void;
 }) {
   const { estado } = useConsulta<Apoyo>(cargarApoyo);
   const [oficina, setOficina] = useState(false);
@@ -59,12 +61,12 @@ export function FacturaOGastoNuevo({ sugerido, alCerrar, alGuardado }: {
   if (oficina) return <GastoDeOficina sugerida={sugerida} alCerrar={alCerrar} alGuardado={alGuardado} />;
   return (
     <FormularioCompra compra={null} compras={d.compras} contratos={d.contratos} campos={d.campos}
-      proveedores={d.proveedores} categorias={d.categorias} alCerrar={alCerrar} alGuardado={alGuardado}
-      alElegirOficina={veOficina ? () => setOficina(true) : undefined} paraNomina sugerida={sugerida} />
+      proveedores={d.proveedores} categorias={d.categorias} alCerrar={alCerrar} alGuardado={(_, porPagar) => alGuardado(porPagar)}
+      alElegirOficina={veOficina ? () => setOficina(true) : undefined} paraNomina={!sugerido} sugerida={sugerida} />
   );
 }
 
-function GastoDeOficina({ sugerida, alCerrar, alGuardado }: { sugerida?: CompraSugerida; alCerrar: () => void; alGuardado: () => void }) {
+function GastoDeOficina({ sugerida, alCerrar, alGuardado }: { sugerida?: CompraSugerida; alCerrar: () => void; alGuardado: (porPagar?: number) => void }) {
   const { estado } = useConsulta(cargarCatalogoOficina);
   if (estado.estado !== "listo") {
     return (
@@ -75,6 +77,6 @@ function GastoDeOficina({ sugerida, alCerrar, alGuardado }: { sugerida?: CompraS
   }
   return (
     <FormularioOficina registro={null} categoriaInicial="compras" centroInicial={CENTRO_GENERAL} catalogo={estado.datos}
-      paraNomina sugerida={sugerida} alCerrar={alCerrar} alGuardado={alGuardado} />
+      paraNomina={!sugerida} sugerida={sugerida} alCerrar={alCerrar} alGuardado={(_, porPagar) => alGuardado(porPagar)} />
   );
 }

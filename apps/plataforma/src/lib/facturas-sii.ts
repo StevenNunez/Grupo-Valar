@@ -465,6 +465,25 @@ export function cruzar(d: FacturaSii, ctx: ContextoCruce): Cruce {
   return candidatas.length > 0 ? { tipo: "con_orden", candidatas } : { tipo: "sin_orden", citadas: d.ocMencionadas };
 }
 
+const folioLimpio = (documento: string | null) => (documento ?? "").replace(/\D/g, "").replace(/^0+(?=\d)/, "");
+
+/** El nombre sin tildes, puntos ni mayúsculas: «AVLA S.A.» y «Avla SA» son el mismo. */
+const nombreLimpio = (nombre: string) =>
+  nombre.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9 ]/g, "").replace(/\s+/g, " ").trim();
+
+/**
+ * Lo cargado con un proveedor que no está en el maestro no tiene RUT con que
+ * reconocerlo: vale el mismo N° con el mismo nombre. Devuelve las claves
+ * «RUT|folio» de los documentos del SII que ya están así.
+ */
+export function cargadasPorNombre(
+  docs: Pick<FacturaSii, "rutEmisor" | "razonSocial" | "folio">[],
+  registros: { documento: string | null; nombre: string }[],
+): string[] {
+  const ya = new Set(registros.filter((x) => nombreLimpio(x.nombre)).map((x) => `${nombreLimpio(x.nombre)}|${folioLimpio(x.documento)}`));
+  return docs.filter((d) => ya.has(`${nombreLimpio(d.razonSocial)}|${d.folio}`)).map((d) => `${d.rutEmisor}|${d.folio}`);
+}
+
 /** Lo que ya está cargado en la plataforma, para reconocerlo por N° de factura y proveedor. */
 export async function cargarContextoSii(
   docs: FacturaSii[],
@@ -483,12 +502,13 @@ export async function cargarContextoSii(
   }
 
   const unicos = [...new Set(folios)];
-  const compras: { documento: string | null; proveedor_id: string | null; orden_id: string | null }[] = [];
+  const compras: { documento: string | null; proveedor_id: string | null; orden_id: string | null; proveedor: string; empresa_id: string }[] = [];
+  const sinProveedor: { documento: string | null; nombre: string }[] = [];
   for (let i = 0; i < unicos.length; i += 150) {
     const trozo = unicos.slice(i, i + 150);
     // El N° puede estar guardado con ceros a la izquierda: se piden las dos formas.
     const formas = trozo.flatMap((f) => [f, f.padStart(f.length + 1, "0")]);
-    const { data } = await supabase.from("compras").select("documento, proveedor_id, orden_id").in("documento", formas);
+    const { data } = await supabase.from("compras").select("documento, proveedor_id, orden_id, proveedor, empresa_id").in("documento", formas);
     compras.push(...((data ?? []) as typeof compras));
   }
   const ordenIds = [...new Set(compras.filter((c) => !c.proveedor_id && c.orden_id).map((c) => c.orden_id!))];
@@ -501,22 +521,25 @@ export async function cargarContextoSii(
   for (const c of compras) {
     const pid = c.proveedor_id ?? (c.orden_id ? provDeOrden.get(c.orden_id) : undefined);
     const rut = pid ? rutDe.get(pid) : undefined;
-    const folio = (c.documento ?? "").replace(/\D/g, "").replace(/^0+(?=\d)/, "");
+    const folio = folioLimpio(c.documento);
     if (rut && folio) cargadas.add(`${rut}|${folio}`);
+    else if (!pid && (!empresa || c.empresa_id === empresa)) sinProveedor.push({ documento: c.documento, nombre: c.proveedor });
   }
 
   /* Lo cargado como egreso de Oficina Central (0146), con su proveedor del maestro.
      Si la columna proveedor_id no está, se sigue sin ellos. */
   for (let i = 0; i < unicos.length; i += 150) {
     const formas = unicos.slice(i, i + 150).flatMap((f) => [f, f.padStart(f.length + 1, "0")]);
-    const { data, error } = await supabase.from("egresos_oficina_central").select("documento, proveedor_id").in("documento", formas);
+    const { data, error } = await supabase.from("egresos_oficina_central").select("documento, proveedor_id, proveedor, empresa_id").in("documento", formas);
     if (error) break;
-    for (const e of (data ?? []) as { documento: string | null; proveedor_id: string | null }[]) {
+    for (const e of (data ?? []) as { documento: string | null; proveedor_id: string | null; proveedor: string; empresa_id: string }[]) {
       const rut = e.proveedor_id ? rutDe.get(e.proveedor_id) : undefined;
-      const folio = (e.documento ?? "").replace(/\D/g, "").replace(/^0+(?=\d)/, "");
+      const folio = folioLimpio(e.documento);
       if (rut && folio) cargadas.add(`${rut}|${folio}`);
+      else if (!e.proveedor_id && (!empresa || e.empresa_id === empresa)) sinProveedor.push({ documento: e.documento, nombre: e.proveedor });
     }
   }
+  for (const clave of cargadasPorNombre(docs, sinProveedor)) cargadas.add(clave);
 
   // Las rendiciones a las que se llevaron documentos: solo cuentan si siguen existiendo.
   const compraIds = [...new Set(docs.map((d) => d.compraId).filter((x): x is string => !!x))];

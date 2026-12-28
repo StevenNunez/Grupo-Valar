@@ -38,8 +38,9 @@ import {
  * cruza con las órdenes abiertas del proveedor: si calza, se registra en la OC
  * con un clic (el formulario de «Agregar factura» ya viene lleno).
  *
- * Una factura sin OC que se le paga al proveedor se registra para pagar («Factura
- * o gasto nuevo», el mismo formulario de la nómina, ya lleno) y queda por pagar.
+ * Una factura sin OC que se le paga al proveedor se registra con el formulario de
+ * compra ya lleno: queda por pagar para la nómina, o pagada con su día si se pagó
+ * por fuera.
  * Las demás sin OC casi siempre son gastos de rendiciones (combustible,
  * correos, ferretería…): no se ignoran. Se eligen varias y se arma el reembolso
  * con cada una como una línea (N°, comercio, fecha, monto y lo que se compró), y
@@ -95,7 +96,7 @@ export function FacturasSii({
   /* Los documentos elegidos para armar una rendición. */
   const [seleccion, setSeleccion] = useState<Set<string>>(new Set());
   const [armando, setArmando] = useState<FacturaSii[] | null>(null);
-  /* Una factura sin OC que sí es nuestra y se paga al proveedor: queda por pagar para la nómina. */
+  /* Una factura sin OC que sí es nuestra y se paga al proveedor: queda por pagar, o ya pagada. */
   const [pagando, setPagando] = useState<FacturaSii | null>(null);
   const entrada = useRef<HTMLInputElement>(null);
 
@@ -274,7 +275,7 @@ export function FacturasSii({
           )}
           {cruce.tipo === "sin_orden" && (
             <span className="mt-1 block text-xs text-ink-soft">
-              {cruce.citadas.length > 0 ? "Cita una OC que ya no tiene saldo por facturar" : "Regístrala para pagar, o llévala a una rendición si se pagó con caja"}
+              {cruce.citadas.length > 0 ? "Cita una OC que ya no tiene saldo por facturar" : "Regístrala (por pagar o ya pagada), o llévala a una rendición si se pagó con caja"}
             </span>
           )}
           {cruce.tipo === "sin_proveedor" && <span className="mt-1 block text-xs text-ink-soft">Probable rendición · el proveedor no está registrado</span>}
@@ -317,7 +318,7 @@ export function FacturasSii({
         if (cruce.tipo === "sin_orden" || cruce.tipo === "sin_proveedor") {
           return (
             <div className="flex flex-wrap items-center justify-end gap-2">
-              <BotonChico onClick={() => setPagando(doc)}>Registrar para pagar</BotonChico>
+              <BotonChico onClick={() => setPagando(doc)}>Registrar factura</BotonChico>
               <BotonChico onClick={() => setArmando([doc])} secundario>Armar rendición</BotonChico>
               <BotonChico onClick={() => ignorar(doc, true)} secundario>No es nuestro</BotonChico>
             </div>
@@ -450,8 +451,10 @@ export function FacturasSii({
             descripcion: pagando.resumen || `Factura ${pagando.folio} · ${pagando.razonSocial}`,
           }}
           alCerrar={() => setPagando(null)}
-          alGuardado={() => {
-            setAviso({ tono: "ok", texto: `Factura N° ${pagando.folio} de ${pagando.razonSocial} registrada: queda por pagar y se suma a la nómina desde «Agregar pagos».` });
+          alGuardado={(porPagar) => {
+            const cola = porPagar === 0 ? "quedó pagada."
+              : `queda${porPagar ? `n ${formatearPesos(porPagar)}` : ""} por pagar y se suma a la nómina desde «Agregar pagos».`;
+            setAviso({ tono: "ok", texto: `Factura N° ${pagando.folio} de ${pagando.razonSocial} registrada: ${cola}` });
             setPagando(null);
             alCambiarPagos();
             setVersion((v) => v + 1);

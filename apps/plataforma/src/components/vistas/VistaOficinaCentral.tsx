@@ -243,7 +243,7 @@ export function FormularioOficina({ registro, categoriaInicial, centroInicial, c
   catalogo: Catalogo;
   alCerrar: () => void;
   /** Con el id del egreso, si es nuevo (la tarjeta lo necesita para dejarlo pagado con ella). */
-  alGuardado: (id?: string) => void;
+  alGuardado: (id?: string, porPagar?: number) => void;
   paraNomina?: boolean;
 }) {
   const inicial: DatosEgresoOficina = registro ? {
@@ -269,6 +269,9 @@ export function FormularioOficina({ registro, categoriaInicial, centroInicial, c
   /* Boleta de honorarios o de terceros (0129): sin IVA y con retención del año de
      la boleta. El neto es el bruto, que es el gasto de Oficina Central. */
   const [honorarios, setHonorarios] = useState(registro?.boleta_honorarios ?? false);
+  /* Una factura del SII que ya se pagó: el día en que se hizo la transferencia. */
+  const [fechaPago, setFechaPago] = useState("");
+  const pideFechaPago = !!sugerida && formulario.datos.estado === "pagado";
   /* Lo que se le informó a Pagnol se deshace primero: si Pagnol no lo acepta (p. ej.
      ya se entregaron esas unidades), el egreso no se borra. Solo se le habla a
      Pagnol si el egreso realmente le informó algo. */
@@ -289,12 +292,15 @@ export function FormularioOficina({ registro, categoriaInicial, centroInicial, c
       formulario.setError("Completa fecha, proveedor, detalle y un monto neto mayor que cero.");
       return;
     }
+    if (pideFechaPago && !fechaPago) return formulario.setError("Indica el día en que se pagó.");
+    if (pideFechaPago && fechaPago > new Date().toISOString().slice(0, 10)) return formulario.setError("La fecha de pago no puede ser futura.");
     const { proveedor_id, ...resto } = d;
     const datos = {
       ...resto,
       // Solo se escribe si hay proveedor (o lo hubo): así sin la 0146 lo demás sigue guardando.
       ...(proveedor_id || registro?.proveedor_id ? { proveedor_id: proveedor_id || null } : {}),
       iva: ivaDe(d.neto, !exento && !honorarios),
+      ...(pideFechaPago ? { fecha_pago: fechaPago } : {}),
       // Solo se escriben si hay boleta (o la hubo): así sin la 0129 lo demás sigue guardando.
       ...(honorarios || registro?.boleta_honorarios
         ? { boleta_honorarios: honorarios, retencion: honorarios ? retencionDe(d.neto, d.fecha) : 0 }
@@ -316,7 +322,10 @@ export function FormularioOficina({ registro, categoriaInicial, centroInicial, c
           throw errorSinMigracionHonorarios(e, "0129");
         }
       },
-      () => { alGuardado(creado); alCerrar(); },
+      () => {
+        alGuardado(creado, d.estado === "pagado" ? 0 : datos.neto + datos.iva - (honorarios ? retencionDe(d.neto, d.fecha) : 0));
+        alCerrar();
+      },
     );
   }
 
@@ -364,6 +373,9 @@ export function FormularioOficina({ registro, categoriaInicial, centroInicial, c
           )}
           {!paraNomina && (
             <CampoSeleccion etiqueta="Estado de pago" opciones={[{ id: "pendiente", titulo: "Pendiente" }, { id: "pagado", titulo: "Pagado" }]} {...formulario.campo("estado")} />
+          )}
+          {pideFechaPago && (
+            <CampoFecha etiqueta="Día en que se pagó" requerido ayuda="El de la transferencia, no el de hoy." valor={fechaPago} alCambiar={setFechaPago} />
           )}
           {honorarios ? (
             <ResumenHonorarios bruto={formulario.datos.neto} fecha={formulario.datos.fecha} />
